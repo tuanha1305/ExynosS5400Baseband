@@ -22,7 +22,9 @@ enum s5400_result {
     S5400_INCOMPLETE,
     S5400_BAD_FRAME,
     S5400_NO_SPACE,
-    S5400_DISABLED
+    S5400_DISABLED,
+    S5400_NOT_READY,
+    S5400_MORE
 };
 
 struct s5400_window {
@@ -95,6 +97,46 @@ enum s5400_result s5400_fmt_encode(const struct s5400_board *board,
 enum s5400_result s5400_fmt_peek(const struct s5400_board *board,
     const uint8_t *snapshot, size_t size, struct s5400_frame *out,
     uint8_t *payload, size_t capacity, uint32_t *next_tail);
+
+/* Offsets are relative to the CPIF IPC window. The board holds an online
+ * session across each operation, excluding reset and other AP users. Reads of
+ * cursor words must be atomic and acquire the peer's preceding writes. publish
+ * performs the DMA/cache release and atomically stores a little-endian cursor.
+ * A false publish must leave the cursor unchanged. Notify the peer separately
+ * after success. No callback may retain a pointer passed to it. */
+struct s5400_fmt_io {
+    void *context;
+    size_t size;
+    bool (*read)(void *context, uint32_t offset, uint8_t *dst, size_t length);
+    bool (*write)(void *context, uint32_t offset, const uint8_t *src, size_t length);
+    bool (*publish)(void *context, uint32_t offset, uint32_t cursor);
+};
+
+/* Transfer one complete wire frame. The caller owns sequence numbers and
+ * retries the same frame after NO_SPACE. Discard RX bytes unless OK. */
+enum s5400_result s5400_fmt_send(const struct s5400_board *board,
+    const struct s5400_fmt_io *io, const uint8_t *wire, size_t size);
+enum s5400_result s5400_fmt_receive(const struct s5400_board *board,
+    const struct s5400_fmt_io *io, struct s5400_frame *out,
+    uint8_t *payload, size_t capacity);
+
+/* Split a message into indexed 2036-byte payloads. Sequence numbers are
+ * those of the first frame. Packet IDs are six bits, scoped to the channel. */
+enum s5400_result s5400_fmt_part(const struct s5400_board *board, uint8_t channel,
+    uint16_t sequence, uint8_t channel_sequence, uint8_t packet_id, unsigned part,
+    const uint8_t *message, size_t length, uint8_t *dst, size_t capacity, size_t *written);
+
+/* Zero-initialize one context per in-flight (channel, packet ID). Reuse
+ * the same destination across calls. MORE means the fragment was accepted.
+ * Reset the context after errors, link resets or an application timeout. */
+struct s5400_assembly {
+    size_t used;
+    uint8_t channel, packet_id, next_index, next_sequence;
+    bool active;
+};
+enum s5400_result s5400_fmt_join(struct s5400_assembly *state,
+    const struct s5400_frame *frame, const uint8_t *payload, size_t length,
+    uint8_t *message, size_t capacity);
 
 #ifdef __cplusplus
 }

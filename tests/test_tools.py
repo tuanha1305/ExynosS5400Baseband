@@ -32,6 +32,49 @@ class ToolsTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     select_overlay(blob, 0x61306)
 
+    def test_unprivileged_bindings(self):
+        endpoint = PCI + "/0000:01:00.0"
+        platform = "/sys/bus/platform/devices/"
+        paths = {
+            ("getprop", "ro.product.device"): "stallion",
+            ("getprop", "ro.board.platform"): "zumapro",
+            ("getprop", "ro.boot.hardware.revision"): "MP1.0",
+            ("ls", "-1", PCI): "0001:01:00.0\n0000:01:00.0",
+            ("readlink", "-f", endpoint):
+                "/sys/devices/platform/12100000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0",
+            ("readlink", "-f", PCI + "/0001:01:00.0"):
+                "/sys/devices/platform/13120000.pcie/pci0001:00/0001:00:00.0/0001:01:00.0",
+            ("readlink", "-f", endpoint + "/driver"): "/sys/bus/pci/drivers/s51xx",
+            ("readlink", "-f", endpoint + "/driver/module"): "/sys/module/cpif",
+            ("ls", "-1", "/dev/umts_boot0", "/dev/umts_ipc0", "/dev/umts_ipc1"):
+                "/dev/umts_boot0\n/dev/umts_ipc0\n/dev/umts_ipc1",
+            ("ls", "-1", "/sys/class/net"): "lo\nrmnet0\nrmnet1\nv4-rmnet1",
+        }
+        for node, driver in (("12100000.pcie", "exynos-pcie-rc"),
+                             ("12060000.sysmmu", "pcie-sysmmu"),
+                             ("cp_shmem", "cp_shmem"), ("cpif", "cp_interface")):
+            paths["readlink", "-f", platform + node + "/driver"] = "/sys/bus/platform/drivers/" + driver
+        for queue in ("legacy", "pktproc", "pktproc_ul"):
+            paths["ls", "-1", platform + "cpif/" + queue] = "region\nstatus"
+
+        def read(*args):
+            self.assertNotEqual(args[0], "cat")
+            return paths[args]
+
+        report = collect(read, bindings_only=True)
+        self.assertEqual(report["endpoint"], "0000:01:00.0")
+        self.assertEqual(report["rmnet_count"], 2)
+        self.assertNotIn("candidate", report)
+        for key, wrong in (
+            (("getprop", "ro.boot.hardware.revision"), "EVT1.0"),
+            (("readlink", "-f", endpoint + "/driver"), "/sys/bus/pci/drivers/dhdpcie"),
+            (("readlink", "-f", endpoint + "/driver/module"), "/sys/module/other"),
+            (("ls", "-1", PCI), "0001:01:00.0"),
+            (("ls", "-1", "/dev/umts_boot0", "/dev/umts_ipc0", "/dev/umts_ipc1"), "/dev/umts_boot0")
+        ):
+            with self.subTest(key=key), patch.dict(paths, {key: wrong}), self.assertRaises(ValueError):
+                collect(read, bindings_only=True)
+
     def test_android_baseline(self):
         for board, data in PROFILES.items():
             endpoint = PCI + "/0000:01:00.0"

@@ -177,6 +177,8 @@ static void fmt_test(const struct s5400_board *b)
 #undef PEEK
 }
 
+#include "transport.inc"
+
 int main(void)
 {
     assert(!s5400_board_lookup(0x61305, 0x10000));
@@ -187,7 +189,8 @@ int main(void)
         assert(b && b->ipc.base == 0xea400000 && b->rx_size == 4096);
         probe_test(b);
         fmt_test(b);
-        printf("%s: PCIe and 2037 FMT lengths passed\n", b->name);
+        transport_test(b);
+        printf("%s: PCIe, 2037 FMT lengths and CPIF loopback passed\n", b->name);
     }
     return 0;
 }

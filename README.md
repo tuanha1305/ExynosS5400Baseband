@@ -2,7 +2,7 @@
 
 Experimental Samsung Exynos 5400 support for UniXNU on the Google Pixel 10a and Pixel 9 Pro XL. Follow [issue #1](https://github.com/tuanha1305/ExynosS5400Baseband/issues/1) for hardware checkpoints.
 
-**Status** — The first port includes production board profiles, a read-only PCIe probe and a Samsung SIT link-frame codec. Tests use host fixtures. Neither board has been tested on hardware. There is no bootable image, modem startup, SIM registration, data service or calling support yet.
+**Status** — The port includes production board profiles, a read-only PCIe probe, CPIF formatted queues and Samsung SIT fragmentation. The Android binding check ran on a stock Pixel 10a. The XNU probe and transport use simulated hardware in tests. There is no bootable image, modem startup, SIM registration, data service or calling support yet.
 
 | Target | Production DTBO ID | Revision | Evidence |
 | --- | --- | --- | --- |
@@ -29,19 +29,35 @@ For Linux sanitizer checks, run
 ```sh
 clang -std=c11 -Iinclude -Wall -Wextra -Werror -O1 -g \
   -fsanitize=address,undefined -fno-omit-frame-pointer \
-  src/probe.c src/fmt.c src/xnu.c tests/test.c -o build/check
+  src/probe.c src/fmt.c src/message.c src/xnu.c tests/test.c -o build/check
 ./build/check
 ```
 
+## Android emulator tests
+
+Start a disposable Android Virtual Device (API 28+) and check its serial with `adb devices`. With Android platform-tools on PATH and the Android NDK installed, run
+
+```sh
+python tools/avd_test.py --serial emulator-5554 --ndk /path/to/android-ndk
+```
+
+The runner checks for QEMU, compiles the C fixture suite with undefined-behavior traps, and runs it on each advertised 64-bit ABI supported by the runner. It removes its temporary executables from the emulator. The Google APIs API 35 x86_64 image tested here also runs arm64-v8a through libndk_translation. Some other images only support native executables.
+
+Both board profiles run against synthetic PCIe configuration space and copied CPIF ring data. Android's virtual modem is independent of these fixtures. This does not test the XNU kernel, physical modem, DMA, SIM or carrier services.
+
 ## Android baseline
 
-On a matching Android device with ADB access, run `python tools/android.py`. The helper reads the device codename, production DT model and PCI sysfs entries. It filters out the Wi-Fi controller and reports only the candidate vendor, device, class, speed and lane count. It does not install an app or change device state. Set ANDROID_SERIAL locally if multiple devices are connected.
+On stock Android with USB debugging authorized, run `python tools/android.py --bindings-only`. This mode checks the MP1.0 revision, PCIe path, driver and module links, SysMMU, CPIF and shared-memory drivers, and the names of the boot and FMT device nodes. It only lists queue interfaces and counts rmnet interfaces. It never opens a modem device or requires root.
+
+On a Pixel 10a, two runs confirmed the direct downstream endpoint at `0000:01:00.0` on `12100000.pcie` bound to `s51xx` in module `cpif`. The Android kernel exposed the legacy, pktproc and pktproc_ul interfaces. This check cannot verify the stock DTBO ID, PCI IDs, live link speed, memory contents or XNU operation.
+
+For the full PCI check on a build that exposes those attributes, run `python tools/android.py`. The helper reads the device codename, production DT model and PCI sysfs entries. It filters out the Wi-Fi controller and reports only the candidate vendor, device, class, speed and lane count. It does not install an app or change device state. Set ANDROID_SERIAL locally if multiple devices are connected.
 
 A permission error, different sysfs layout or unavailable endpoint leaves the result unknown. Android evidence alone cannot establish that the XNU host works.
 
 ## XNU integration
 
-The public API is in [S5400.h](include/S5400.h). Link the matching archive or build the three C files with the board. Call `s5400_xnu_probe` once after the Tensor PCIe driver has powered and trained channel 0 and established a safe route to its downstream function. The current [komodo boot record](https://unixnu.com/devices/komodo) still lists platform work. This repository does not install the call site in that tree.
+The public API is in [S5400.h](include/S5400.h). Link the matching archive or build all four C files with the board. Call `s5400_xnu_probe` once after the Tensor PCIe driver has powered and trained channel 0 and established a safe route to its downstream function. The current [komodo boot record](https://unixnu.com/devices/komodo) still lists platform work. This repository does not install the call site in that tree.
 
 ```c
 /* Populate these fields from the board handoff and the PCIe host, not guesses. */
@@ -60,6 +76,13 @@ enum s5400_result rc = s5400_xnu_probe(&host);
 
 ## CPIF and SIT
 
-`s5400_fmt_encode` creates one unfragmented FMT frame for channel 245 or 246. `s5400_fmt_peek` reads a stable copy of the first 12 KiB of the IPC region, checks the circular queue and returns one frame plus a proposed next tail. It preserves fragment metadata and leaves all shared memory untouched. There is no live ring producer, acknowledgement, fragment reassembly or telephony command translation yet.
+`s5400_fmt_encode` creates one unfragmented FMT frame for channel 245 or 246. `s5400_fmt_peek` reads a stable copy of the first 12 KiB of the IPC region, checks the circular queue and returns one frame plus a proposed next tail. It preserves fragment metadata and leaves all shared memory untouched.
+
+- `s5400_fmt_send` and `s5400_fmt_receive` transfer one frame each through board-supplied IPC callbacks. The board must hold an online session across the call, serialize AP access, handle cache synchronization and signal the peer after a successful commit. Sending requires completed modem initialization. IPC magic and access words alone cannot establish readiness.
+- The producer keeps one byte free, handles wraparound and rechecks IPC state and the AP-owned cursor before publishing. Failed copies can leave unpublished bytes in the TX ring. Retry a full frame after backpressure. Discard RX output after errors.
+- `s5400_fmt_part` splits one message into up to 256 frames with 2,036 bytes of payload each. `s5400_fmt_join` checks the packet ID, channel, remaining fragment count and channel sequence. Keep independent contexts per channel and packet ID. Clear them on timeout, link reset or malformed input.
+- Tests loop a 5,001-byte message through synthetic TX and RX rings, including wrapping headers, sequence rollover, backpressure and failed cursor publication. The test peer copies memory and never transmits to the phone.
+
+The board still needs a Tensor PCIe host, verified IPC mapping, modem boot, notification/acknowledgement handling and telephony command translation.
 
 The [Qualcomm CommCenter bridge](https://github.com/UniXNU/QcomSdx70Baseband/tree/main/commcenter) is a future host interface reference. This component has no dependency on Qualcomm MPSS, IPA, QMI or QRTR.

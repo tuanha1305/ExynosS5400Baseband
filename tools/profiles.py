@@ -32,7 +32,7 @@ def render():
         fields = [int(f[key], 16) for key in
                   ("head_tail_offset", "buffer_offset", "txq_size", "rxq_size")]
         index, buffer, tx, rx = fields
-        if not (0 <= index and index + 16 <= buffer and min(tx, rx) > 2048
+        if not (8 <= index and index % 4 == 0 and index + 16 <= buffer and min(tx, rx) > 2048
                 and buffer + tx + rx <= int(b["regions"]["ipc"][1], 16)):
             raise ValueError(f"bad {name} FMT geometry")
         rows.append("        " + ", ".join(hex(v) for v in fields) + ",")
