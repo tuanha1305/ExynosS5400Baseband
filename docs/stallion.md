@@ -23,6 +23,8 @@ The generator refuses to overwrite existing files. Both outputs are unsigned ADT
 | Board | DTBO ID `0x61306`, revision `0x10000`, normalized compatibility strings `google,stallion` and `google,zumapro` |
 | CPUs | Eight MPIDRs from `0x0` to `0x700` in steps of `0x100`, ARMv9.2, 24,576,000 Hz timer |
 | PSCI | 1.0, SMC |
+| Architectural timer | Virtual PPI 11, INTID 27 |
+| Exynos UART0 | `0x10870000` with 256 bytes, 32-bit accesses, SPI 641 |
 | GICv3 | Distributor at `0x10400000` with 64 KiB, redistributors at `0x10440000` with 2 MiB |
 | PCIe SysMMU | HSI1 at `0x12060000` with 64 KiB, fault SPI 424 |
 | PCIe primary MSI | Level-high SPI 416, GIC INTID 448 |

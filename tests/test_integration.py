@@ -39,6 +39,13 @@ class IntegrationTest(unittest.TestCase):
             devices = root.children[b"arm-io"].children
             self.assertEqual(struct.unpack("<4Q", devices[b"intc"].props[b"reg"]),
                              (0x400000, 0x10000, 0x440000, 0x200000))
+            timer = root.children[b"timer"].props
+            self.assertEqual(timer[b"virtual-ppi"], struct.pack("<I", 11))
+            self.assertEqual(timer[b"clock-frequency"], struct.pack("<I", 24576000))
+            uart = devices[b"uart0"].props
+            self.assertEqual(struct.unpack("<QQ", uart[b"reg"]), (0x870000, 0x100))
+            self.assertEqual(uart[b"reg-io-width"], struct.pack("<I", 4))
+            self.assertEqual(uart[b"uart-spi"], struct.pack("<I", 641))
             mmu = devices[b"pcie-sysmmu"].props
             self.assertEqual(struct.unpack("<QQ", mmu[b"reg"]), (0x2060000, 0x10000))
             self.assertEqual(mmu[b"fault-spi"], struct.pack("<I", 424))

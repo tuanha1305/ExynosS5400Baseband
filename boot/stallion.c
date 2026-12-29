@@ -1,4 +1,5 @@
 #include "S5400StallionBoot.h"
+#include "S5400Early.h"
 #include "xnu_internal.h"
 #include <pexpert/arm64/boot.h>
 #include <pexpert/device_tree.h>
@@ -10,17 +11,38 @@ _Static_assert(sizeof(boot_args) == 0x480 && offsetof(boot_args, virtBase) == 8 
                offsetof(boot_args, memSizeActual) == 1144, "unsupported boot ABI");
 
 /* Apple device tree data can be only four-byte aligned. */
-static bool values(DTEntry node, const char *key, uint64_t a, uint64_t b, unsigned count)
+static bool property(DTEntry node, const char *key, const void *expected, unsigned length)
 {
     const void *raw = NULL;
     unsigned size = 0;
-    const uint64_t words[] = {a, b};
-    if (SecureDTGetProperty(node, key, &raw, &size) != kSuccess || !raw || size != count * 8)
+    if (SecureDTGetProperty(node, key, &raw, &size) != kSuccess || !raw || size != length)
         return false;
     for (unsigned i = 0; i < size; ++i)
-        if (((const uint8_t *)raw)[i] != ((const uint8_t *)words)[i])
+        if (((const uint8_t *)raw)[i] != ((const uint8_t *)expected)[i])
             return false;
     return true;
+}
+
+static bool values(DTEntry node, const char *key, uint64_t a, uint64_t b, unsigned count)
+{
+    const uint64_t words[] = {a, b};
+    return property(node, key, words, count * 8);
+}
+
+static bool early_devices(void)
+{
+    DTEntry uart, timer;
+    const uint32_t hz = S5400_STALLION_HZ, ppi = S5400_TIMER_INTID - 16;
+    const uint32_t width = 4, spi = 641;
+    return SecureDTLookupEntry(NULL, "/timer", &timer) == kSuccess && timer &&
+           property(timer, "compatible", "arm,armv8-timer", sizeof "arm,armv8-timer") &&
+           property(timer, "clock-frequency", &hz, sizeof hz) &&
+           property(timer, "virtual-ppi", &ppi, sizeof ppi) &&
+           SecureDTLookupEntry(NULL, "/arm-io/uart0", &uart) == kSuccess && uart &&
+           property(uart, "compatible", "samsung,exynos-uart", sizeof "samsung,exynos-uart") &&
+           values(uart, "reg", 0x870000, 0x100, 2) &&
+           property(uart, "reg-io-width", &width, sizeof width) &&
+           property(uart, "uart-spi", &spi, sizeof spi);
 }
 
 static bool usable(uint64_t start, uint64_t bytes)
@@ -66,7 +88,7 @@ enum s5400_result s5400_stallion_boot_check(const struct boot_args *args,
         return S5400_INVALID;
 
     const struct s5400_board *board = s5400_board_lookup(id, rev);
-    if (id != 0x61306 || !board || !s5400_stallion_platform(board))
+    if (id != 0x61306 || !board || !s5400_stallion_platform(board) || !early_devices())
         return S5400_BOARD_MISMATCH;
     return s5400_xnu_admit(board);
 }

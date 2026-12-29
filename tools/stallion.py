@@ -12,6 +12,9 @@ else:
 
 CPU_REGS = tuple(range(0, 0x800, 0x100))
 TIMER_HZ = 24576000
+VIRTUAL_PPI = 11
+UART = (0x10870000, 0x100)
+UART_SPI = 641
 GIC = [(0x10400000, 0x10000), (0x10440000, 0x200000)]
 PROFILE = adt.PROFILES["stallion"]
 MEMORY = adt.ROOT / "boards/stallion-memory.json"
@@ -60,12 +63,22 @@ def validate(tree, seq):
     require(tree.text("/psci", "compatible"), "arm,psci-1.0", "PSCI")
     require(tree.text("/psci", "method"), "smc", "PSCI method")
     require(tree.cell("/timer", "clock-frequency"), TIMER_HZ, "timer")
+    require(tree.text("/timer", "compatible"), "arm,armv8-timer", "timer type")
+    require(tree.cells("/timer", "interrupts"),
+            [v for ppi in (13, 14, VIRTUAL_PPI, 10) for v in (1, ppi, 0xff08, 0)],
+            "architectural timer PPIs")
+    uart = "/uart@10870000"
+    require(tree.text(uart, "compatible"), "samsung,exynos-uart", uart)
+    require(tree.text(uart, "status"), "okay", uart)
+    require(tree.windows(uart), [(hex(UART[0]), hex(UART[1]))], "UART range")
+    require(tree.cell(uart, "reg-io-width"), 4, "UART access width")
+    require(tree.cells(uart, "interrupts"), [0, UART_SPI, 4, 0], "UART interrupt")
     parent = tree.cell("/", "interrupt-parent")
     gic = tree.resolve(parent)
     require(tree.text(gic, "compatible"), "arm,gic-v3", "GIC")
     require(tree.cell(gic, "#interrupt-cells"), 4, "GIC interrupt format")
     require(tree.windows(gic), [(hex(a), hex(n)) for a, n in GIC], "GIC ranges")
-    for path in ("/pcie@12100000", "/sysmmu@12060000"):
+    for path in ("/pcie@12100000", "/sysmmu@12060000", "/timer", uart):
         override = tree.prop(path, "interrupt-parent", optional=True)
         if override is not None:
             require(override, struct.pack(">I", parent), path)
@@ -94,12 +107,20 @@ def build(*, managed=False):
         b"hsi-block": word(PROFILE["hsi_block"]),
         b"fault-spi": word(PROFILE["sysmmu_spi"][0]),
     })
+    uart = node(b"uart0", {
+        b"compatible": b"samsung,exynos-uart\0", b"reg": reg([UART]),
+        b"reg-io-width": word(4), b"uart-spi": word(UART_SPI),
+    })
+    timer = node(b"timer", {
+        b"compatible": b"arm,armv8-timer\0", b"clock-frequency": word(TIMER_HZ),
+        b"virtual-ppi": word(VIRTUAL_PPI),
+    })
     bus = node(b"arm-io", {b"ranges": adt.RANGES, b"#address-cells": word(2),
-                           b"#size-cells": word(2)}, [intc, mmu])
+                           b"#size-cells": word(2)}, [intc, mmu, uart])
     raw = node(b"device-tree", {b"compatible": b"google,stallion\0google,zumapro\0"}, [
         node(b"cpus", {}, cpus),
         node(b"psci", {b"compatible": b"arm,psci-1.0\0", b"method": b"smc\0"}),
-        bus,
+        timer, bus,
     ])
     return adt.augment(raw, "stallion", managed=managed)
 

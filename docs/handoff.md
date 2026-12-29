@@ -21,7 +21,7 @@ python -m unittest discover -s tests
 
 Omit `--run` for build only. To use Docker, build the runner with `docker build -t s5400-qemu:local - < boot/Dockerfile` in a POSIX shell, or `Get-Content boot/Dockerfile | docker build -t s5400-qemu:local -` in PowerShell. Replace `--run` with `--docker s5400-qemu:local`. The runner receives just a read-only guest ELF and has networking disabled.
 
-The successful run ends with `PASS: stallion diagnostic, modem disabled`. Three separate negative runs must reject a shifted ADT pointer, inconsistent memory metadata and an incorrect board name. Each prints its expected failure and the tool exits successfully only when every result matches.
+The successful run ends with `PASS: stallion diagnostic, modem disabled`. Five separate negative runs must reject a shifted ADT pointer, inconsistent memory metadata, an incorrect board name, a wrong virtual timer PPI and an unsupported UART access width. Each prints its expected failure and the tool exits successfully only when every result matches.
 
 ## Memory evidence and limits
 
@@ -29,11 +29,29 @@ The successful run ends with `PASS: stallion diagnostic, modem disabled`. Three 
 
 [The generator](../tools/handoff.py) checks bounds, alignment, overlap and the high virtual alias. It assumes an independently owned contiguous range. Only the QEMU fixture supplies one here. The guest uses a 256 MiB window starting at 0x80000000, with boot arguments at 0x80010000, the tree at 0x80020000, the entry at 0x80200000 and a kernel data limit at 0x80400000. These are fixture addresses. Never use this layout to place a payload on a phone.
 
-The [guest](../boot/virt.c) runs on one virtual Cortex-A57. It uses 4 KiB pages and a PL011 console. It maps only the diagnostic image and metadata, enables translation, switches code, exception vectors and stack to the high alias, and removes the low RAM mapping. CPU translation probes check the read-only ADT, the guard page and absence of low mappings for the code, tree, modem IPC and MSI addresses. These checks say nothing about device DMA isolation. No Pixel registers are accessed.
+The [guest](../boot/virt.c) runs on one virtual Cortex-A57. It uses 4 KiB pages and a PL011 console. It maps the diagnostic image, metadata and specific GIC and UART pages, enables translation, switches code, exception vectors and stack to the high alias, and removes the low RAM mapping. CPU translation probes check the read-only ADT, the guard page and absence of low mappings for the code, tree, modem IPC and MSI addresses. These checks say nothing about device DMA isolation. No Pixel registers are accessed.
+
+## Interrupt and console tests
+
+The [assembly IRQ entry](../boot/virt.S) saves general registers on the high stack and returns with `eret`. All guest C objects use `-mgeneral-regs-only`. Only the guest initializes the global distributor, CPU interface and exception vectors. It owns one CPU and a cold GICv3 with a single security state. These operations must stay out of a running phone kernel.
+
+| Test | QEMU virt | Pixel 10a evidence |
+| --- | --- | --- |
+| GICv3 | Distributor at 0x08000000 and CPU0 redistributor at 0x080a0000 | Stock DT describes 0x10400000 and 0x10440000 |
+| Generic timer | Read CNTFRQ_EL0 locally, take three Group 1 IRQs on INTID 27 | Stock timer clock 24,576,000 Hz and virtual PPI 11 |
+| UART | PL011 at 0x09000000, transmit interrupt on SPI 1 / INTID 33 | Exynos at 0x10870000, 256 bytes, 32-bit accesses and SPI 641 |
+
+The timer test rejects an incorrect clock, undersized mapping, zero interval, duplicate arm and wrong INTID. It cancels a timer and repeats cancellation after a masked expiry. On the next expiry it waits for CNTV_CTL_EL0.ISTATUS before unmasking IRQs. The handler disables the timer before EOI. After two more one-shot interrupts the guest checks the saved compare, control, priority, enable, pending and active state. The PL011 test writes a byte, checks the pending TX condition, takes a separate shared interrupt, clears the source and checks for complete teardown.
+
+The [QEMU board](https://github.com/qemu/qemu/blob/v8.2.2/hw/arm/virt.c) and [PL011 implementation](https://github.com/qemu/qemu/blob/v8.2.2/hw/char/pl011.c) define the virtual routing and transmit behavior. The [ARM timer binding](https://github.com/torvalds/linux/blob/master/Documentation/devicetree/bindings/timer/arm,arch_timer.yaml) specifies the virtual timer in the third interrupt tuple. The [GICv3 definitions](https://github.com/torvalds/linux/blob/master/include/linux/irqchip/arm-gic-v3.h) and [Samsung serial definitions](https://github.com/torvalds/linux/blob/master/include/linux/serial_s3c.h) document the register fields used here.
+
+The [early I/O API](../include/S5400Early.h) requires a platform-owned interrupt domain. Only use an exclusive, unused local virtual timer with IRQs masked on its owning CPU. The platform must prepare the redistributor and Group 1 route first. Use `S5400_STALLION_HZ` on the Pixel and stop on a clock mismatch. The platform handler acknowledges the interrupt, calls `s5400_early_timer_fire` for INTID 27 and completes the EOI and any required deactivation. Close before handing the timer to XNU. Never borrow a live scheduler timer.
+
+The Exynos byte writer assumes the board already owns the powered UART with clocks, mux, baud rate and CPU transmit mode configured. It polls with a finite budget and leaves the configuration untouched. Only the simulated register tests exercise this code. No UART is selected as the physical Pixel console by this experiment.
 
 ## UniXNU integration point
 
-`build/virt/` contains the test ELF, `args.bin`, `stallion.adt` and two Mach-O objects named `StallionBoot-<arch>.o`. Only the architecture-matched early check object and matching baseband archive participate in the optional Darwin link test. The [early check](../boot/stallion.c) has no QEMU, UART or MMU initialization code. The check uses the pinned ARM64 ABI, generated fixed reservations and SecureDT. The shims and stand-ins are for compilation and testing. Verify the ABI and exports in the real kernel build.
+`build/virt/` contains the test ELF, `args.bin`, `stallion.adt` and a pair of Mach-O objects per architecture named `StallionBoot-<arch>.o` and `StallionEarly-<arch>.o`. The optional Darwin link test uses these objects with the matching baseband archive. The [early check](../boot/stallion.c) has no QEMU, UART or MMU initialization code. The check uses the pinned ARM64 ABI, generated fixed reservations and SecureDT. The shims and stand-ins are for compilation and testing. Verify the ABI and exports in the real kernel build.
 
 For a board worker using this handoff format, call [s5400_stallion_boot_check](../include/S5400StallionBoot.h) immediately after [initial platform setup](https://github.com/apple-oss-distributions/xnu/blob/xnu-10063.141.1/osfmk/arm/arm_init.c) and before [the device tree slides](https://github.com/apple-oss-distributions/xnu/blob/xnu-10063.141.1/pexpert/arm/pe_init.c). Pass the original physical BootArgs address separately because XNU may have copied the structure. Pass an independently established overlay ID and revision. The current contract expects BootArgs before DeviceTree, a single contiguous owned range and a trusted tree already initialized by platform code.
 

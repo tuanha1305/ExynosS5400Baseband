@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 
@@ -39,12 +40,13 @@ def compile_guest(d, args):
              "-ffunction-sections", "-fdata-sections", "-O2", "-I", d, "-I", ROOT / "include",
              "-I", ROOT / "src", "-include", BOOT / "compat.h", "-std=gnu11"]
     for arch in ("arm64", "arm64e"):
-        subprocess.run(["clang", f"--target={arch}-apple-ios17.0", *flags[2:],
-                        "-mno-red-zone", "-Wall", "-Wextra", "-Werror", "-Wconversion",
-                        "-c", BOOT / "stallion.c", "-o", OUT / f"StallionBoot-{arch}.o"], check=True)
+        for src, name in (("stallion.c", "StallionBoot"), ("early.c", "StallionEarly")):
+            subprocess.run(["clang", f"--target={arch}-apple-ios17.0", *flags[2:],
+                            "-mno-red-zone", "-Wall", "-Wextra", "-Werror", "-Wconversion",
+                            "-c", BOOT / src, "-o", OUT / f"{name}-{arch}.o"], check=True)
     objects = []
     for src in (d / "device_tree.c", ROOT / "src/adt.c", ROOT / "src/probe.c",
-                BOOT / "stallion.c", BOOT / "virt.c"):
+                BOOT / "stallion.c", BOOT / "early.c", BOOT / "virt.c"):
         obj = d / (src.stem + ".o")
         warnings = [] if src.parent == d else ["-Wall", "-Wextra", "-Werror", "-Wconversion"]
         subprocess.run([*flags, *warnings, "-c", src, "-o", obj], check=True)
@@ -72,6 +74,10 @@ def run_guest(d, docker, expect):
                              "-no-reboot", "-kernel", "/guest.elf" if docker else d / ELF],
                             timeout=20, check=True, stdout=subprocess.PIPE, text=True)
     print(result.stdout, end="")
+    if expect.startswith("PASS:") and not all(marker in result.stdout for marker in (
+            "GICv3: Group 1 enabled", "CNTV: 3 IRQs on INTID 27", "PL011: TX IRQ on INTID 33",
+            "simulated Exynos TX and timeout passed")):
+        raise SystemExit("guest skipped an interrupt or console test")
     if not result.stdout.endswith(expect + "\n"):
         raise SystemExit(f"guest did not reach {expect}")
 
@@ -108,6 +114,14 @@ def main():
             wrong = tree.replace(b"google,stallion\0", b"google,invalid!\0")
             link(d, objects, args, wrong)
             run_guest(d, opts.docker, "FAIL: stallion platform")
+            for name, expected, invalid in ((b"virtual-ppi", 11, 14), (b"reg-io-width", 4, 1)):
+                original = struct.pack("<32sII", name, 4, expected)
+                if tree.count(original) != 1:
+                    raise ValueError(f"missing or ambiguous {name!r}")
+                wrong = tree.replace(original, struct.pack("<32sII", name, 4, invalid))
+                print("Rejecting invalid", name.decode())
+                link(d, objects, args, wrong)
+                run_guest(d, opts.docker, "FAIL: stallion platform")
 
 
 if __name__ == "__main__":

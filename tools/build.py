@@ -56,10 +56,11 @@ def main():
             # Keep stand-ins for XNU symbols out of the archive.
             extra = []
             if args.with_handoff:
-                early = ROOT / "build/virt" / f"StallionBoot-{args.target}.o"
-                if not early.is_file():
-                    parser.error("run tools/virt.py to build the early object first")
-                extra.append(early)
+                for name in ("StallionBoot", "StallionEarly"):
+                    early = ROOT / "build/virt" / f"{name}-{args.target}.o"
+                    if not early.is_file():
+                        parser.error("run tools/virt.py to build the early objects first")
+                    extra.append(early)
                 flags.append("-DS5400_TEST_HANDOFF")
             caller = out / "link.o"
             run(os.environ.get("CXX", "clang++"), "-std=c++17", *flags, "-fno-exceptions",
