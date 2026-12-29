@@ -4,12 +4,16 @@
 
 ## Verified scope
 
-- UniXNU selects `stallion_defconfig`, resolves `zumapro` and finds the ArmDTPlatform, ArmCpu and SoftwareAES archive inputs in the Linux build tree.
-- The checker applies 29 platform patches and the device hook to a temporary Git index at the pinned Apple revision. It verifies the order of the hook relative to the boot argument copy, platform initialization and VM initialization.
+- UniXNU selects `stallion_defconfig`, resolves `zumapro` and finds the ArmDTPlatform, ArmCpu and SoftwareAES archive inputs plus the XnuPrelink module needed by the SoftwareAES builder in the Linux build tree.
+- The checker applies 29 platform patches, the public entitlement header fix and the device hook to a temporary Git index at the pinned Apple revision. It verifies the order of the hook relative to the boot argument copy, platform initialization and VM initialization.
 - The device recipe builds `libStallion.a`. The link check resolves its imports against Apple's pinned SecureDT implementation using a test caller and minimal runtime definitions. The caller, Apple reader and runtime stand-ins stay outside the archive.
 - The [QEMU test](handoff.md) invokes the same entry after enabling translation. It exercises the C adapter independently of the patched XNU startup code.
 
-The full XNU build stopped at the Linux toolchain check for `/opt/unixnu-linux/llvm/bin/clang`. The upstream installer also needs host LLVM development tools. The standalone link checks use stock Clang and Darwin LLD. A successful check does not establish that the complete kernel builds, that IOKit starts, or that the phone can boot.
+The [Linux build](linux.md) produced a native ARM64 Mach-O executable using the pinned XNU toolchain. The upstream audits checked 1,010 target objects and both 4 KiB translation granules. The staged executable matched the unstripped kernel and had no undefined symbols. Disassembly of `arm_init` showed one direct call to `s5400_stallion_kernel_entry` between the first `PE_init_platform` call and `arm_vm_init`.
+
+The [header patch](../unixnu/kernel/exec-public-header.patch) uses the same public entitlement declarations as UniXNU's networking patch. It changes only an include. The Linux wrapper applies the [ArmCpu patch](../unixnu/kernel/armcpu-diagnostic.patch) to a build-local copy of the pinned driver. This keeps optional platform sleep and PSCI idle callbacks disabled. The diagnostic profile has no display or GPU state providers for those callbacks. GIC and timer code remains in the driver.
+
+This is a static build result. No prelinked kernelcache extensions were added. The kernel has yet to run in an emulator or on a phone. IOKit startup and modem access remain untested.
 
 ## Reproduce the checks
 
@@ -18,7 +22,7 @@ Use clean local Git checkouts of [UniXNU at 8d507ace](https://github.com/UniXNU/
 Run from the baseband repository root. The following commands assume sibling checkouts.
 
 ```sh
-git -C ../UniXNU submodule update --init --depth 1 -- drivers/ArmCpu drivers/ArmDTPlatform drivers/SoftwareAES
+git -C ../UniXNU submodule update --init --depth 1 -- drivers/ArmCpu drivers/ArmDTPlatform drivers/SoftwareAES kits/XnuPrelink
 python3 ../UniXNU/unixnu defconfig stallion_defconfig -D unixnu --out build/unixnu
 python3 ../UniXNU/unixnu release --no-deps --check -D unixnu --out build/unixnu
 python3 tools/check_unixnu.py --unixnu ../UniXNU --xnu ../xnu
@@ -26,11 +30,7 @@ python3 tools/check_unixnu.py --unixnu ../UniXNU --xnu ../xnu
 
 On Linux or macOS add `--preflight` to the last command to assemble the source symlinks and run UniXNU's kernel input checks. Use a dedicated output directory. The device archive appears at `build/unixnu/stallion/ipados-17.7.11-21H461/stallion/tree/build/stallion/libStallion.a`. UniXNU expands the same location from the defconfig's `CONFIG_XNU_EXTRA_LD_ARCHIVES` value. No IPSW or phone is needed for the checks.
 
-A full kernel attempt needs the [upstream kernel toolchain](https://github.com/UniXNU/UniXNU/blob/8d507acef18c003e276199af3a72edecf27fa881/scripts/linux/setup-toolchain.py) or a supported macOS environment, and the other upstream source dependencies. In a prepared build environment, run the following kernel-only command.
-
-```sh
-python3 ../UniXNU/unixnu build kernel --skip-prelink -D unixnu --out build/unixnu --local-module refer:xnu=../xnu
-```
+For the full native build, follow the [Docker instructions](linux.md). Use the wrapper to select the local ArmCpu copy. The unmodified upstream driver imports optional power hooks that this XNU profile does not export.
 
 ## Handoff contract
 

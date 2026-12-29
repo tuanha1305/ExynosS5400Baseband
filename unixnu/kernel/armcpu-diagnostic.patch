@@ -1,0 +1,23 @@
+--- a/ArmCpu.cpp
++++ b/ArmCpu.cpp
+@@ -72,2 +72,5 @@
++// Stallion's diagnostic kernel lacks the platform suspend and idle callbacks.
++static constexpr bool kStallionPowerHooks = false;
++
+ extern "C" void (*arm64_platform_sleep_hook) (boolean_t boot_cpu) __attribute__((weak_import));
+ extern "C" boolean_t (*arm64_platform_idle_enter_hook) (cpu_id_t cpu_id, boolean_t no_local_timer,
+@@ -731,3 +734,3 @@
+     gSleepWakeAfterS = wakeAfter;
+-    if (sleep == 1 && &arm64_platform_sleep_hook && !skipGic && psciConduit (&gSleepHvc)) {
++    if (kStallionPowerHooks && sleep == 1 && &arm64_platform_sleep_hook && !skipGic && psciConduit (&gSleepHvc)) {
+       gSleepEnabled = true;
+@@ -748,3 +751,3 @@
+     if (psciIdle > ARMCPU_PSCI_MODE_MAX) { psciIdle = ARMCPU_PSCI_MODE_MAX; }
+-    if (psciIdle != 0 && &arm64_platform_idle_enter_hook && &arm64_platform_idle_resume_hook &&
++    if (kStallionPowerHooks && psciIdle != 0 && &arm64_platform_idle_enter_hook && &arm64_platform_idle_resume_hook &&
+         !skipGic && psciConduit (&gPsciIdleHvc)) {
+@@ -1184,3 +1187,4 @@
+ boolean_t ArmCpu::psciIdleEnter (cpu_id_t cpu, boolean_t noLocalTimer, boolean_t (*migrateLocalTimers) (void))
+ {
++  if (!kStallionPowerHooks) { return FALSE; }
+   ArmCpu *self = static_cast<ArmCpu *> (cpu);

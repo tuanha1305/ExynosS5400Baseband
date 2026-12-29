@@ -58,7 +58,7 @@ A permission error, different sysfs layout or unavailable endpoint leaves the re
 
 ## UniXNU kernel profile
 
-The [Stallion kernel profile](docs/kernel.md) includes a 4 KiB ARM64 defconfig, an early XNU board check and a separate diagnostic archive. UniXNU configuration, patch application and the SecureDT link test pass. A complete kernel build and physical boot remain unverified.
+The [Stallion kernel profile](docs/kernel.md) includes a 4 KiB ARM64 defconfig, an early XNU board check and a separate diagnostic archive. The [Linux build](docs/linux.md) links a native XNU 10063.141.1 kernel and verifies the call from `arm_init` in the executable. Hardware boot, IOKit startup and modem operation remain unverified.
 
 ## ARM64 boot diagnostic
 
