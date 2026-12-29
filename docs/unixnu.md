@@ -1,6 +1,6 @@
 # UniXNU board integration
 
-This component provides offline preparation, a read-only diagnostic path and a board-managed cold-start entry. The [komodo status record](https://unixnu.com/devices/komodo) tracks native Tensor platform bring-up. No XNU kernel or boot image is built here. The Pixel 10a still needs its own board tree and host.
+This component provides offline preparation, a read-only diagnostic path and a board-managed cold-start entry. The [komodo status record](https://unixnu.com/devices/komodo) tracks native Tensor platform bring-up. No XNU kernel or boot image is built here. The [Pixel 10a board adapter](stallion.md) supplies the modem-related ADT subset. It still needs a bootable platform tree and kernel services.
 
 ## Generate an Apple device tree
 
@@ -12,7 +12,7 @@ python tools/adt.py --board komodo build/komodo.adt build/komodo-s5400.adt
 python tools/build.py test --adt build/komodo-s5400.adt
 ```
 
-For stallion, use a native stallion ADT with root compatibility strings `google,stallion` and `google,zumapro`. The generator rejects a komodo tree for this target. Neither the generated properties nor a matching model name prove which Android overlay the physical phone selected.
+For stallion host tests, run `python tools/stallion.py build/stallion-diag.adt`. For integration, use a native stallion ADT with root compatibility strings `google,stallion` and `google,zumapro`. The generator rejects a komodo tree for this target. Neither the generated properties nor a matching model name prove which Android overlay the physical phone selected.
 
 The default disabled node at `/arm-io/s5400` describes the diagnostic interface. Its `reg` entries are ELBI and DBI offsets relative to the 256 MiB bus at 0x10000000. The CFG0 window is outside that bus and uses a separate physical address and length. The tool leaves existing children, RAM ownership, interrupts and power policy unchanged. It adds no DMA reservations. Validate the final DarwinBoot memory placement independently before considering any active boot.
 

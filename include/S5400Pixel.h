@@ -56,7 +56,9 @@ struct s5400_pixel_ops {
      * CON/DAT registers on exclusively owned, preconfigured GPIO banks. */
     bool (*sample)(void *, const struct s5400_pin *, bool *high);
     bool (*drive)(void *, const struct s5400_pin *, bool high);
-    /* Atomic identity map/unmap including TLB sync. False changes nothing. */
+    /* Include TLB sync. External providers must be atomic. An internal
+     * adapter may instead retain a failed map for its own quiesce callback
+     * and resume a failed unmap on retry while the domain stays isolated. */
     bool (*identity)(void *, uint8_t hsi, const struct s5400_window *, bool map);
     /* Bring up clocks and MMIO with LTSSM disabled. Apply validated PMA/PCS
      * settings under reset, then PMU and host setup with PERST still low. */

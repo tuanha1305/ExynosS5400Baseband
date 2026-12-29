@@ -58,9 +58,9 @@ A permission error, different sysfs layout or unavailable endpoint leaves the re
 
 ## UniXNU integration
 
-[ADT generation and verification](docs/unixnu.md) describes the default diagnostic node, the four-page [XNU probe and explicit board entry](include/S5400Xnu.h) and the host test using Apple's SecureDT reader. Only the komodo tree generator has been exercised. The stallion ADT tests use a synthetic board description.
+[ADT generation and verification](docs/unixnu.md) describes the default diagnostic node, the four-page [XNU probe and explicit board entry](include/S5400Xnu.h) and the host test using Apple's SecureDT reader. The [Pixel 10a board adapter](docs/stallion.md) has its own ADT generator, a GIC interrupt bridge and retryable HSI1 page management. Both diagnostic and managed trees passed the host SecureDT tests.
 
-The [local factory archive check](docs/unixnu.md#factory-archive) matched Pixel 10a build CP1A.260505.005, including the radio version and bootloader overlay index. All four packaged base trees matched the modem profile after applying the production overlay. No images are written or distributed.
+The [local factory archive check](docs/unixnu.md#factory-archive) matched Pixel 10a build CP1A.260505.005, including the radio version and bootloader overlay index. All four packaged base trees matched the modem and platform profiles after applying the production overlay. No images are written or distributed.
 
 ## Tensor G4 platform
 

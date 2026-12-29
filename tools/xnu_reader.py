@@ -57,7 +57,7 @@ def main():
         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-Iinclude", "-I", d,
                         "-include", d / "host.h", d / "device_tree.c", "tests/xnu_reader.c",
                         "src/adt.c", "src/probe.c", "src/rc.c", "src/xnu.c",
-                        "src/pixel.c", "src/boot.c", "src/phy.c", "src/tensor.c", "src/xnu_bus.c", "-o", test],
+                        "src/pixel.c", "src/boot.c", "src/phy.c", "src/tensor.c", "src/xnu_bus.c", "src/stallion.c", "-o", test],
                        cwd=ROOT, check=True)
         mode = "managed" if args.expect_managed else "disabled"
         subprocess.run([test, d / "tree.adt", args.board, mode], check=True)

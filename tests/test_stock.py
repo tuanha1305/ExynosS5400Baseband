@@ -63,11 +63,13 @@ class StockTest(unittest.TestCase):
                 z.writestr(f"{prefix}/image-{prefix}.zip", inner.getvalue())
             sha = hashlib.sha256(path.read_bytes()).hexdigest()
             with patch.object(firmware, "FACTORY_SHA256", sha), patch.object(stock, "Tree"), \
+                    patch.object(stock.stallion, "validate") as validate, \
                     patch.object(stock, "inventory", return_value=expected) as inventory:
                 report = firmware.inspect(path, "fixture", phone)
                 self.assertEqual(report["device_dtbo_index"], 8)
                 self.assertEqual(report["stock_tree"]["matched_bases"], 4)
                 self.assertEqual(inventory.call_count, 4)
+                self.assertEqual(validate.call_count, 4)
                 self.assertFalse(report["signature_verified"])
                 self.assertNotEqual(report["radio_sha256"], report["modem_image"]["sha256"])
                 with self.assertRaisesRegex(ValueError, "index"):

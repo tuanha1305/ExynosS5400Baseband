@@ -27,7 +27,7 @@ static bool acquire(void *ctx)
     return s->owned;
 }
 
-static const struct s5400_window *region(const struct s5400_board *b, unsigned index)
+const struct s5400_window *s5400_pixel_region(const struct s5400_board *b, unsigned index)
 {
     switch (index) {
     case 0: return &b->ipc;
@@ -53,7 +53,7 @@ bool s5400_pixel_stop(struct s5400_pixel *s)
         return false;
     s->quiet = true;
     while (s->mapped) {
-        if (!ops->identity(ctx, b->pixel.hsi, region(b, s->mapped - 1), false))
+        if (!ops->identity(ctx, b->pixel.hsi, s5400_pixel_region(b, s->mapped - 1), false))
             return false;
         --s->mapped;
     }
@@ -93,7 +93,7 @@ static bool power(void *ctx)
     if (!ops->supplies_ready(ops->rc.ctx, p->pmic_usid, p->clock_usid) || !s5400_tensor_power(s))
         return false;
     const struct s5400_window *w;
-    while ((w = region(b, s->mapped)) != NULL) {
+    while ((w = s5400_pixel_region(b, s->mapped)) != NULL) {
         if (!ops->identity(ops->rc.ctx, p->hsi, w, true))
             return false;
         ++s->mapped;

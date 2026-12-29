@@ -135,7 +135,10 @@ static enum s5400_result soc_poll(void *ctx, enum s5400_phase phase)
     assert(f->pixel.boot.elbi[0x18/4] == 0x400 && dbi[0x830/4] == 0x100);
     assert(f->handler(f->argument, 414) == S5400_INVALID);
     dbi[0x830/4] |= 0x30;
-    enum s5400_result status = f->handler(f->argument, 416);
+    uint32_t irq = f->pixel.boot.host.services ? 448u : 416u;
+    if (irq == 448)
+        assert(f->handler(f->argument, 416) == S5400_INVALID);
+    enum s5400_result status = f->handler(f->argument, irq);
     if (status != S5400_OK)
         return status;
     assert(f->events == 3 && f->delivered == 1);

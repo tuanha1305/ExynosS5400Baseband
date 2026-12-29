@@ -101,6 +101,28 @@ enum s5400_result s5400_xnu_admit(const struct s5400_board *b)
     return enabled ? S5400_OK : S5400_DISABLED;
 }
 
+bool s5400_stallion_platform(const struct s5400_board *b)
+{
+    DTEntry gic = NULL, mmu = NULL, psci = NULL, cpu = NULL;
+    static const uint64_t regs[] = {0x400000, 0x10000, 0x440000, 0x200000};
+    const uint64_t domain[] = {b->pixel.sysmmu.base - 0x10000000, b->pixel.sysmmu.size};
+    const uint32_t hsi = 1, fault = 424, timer = 24576000, boot_cpu = 0;
+    return SecureDTLookupEntry(NULL, "/arm-io/intc", &gic) == kSuccess && gic &&
+           same(gic, "compatible", "arm,gic-v3", sizeof "arm,gic-v3") &&
+           same(gic, "reg", regs, sizeof regs) &&
+           SecureDTLookupEntry(NULL, "/arm-io/pcie-sysmmu", &mmu) == kSuccess && mmu &&
+           same(mmu, "compatible", "samsung,pcie-sysmmu", sizeof "samsung,pcie-sysmmu") &&
+           same(mmu, "reg", domain, sizeof domain) &&
+           same(mmu, "hsi-block", &hsi, sizeof hsi) &&
+           same(mmu, "fault-spi", &fault, sizeof fault) &&
+           SecureDTLookupEntry(NULL, "/psci", &psci) == kSuccess && psci &&
+           same(psci, "compatible", "arm,psci-1.0", sizeof "arm,psci-1.0") &&
+           same(psci, "method", "smc", sizeof "smc") &&
+           SecureDTLookupEntry(NULL, "/cpus/cpu0", &cpu) == kSuccess && cpu &&
+           same(cpu, "reg", &boot_cpu, sizeof boot_cpu) &&
+           same(cpu, "timebase-frequency", &timer, sizeof timer);
+}
+
 enum s5400_result s5400_xnu_pixel_start(struct s5400_pixel *session,
                                         const struct s5400_pixel_ops *ops,
                                         struct s5400_boot_report *out)

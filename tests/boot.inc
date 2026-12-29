@@ -1,7 +1,8 @@
-#include "S5400Boot.h"
+#include "S5400Stallion.h"
 
 /* Artificial endpoint. No firmware bytes or physical memory are used. */
 struct boot_fixture {
+    struct s5400_stallion host;
     uint32_t elbi[0x1100/4], dbi[0x900/4], atu[7], mem[7], ep[6], msi[20], ipc[0x808/4];
     unsigned accesses, fail_at, writes, stops, rings, links, staged, wake, init, ep_reads;
     uint64_t time_us;

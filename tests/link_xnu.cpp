@@ -1,5 +1,5 @@
 /* Link-only stand-ins for the XNU imports. Never ship this object. */
-#include "S5400Xnu.h"
+#include "S5400Stallion.h"
 
 extern "C" {
 struct OpaqueDTEntry;
@@ -22,6 +22,12 @@ s5400_result board_map(s5400_xnu_bus *bus, const s5400_board *b, volatile uint32
 s5400_result board_start(s5400_pixel *session, const s5400_pixel_ops *ops, s5400_boot_report *out)
 {
     return s5400_xnu_pixel_start(session, ops, out);
+}
+
+s5400_result stallion_start(s5400_stallion *host, const s5400_stallion_services *services,
+                            s5400_boot_report *out)
+{
+    return s5400_stallion_start(host, services, out);
 }
 
 s5400_result board_probe(const s5400_xnu_pages *pages, s5400_report *out)

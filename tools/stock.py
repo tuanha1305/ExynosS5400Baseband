@@ -6,8 +6,10 @@ import struct
 import zipfile
 
 if __package__:
+    from . import stallion
     from .inventory import Tree, inventory, select_overlay
 else:
+    import stallion
     from inventory import Tree, inventory, select_overlay
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +61,8 @@ def compare(dtbo, vendor, libfdt, board, index):
             keys = sorted(k for k in actual.keys() | expected.keys()
                           if actual.get(k) != expected.get(k))
             raise ValueError(f"stock DTB {seq} differs from board profile in {keys}")
+        if board == "stallion":
+            stallion.validate(merged, seq)
         bases.append(hashlib.sha256(base).hexdigest())
     return {"dtbo_id": expected["dtbo_id"], "dtbo_rev": expected["dtbo_rev"],
             "overlay_sha256": hashlib.sha256(overlay).hexdigest(),

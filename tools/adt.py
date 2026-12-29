@@ -100,13 +100,13 @@ def describe(board, *, managed=False):
     return props
 
 
-def encode(props):
-    node = bytearray(struct.pack("<II", len(props), 0))
+def encode(props, children=()):
+    node = bytearray(struct.pack("<II", len(props), len(children)))
     for key, value in props.items():
         node.extend(struct.pack("<32sI", key, len(value)))
         node.extend(value)
         node.extend(bytes(-len(value) % 4))
-    return bytes(node)
+    return bytes(node) + b"".join(children)
 
 
 def augment(data, board, *, managed=False):

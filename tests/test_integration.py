@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 import zipfile
 
-from tools import adt, firmware
+from tools import adt, firmware, stallion
 
 
 def node(name, props, children=()):
@@ -24,6 +24,34 @@ def tree(board="stallion", ranges=adt.RANGES, address=0x400000):
 
 
 class IntegrationTest(unittest.TestCase):
+    def test_stallion_tree(self):
+        for managed in (False, True):
+            raw = stallion.build(managed=managed)
+            root = adt.parse(raw)
+            self.assertEqual(root.props[b"compatible"], b"google,stallion\0google,zumapro\0")
+            self.assertEqual(root.children[b"psci"].props[b"method"], b"smc\0")
+            cpus = root.children[b"cpus"].children
+            self.assertEqual(len(cpus), 8)
+            for i in range(8):
+                props = cpus[f"cpu{i}".encode()].props
+                self.assertEqual(props[b"reg"], struct.pack("<I", i * 256))
+                self.assertEqual(props[b"timebase-frequency"], struct.pack("<I", 24576000))
+            devices = root.children[b"arm-io"].children
+            self.assertEqual(struct.unpack("<4Q", devices[b"intc"].props[b"reg"]),
+                             (0x400000, 0x10000, 0x440000, 0x200000))
+            mmu = devices[b"pcie-sysmmu"].props
+            self.assertEqual(struct.unpack("<QQ", mmu[b"reg"]), (0x2060000, 0x10000))
+            self.assertEqual(mmu[b"fault-spi"], struct.pack("<I", 424))
+            self.assertEqual(mmu[b"hsi-block"], struct.pack("<I", 1))
+            self.assertEqual(devices[b"s5400"].props[b"status"], b"okay\0" if managed else b"disabled\0")
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                adt.augment(raw, "komodo")
+
+    def test_stallion_conflicting_resource(self):
+        with patch.object(stallion, "GIC", [(0x12100000, 4096)]):
+            with self.assertRaisesRegex(ValueError, "owns"):
+                stallion.build(managed=True)
+
     def test_adt(self):
         for board in ("stallion", "komodo"):
             original = tree(board)

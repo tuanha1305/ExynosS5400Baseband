@@ -1,10 +1,12 @@
 #include "S5400Xnu.h"
 #include "tensor.inc"
+#include "stallion.inc"
 #include "xnu_bus.inc"
 
 struct OpaqueDTEntry { unsigned index; };
-static const struct OpaqueDTEntry entries[] = {{0}, {1}, {2}};
-static const char *const paths[] = {"/", "/arm-io", "/arm-io/s5400"};
+static const struct OpaqueDTEntry entries[] = {{0}, {1}, {2}, {3}, {4}, {5}, {6}};
+static const char *const paths[] = {"/", "/arm-io", "/arm-io/s5400",
+    "/arm-io/intc", "/arm-io/pcie-sysmmu", "/psci", "/cpus/cpu0"};
 static unsigned lookups;
 static uint32_t fixture_id;
 static const char *short_prop;
@@ -19,7 +21,7 @@ int SecureDTLookupEntry(const struct OpaqueDTEntry *root, const char *path,
 {
     ++lookups;
     assert(!root);
-    for (unsigned i = 0; i < 3; ++i) {
+    for (unsigned i = 0; i < sizeof paths / sizeof paths[0]; ++i) {
         if (strcmp(paths[i], path) == 0 && !(missing_node && i == 2)) {
             *out = &entries[i];
             return 1;
@@ -119,6 +121,7 @@ static void adt_test(const struct s5400_board *b)
     struct s5400_boot_report r;
     status_override = "disabled";
     assert(s5400_xnu_pixel_start(&session, &ops, &r) == S5400_DISABLED);
+    stallion_test(b, false);
     status_override = "unknown";
     assert(s5400_xnu_pixel_start(&session, &ops, &r) == S5400_BOARD_MISMATCH);
     status_override = "okay";
@@ -136,6 +139,15 @@ static void adt_test(const struct s5400_board *b)
     assert(hardware.flushes == 3 && s5400_pixel_stop(&session));
     bus_test(b);
     tensor_test(b);
+    if (b->overlay_id == 0x61306) {
+        const char *const keys[] = {"hsi-block", "fault-spi", "method", "timebase-frequency"};
+        for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
+            short_prop = keys[i];
+            stallion_reject(b);
+        }
+        short_prop = NULL;
+    }
+    stallion_test(b, true);
     status_override = NULL;
     printf("%s: ADT, XNU probe, BAR0 and simulated cold start passed\n", b->name);
 }
