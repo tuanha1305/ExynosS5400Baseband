@@ -39,19 +39,24 @@ struct s5400_pixel_ops {
     bool (*enable)(void *, bool runtime);
     bool (*tune)(void *, const struct s5400_pixel_profile *, unsigned lanes);
     bool (*host_ready)(void *, bool runtime);
-    /* BAR0, MSI, runtime main firmware and IPC per S5400Boot.h. */
-    bool (*attach)(void *, bool runtime);
-    bool (*doorbell)(void *, uint32_t);
+    /* Assign non-prefetchable BAR0 within pixel.outbound and report its exact
+     * resource. Configure bridge, MSI, DMA and runtime handoff. Keep BAR0
+     * accessible via rc.read/write until link_off or quiesce. */
+    bool (*attach)(void *, bool runtime, struct s5400_window *bar0);
+    /* Finish all cache maintenance and DMA barriers before a notification. */
+    bool (*sync_for_device)(void *);
+    /* Drain the link and disable both outbound routes before retraining. */
     bool (*link_off)(void *);
     enum s5400_result (*poll)(void *, enum s5400_phase);
-    /* Quiesce all DMA and interrupts even after partial setup. Release power,
-     * pins and ownership only after unmapping. Both must support retries. */
+    /* Quiesce DMA and IRQs and disable both iATUs after partial or full setup.
+     * Release pins, power and ownership after unmapping. Both support retries. */
     bool (*quiesce)(void *);
     bool (*release)(void *);
 };
 
 struct s5400_pixel {
     const struct s5400_pixel_ops *ops;
+    struct s5400_window bar0;
     unsigned mapped;
     bool owned, quiet;
     enum s5400_result phy_status;

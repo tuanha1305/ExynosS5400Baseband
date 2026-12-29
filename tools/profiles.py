@@ -36,6 +36,13 @@ def platform_rows(board, used):
     for key, limit in (("phy", 0x3000), ("pcs", 0x1000), ("soc", 0x5000), ("udbg", 0xd000)):
         window(board["pcie_windows"][key], limit)
     window(board["sysmmu"])
+    if (board["pcie_ip"] != "0x987500" or board["fixed_doorbell"] != "0x0"
+            or board["pcie_memory"] != ["0x40000000", "0xff0000"]):
+        raise ValueError("unsupported PCIe IP, BAR policy or outbound range")
+    # The Google controller uses only the first 2 MiB for outbound region 1.
+    window(board["pcie_memory"], 0x200000)
+    base = int(board["pcie_memory"][0], 16)
+    rows.append(f"            {{ {base:#x}, 0x200000 }},")
     static = int(board["downlink_static_size"], 16)
     if static != 0x100000:
         raise ValueError("unexpected downlink control size")
@@ -81,7 +88,7 @@ def render():
         if (not (int(b["link_attrs"], 16) & 0x1000) or not 0 <= irq < 16
                 or cfg_size % 4096 or (cfg >> 32) != ((cfg + cfg_size - 1) >> 32)
                 or not 0 < delay <= 1000000 or not 0 < offset < int(windows[2][1], 16)
-                or int(windows[0][1], 16) < 0x30001c or int(windows[4][1], 16) < 0x44
+                or int(windows[0][1], 16) < 0x30021c or int(windows[4][1], 16) < 0x44
                 or int(windows[3][1], 16) < 0x140c or int(windows[1][1], 16) < 4096):
             raise ValueError(f"unsupported {name} PCIe boot resources")
         rows.append(f"        {offset:#x}, {0x10000 | irq:#x}, {delay},")

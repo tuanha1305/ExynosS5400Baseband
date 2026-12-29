@@ -137,6 +137,10 @@ def inventory(tree, board, ident):
         handle, pin, flags = tree.cells(cp, "gpio_" + key)
         signals[key] = [tree.resolve(handle), pin, flags]
 
+    space, pci_hi, pci_lo, cpu_hi, cpu_lo, size_hi, size_lo = tree.cells(rc, "ranges")
+    if (space != 0x82000000 or pci_hi or cpu_hi or size_hi or pci_lo != cpu_lo
+            or tree.cell(rc, "#address-cells") != 3 or tree.cell(rc, "#size-cells") != 2):
+        raise ValueError("expected one identity-mapped PCI memory range")
     phandle, number, flags = tree.cells(rc, "gpios")
     signals["perst_n"] = [tree.resolve(phandle), number, flags]
     spmi = {}
@@ -159,6 +163,9 @@ def inventory(tree, board, ident):
         "downlink_static_size": hex(tree.cell(cp, "pktproc_dl_buff_rgn_offset")),
         "modem": tree.text(cp, "mif,name"), "protocol": "SIT",
         "pcie_channel": tree.cell(rc, "ch-num"),
+        "pcie_ip": hex(tree.cell(rc, "ip-ver")),
+        "pcie_memory": [hex(cpu_lo), hex(size_lo)],
+        "fixed_doorbell": hex(tree.cell(cp, "pci_db_addr")),
         "perst_delay_us": tree.cell(rc, "perst-delay-us"),
         "link_attrs": hex(tree.cell(cp, "mif,link_attrs")),
         "raw_buffer_offset": hex(tree.cell(cp, "legacy_raw_buffer_offset")),

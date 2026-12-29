@@ -1,6 +1,6 @@
 # UniXNU board integration
 
-This is an offline preparation and read-only diagnostic path. The [komodo status record](https://unixnu.com/devices/komodo) tracks native Tensor platform bring-up. No XNU kernel or boot image is built here. The Pixel 10a still needs its own board tree and host.
+This component provides offline preparation, a read-only diagnostic path and a board-managed cold-start entry. The [komodo status record](https://unixnu.com/devices/komodo) tracks native Tensor platform bring-up. No XNU kernel or boot image is built here. The Pixel 10a still needs its own board tree and host.
 
 ## Generate an Apple device tree
 
@@ -14,7 +14,7 @@ python tools/build.py test --adt build/komodo-s5400.adt
 
 For stallion, use a native stallion ADT with root compatibility strings `google,stallion` and `google,zumapro`. The generator rejects a komodo tree for this target. Neither the generated properties nor a matching model name prove which Android overlay the physical phone selected.
 
-The new disabled node at `/arm-io/s5400` describes the diagnostic interface. Its `reg` entries are ELBI and DBI offsets relative to the 256 MiB bus at 0x10000000. The CFG0 window is outside that bus and uses a separate physical address and length. The tool leaves existing children, RAM ownership, interrupts and power policy unchanged. It adds no DMA reservations. Validate the final DarwinBoot memory placement independently before considering any active boot.
+The default disabled node at `/arm-io/s5400` describes the diagnostic interface. Its `reg` entries are ELBI and DBI offsets relative to the 256 MiB bus at 0x10000000. The CFG0 window is outside that bus and uses a separate physical address and length. The tool leaves existing children, RAM ownership, interrupts and power policy unchanged. It adds no DMA reservations. Validate the final DarwinBoot memory placement independently before considering any active boot.
 
 ## Call from the PCIe host
 
@@ -28,6 +28,22 @@ The [XNU adapter](../include/S5400Xnu.h) expects a live board driver. Call `s540
 | CFG0 | 0x40ffe000 | Read vendor, device and class |
 
 The function checks `s5400-probe=1`, matches the ADT using SecureDT, validates all four pages and passes the resulting read-only host to the existing PCIe inspector. It cannot catch a bus exception. Use a fault-reporting callback if the board cannot guarantee safe reads. The host retains ownership throughout. A successful report identifies a Samsung candidate. No power, training, firmware loading or DMA is requested.
+
+## Board-managed cold start
+
+The default ADT keeps active startup disabled. A board worker may explicitly call `s5400_xnu_pixel_start` with a zeroed session and a verified [Pixel operations table](../include/S5400Pixel.h). This entry checks the production profile, ADT identity, controller ranges, PCIe aperture, SysMMU block and all six DMA windows before invoking any board callback. The node must have status `okay`. The diagnostic boot argument cannot trigger cold start.
+
+The board must separately own and reserve those resources, confirm the endpoint ID and reset policy, and supply the services in the [cold boot contract](boot.md#pixel-adapter). A generated tree describes addresses only. Do not rely on it to allocate RAM or establish ownership. After success stop all clients and call `s5400_pixel_stop`. Retry stop after a cleanup failure.
+
+Exercise the entry on the host with synthetic hardware and the generated komodo tree. Use a new output path. The following commands never start a physical modem.
+
+```sh
+python tools/adt.py --board komodo --board-managed build/komodo.adt build/komodo-managed.adt
+python tools/build.py test --adt build/komodo-managed.adt
+python tools/xnu_reader.py --source ../xnu/pexpert/gen/device_tree.c --header ../xnu/pexpert/pexpert/device_tree.h --board komodo --expect-managed build/komodo-managed.adt
+```
+
+No live board worker is installed in UniXNU-komodo. Clocks and PMU access, analog tuning, host BAR allocation, interrupt delivery, restricted SysMMU services and signed image handling still need a working Tensor host.
 
 ## Verify the integration offline
 

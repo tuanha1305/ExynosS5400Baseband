@@ -2,9 +2,10 @@
 
 /* Artificial endpoint. No firmware bytes or physical memory are used. */
 struct boot_fixture {
-    uint32_t elbi[0x300/4], dbi[0x900/4], atu[7], ep[3], msi[20], ipc[0x808/4];
+    uint32_t elbi[0x1100/4], dbi[0x900/4], atu[7], mem[7], ep[6], msi[20], ipc[0x808/4];
     unsigned accesses, fail_at, writes, stops, rings, links, staged, wake, init, ep_reads;
     uint64_t time_us;
+    bool mem_busy, mem_timeout, mem_corrupt;
     bool busy, occupied, no_link, bad_route, lost, stuck, stale, error, deny;
     bool bad_command, no_wake, no_init, no_ipc, cleanup_error, runtime_mismatch;
 };
@@ -12,13 +13,15 @@ struct boot_fixture {
 static uint32_t *reg_ptr(struct boot_fixture *f, uint64_t a)
 {
     assert(!(a & 3));
-    if (a >= 0x12100000 && a < 0x12100300)
+    if (a >= 0x12100000 && a < 0x12101100)
         return &f->elbi[(a - 0x12100000) / 4];
     if (a >= 0x12400000 && a < 0x12400900)
         return &f->dbi[(a - 0x12400000) / 4];
     if (a >= 0x12700000 && a < 0x1270001c)
         return &f->atu[(a - 0x12700000) / 4];
-    if (a >= 0x40ffe000 && a < 0x40ffe00c) {
+    if (a >= 0x12700200 && a < 0x1270021c)
+        return &f->mem[(a - 0x12700200) / 4];
+    if (a >= 0x40ffe000 && a < 0x40ffe018) {
         assert(f->elbi[0x2c8/4] == 0x11);
         assert(f->atu[0] == 4 && f->atu[1] == 0x80000000u);
         assert(f->atu[2] == 0x40ffe000 && !f->atu[3] && f->atu[4] == 0x40ffffff);
@@ -57,12 +60,19 @@ static bool rc_write(void *ctx, uint64_t a, uint32_t value)
     if (a == 0x12100054) {
         bool runtime = f->links == 2;
         assert(value == 1 && f->elbi[0x74/4] == 1);
+        assert(f->elbi[0x3a0/4] == 2 && f->elbi[0x3bc/4] == 0x111);
+        assert(f->elbi[0x3a8/4] == 0x80000000u && f->elbi[0x474/4] == 1);
+        assert(f->elbi[0x1078/4] == 1 && f->dbi[0x98/4] == 0x25);
         assert(f->dbi[0xa0/4] == (runtime ? 0x43u : 0x41u));
         assert(f->dbi[0x710/4] == (runtime ? 0x30001u : 0x10001u));
         assert(f->dbi[0x80c/4] == (runtime ? 0x201u : 0x101u));
         if (!f->no_link)
             f->elbi[0x2c8/4] = 0x11;
     }
+    if (a == 0x12700204 && f->mem_corrupt)
+        f->mem[4] += 4096;
+    if (a == 0x12700204 && f->mem_timeout)
+        f->mem[1] = 0;
     if (a == 0x12700004 && f->bad_route)
         f->atu[5] = 0x02000000;
     return true;
@@ -90,6 +100,11 @@ static bool prepare(void *ctx, bool runtime)
     struct boot_fixture *f = (struct boot_fixture *)ctx;
     assert(f->links == (runtime ? 1u : 0u));
     ++f->links;
+    f->elbi[0x3bc/4] = 0x100;
+    f->elbi[0x3a8/4] = 0x80000fffu;
+    f->dbi[0x98/4] = 0xffff002fu;
+    if (f->mem_busy)
+        f->mem[1] = 0x80000000u;
     if (f->occupied)
         f->atu[1] = 0x80000000u;
     f->dbi[1] = 1u << 20;
@@ -109,6 +124,9 @@ static bool attach(void *ctx, bool runtime)
 {
     struct boot_fixture *f = (struct boot_fixture *)ctx;
     assert(!f->elbi[0x74/4] && f->links == (runtime ? 2u : 1u));
+    assert(f->mem[0] == 0 && f->mem[1] == 0x80000000u);
+    assert(f->mem[2] == 0x40000000 && !f->mem[3] && f->mem[4] == 0x401fffff);
+    assert(f->mem[5] == 0x40000000 && !f->mem[6]);
     if (f->stale)
         f->msi[4] = 0x3fff;
     return true;
@@ -148,7 +166,7 @@ static bool link_off(void *ctx)
 {
     struct boot_fixture *f = (struct boot_fixture *)ctx;
     assert(f->rings == 2 && !f->msi[4]);
-    f->elbi[0x54/4] = f->elbi[0x2c8/4] = f->atu[1] = 0;
+    f->elbi[0x54/4] = f->elbi[0x2c8/4] = f->atu[1] = f->mem[1] = 0;
     return true;
 }
 
@@ -223,6 +241,12 @@ static void boot_test(const struct s5400_board *b)
 } while (0)
     FAIL_CASE(occupied, S5400_BUSY, S5400_ROM_LINK);
     assert(!f.ep_reads && f.writes == 2);
+    FAIL_CASE(mem_busy, S5400_BUSY, S5400_ROM_LINK);
+    assert(!f.ep_reads && f.writes == 2);
+    FAIL_CASE(mem_corrupt, S5400_BAD_CONFIG, S5400_ROM_LINK);
+    assert(!f.ep_reads);
+    FAIL_CASE(mem_timeout, S5400_TIMEOUT, S5400_ROM_LINK);
+    assert(!f.ep_reads);
     FAIL_CASE(no_link, S5400_TIMEOUT, S5400_ROM_LINK);
     assert(!f.ep_reads && f.time_us == 200000 + b->perst_delay_us + 48000);
     FAIL_CASE(bad_route, S5400_BAD_CONFIG, S5400_ROM_LINK);

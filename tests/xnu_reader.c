@@ -5,10 +5,14 @@
 #include <pexpert/device_tree.h>
 #include "S5400Xnu.h"
 
+static int boot_arg = 1;
+#include "boot.inc"
+#include "pixel.inc"
+
 int PE_parse_boot_argn(const char *name, void *dst, int size)
 {
     assert(strcmp(name, "s5400-probe") == 0 && size == (int)sizeof(int));
-    *(int *)dst = 1;
+    *(int *)dst = boot_arg;
     return 1;
 }
 
@@ -21,7 +25,7 @@ int main(int argc, char **argv)
 {
     static uint8_t tree[16 * 1024 * 1024];
     static uint32_t registers[4][1024];
-    assert(argc == 3);
+    assert(argc == 4);
     FILE *in = fopen(argv[1], "rb");
     assert(in);
     size_t len = fread(tree, 1, sizeof tree, in);
@@ -53,5 +57,21 @@ int main(int argc, char **argv)
     assert(s5400_xnu_inspect_pages(&p, &report) == S5400_OK);
     assert(report.device == 0x1234 && report.width == 2 && report.speed == 3);
     printf("%s: Apple SecureDT lookup and simulated Gen3 x2 probe passed\n", argv[2]);
+    struct pixel_fixture f;
+    const struct s5400_board *b = s5400_board_lookup(id, 0x10000);
+    reset_fixture(&f, b);
+    struct s5400_pixel_ops ops = pixel_ops(b, &f);
+    ops.reset = S5400_RESET_NORMAL;
+    struct s5400_pixel session = {0};
+    struct s5400_boot_report r;
+    enum s5400_result result = s5400_xnu_pixel_start(&session, &ops, &r);
+    if (strcmp(argv[3], "managed") == 0) {
+        assert(result == S5400_OK && r.phase == S5400_ONLINE && f.flushes == 3);
+        assert(s5400_pixel_stop(&session) && !f.mapped);
+        puts("Simulated board-managed startup and shutdown passed");
+    } else {
+        assert(result == S5400_DISABLED && !f.verified && !f.boot.accesses);
+        puts("Diagnostic tree blocked cold startup before hardware access");
+    }
     return 0;
 }

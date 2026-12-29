@@ -7,6 +7,7 @@ static unsigned lookups;
 static uint32_t fixture_id;
 static const char *short_prop;
 static bool missing_node;
+static const char *status_override;
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,6 +29,11 @@ int SecureDTLookupEntry(const struct OpaqueDTEntry *root, const char *path,
 int SecureDTGetProperty(const struct OpaqueDTEntry *entry, const char *name,
                         const void **data, unsigned *size)
 {
+    if (status_override && entry->index == 2 && strcmp(name, "status") == 0) {
+        *data = status_override;
+        *size = (unsigned)strlen(status_override) + 1;
+        return 1;
+    }
     static const struct {
         uint32_t board;
         unsigned index;
@@ -102,5 +108,28 @@ static void adt_test(const struct s5400_board *b)
     memcpy(pages[2], route, sizeof route);
     assert(s5400_xnu_inspect_pages(&p, &report) == S5400_OK);
     assert(report.device == 0x1234 && report.vendor == 0x144d && report.width == 1);
-    printf("%s: ADT matching and four-page XNU probe fixture passed\n", b->name);
+    struct pixel_fixture hardware;
+    reset_fixture(&hardware, b);
+    struct s5400_pixel_ops ops = pixel_ops(b, &hardware);
+    ops.reset = S5400_RESET_NORMAL;
+    struct s5400_pixel session;
+    memset(&session, 0, sizeof session);
+    struct s5400_boot_report r;
+    status_override = "disabled";
+    assert(s5400_xnu_pixel_start(&session, &ops, &r) == S5400_DISABLED);
+    status_override = "unknown";
+    assert(s5400_xnu_pixel_start(&session, &ops, &r) == S5400_BOARD_MISMATCH);
+    status_override = "okay";
+    const char *const windows[] = {"pcie-memory-physical", "sysmmu-physical", "ipc-physical",
+        "msi-physical", "uplink-physical", "voice-physical", "gnss-physical", "dl-control-physical"};
+    for (size_t i = 0; i < sizeof windows / sizeof windows[0]; ++i) {
+        short_prop = windows[i];
+        assert(s5400_xnu_pixel_start(&session, &ops, &r) == S5400_BOARD_MISMATCH);
+    }
+    short_prop = NULL;
+    assert(!hardware.boot.accesses && !hardware.verified);
+    assert(s5400_xnu_pixel_start(&session, &ops, &r) == S5400_OK && r.phase == S5400_ONLINE);
+    assert(hardware.flushes == 3 && s5400_pixel_stop(&session));
+    status_override = NULL;
+    printf("%s: ADT, XNU probe, BAR0 and simulated cold start passed\n", b->name);
 }

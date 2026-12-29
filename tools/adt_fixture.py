@@ -16,7 +16,10 @@ def write_fixture(out, source=None):
             actual = tree.props.get(b"compatible")
             if actual == compat:
                 io = tree.children[b"arm-io"]
-                props = {key: io.children[b"s5400"].props[key] for key in props}
+                node = io.children.get(b"s5400")
+                if not node or not props.keys() <= node.props.keys():
+                    raise ValueError("regenerate the S5400 tree with tools/adt.py")
+                props = {key: node.props[key] for key in props}
                 bus = {key: io.props[key] for key in bus}
                 print(f"Testing {board} properties from {source}")
             elif actual not in (b"google,komodo\0google,zumapro\0", b"google,stallion\0google,zumapro\0"):

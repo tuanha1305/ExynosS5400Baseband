@@ -1,4 +1,5 @@
 #include "phy_internal.h"
+#include "rc_internal.h"
 
 static bool read32(void *ctx, uint64_t a, uint32_t *v)
 {
@@ -126,8 +127,11 @@ static bool prepare(void *ctx, bool runtime)
 
 static bool attach(void *ctx, bool runtime)
 {
-    const struct s5400_pixel_ops *ops = ((struct s5400_pixel *)ctx)->ops;
-    return ops->attach(ops->rc.ctx, runtime);
+    struct s5400_pixel *s = ctx;
+    const struct s5400_pixel_ops *ops = s->ops;
+    s->bar0 = (struct s5400_window){0};
+    return ops->attach(ops->rc.ctx, runtime, &s->bar0) &&
+           s5400_rc_bar_ready(&ops->rc, ops->expected_device, &s->bar0);
 }
 
 static bool stage(void *ctx, enum s5400_phase phase, uint64_t addr, uint32_t bytes)
@@ -142,8 +146,15 @@ static bool stage(void *ctx, enum s5400_phase phase, uint64_t addr, uint32_t byt
 
 static bool ring(void *ctx, uint32_t mask)
 {
-    const struct s5400_pixel_ops *ops = ((struct s5400_pixel *)ctx)->ops;
-    return ops->doorbell(ops->rc.ctx, mask);
+    struct s5400_pixel *s = ctx;
+    const struct s5400_pixel_ops *ops = s->ops;
+    const struct s5400_rc *rc = &ops->rc;
+    uint32_t posted;
+    /* A failed flush leaves delivery uncertain. Never repeat a notification. */
+    return mask == rc->board->doorbell && ops->sync_for_device(rc->ctx) &&
+           s5400_rc_bar_ready(rc, ops->expected_device, &s->bar0) &&
+           rc->write(rc->ctx, s->bar0.base, mask) &&
+           rc->read(rc->ctx, s->bar0.base, &posted) && posted != UINT32_MAX;
 }
 
 static bool down(void *ctx)
@@ -176,7 +187,7 @@ enum s5400_result s5400_pixel_start(struct s5400_pixel *s, const struct s5400_pi
         !ops->bl1.data || !ops->loader.data || !ops->verify || !ops->publish ||
         !ops->acquire || !ops->supplies_ready || !ops->sample || !ops->drive ||
         !ops->identity || !ops->enable || !ops->tune || !ops->host_ready ||
-        !ops->attach || !ops->doorbell || !ops->link_off || !ops->poll ||
+        !ops->attach || !ops->sync_for_device || !ops->link_off || !ops->poll ||
         !ops->quiesce || !ops->release)
         return S5400_INVALID;
     if (s->owned)

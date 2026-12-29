@@ -3,6 +3,8 @@
 struct pixel_fixture {
     struct boot_fixture boot;
     const struct s5400_pixel_profile *p;
+    unsigned bar_error, barriers, flushes;
+    bool bad_flush, no_sync;
     unsigned mapped, fail_map, fail_unmap, tunes, verified, quiet, releases;
     uint32_t soc, pll, reset[3];
     uint64_t stuck_at;
@@ -90,6 +92,11 @@ static bool pixel_read(void *ctx, uint64_t a, uint32_t *v)
 {
     struct pixel_fixture *f = (struct pixel_fixture *)ctx;
     switch (a) {
+    case 0x40010000: case 0x40020000:
+        assert(f->boot.rings == f->flushes + 1);
+        ++f->flushes;
+        *v = f->bad_flush ? UINT32_MAX : 0;
+        break;
     case 0x1213c710: *v = f->pll; break;
     case 0x1213c700: *v = 2; break;
     case 0x1213c704: *v = 8; break;
@@ -109,6 +116,10 @@ static bool pixel_write(void *ctx, uint64_t a, uint32_t v)
 {
     struct pixel_fixture *f = (struct pixel_fixture *)ctx;
     switch (a) {
+    case 0x40010000: case 0x40020000:
+        assert(a == (f->boot.links == 1 ? 0x40010000u : 0x40020000u));
+        assert(f->barriers == f->boot.rings + 1 && f->flushes == f->boot.rings);
+        return ++f->boot.accesses != f->boot.fail_at && notify_cp(ctx, v);
     case 0x1213c710: f->pll = v; break;
     case 0x1213c700: assert(!v); break;
     case 0x1213c800: assert(v == 1); break;
@@ -117,7 +128,7 @@ static bool pixel_write(void *ctx, uint64_t a, uint32_t v)
         f->reset[(a - 0x12101400)/4] = v;
         break;
     case 0x121003a4: assert(v == 13 || v == 15); break;
-    case 0x121003d8: case 0x12101078: assert(v == 1); break;
+    case 0x121003d8: assert(v == 1); break;
     case 0x1214032c: assert(v == 3 || !v); break;
     case 0x1214132c: assert(!v); break;
     default: return rc_write(ctx, a, v);
@@ -141,6 +152,51 @@ static bool ready(void *ctx, bool runtime)
     struct pixel_fixture *f = (struct pixel_fixture *)ctx;
     assert(f->tunes == (runtime ? 2u : 1u) && f->pll == 0x301);
     return f->reset[0] && f->reset[1] && f->reset[2];
+}
+
+static bool pixel_attach(void *ctx, bool runtime, struct s5400_window *bar)
+{
+    struct pixel_fixture *f = (struct pixel_fixture *)ctx;
+    if (!attach(ctx, runtime))
+        return false;
+    bar->base = runtime ? 0x40020000 : 0x40010000;
+    bar->size = 0x10000;
+    f->boot.dbi[1] |= 6;
+    f->boot.dbi[3] = 0x10000;
+    f->boot.dbi[8] = 0x40104000;
+    f->boot.ep[1] = 6;
+    f->boot.ep[4] = (uint32_t)bar->base | (runtime ? 4u : 0u);
+    switch (f->bar_error) {
+    case 1: bar->base = f->boot.ep[4] = 0x40200000; break;
+    case 2: bar->size = 0; break;
+    case 3: f->boot.ep[4] |= 1; break;
+    case 4: f->boot.ep[4] |= 8; break;
+    case 5: f->boot.ep[4] |= 2; break;
+    case 6: f->boot.ep[4] |= 4; f->boot.ep[5] = 1; break;
+    case 7: f->boot.dbi[8] = 0x40104010; break;
+    case 8: f->boot.dbi[1] &= ~2u; break;
+    case 9: bar->size = 0x20000; break;
+    case 10: f->boot.ep[3] = 0x10000; break;
+    case 11: f->boot.ep[1] = 2; break;
+    case 12: f->boot.ep[1] = 4; break;
+    }
+    return true;
+}
+
+static bool pixel_sync(void *ctx)
+{
+    struct pixel_fixture *f = (struct pixel_fixture *)ctx;
+    ++f->barriers;
+    switch (f->bar_error) {
+    case 13: f->boot.mem[5] += 4096; break;
+    case 14: f->boot.ep[4] += 0x10000; break;
+    case 15: f->boot.ep[0] ^= 0x10000; break;
+    case 16: f->boot.elbi[0x2c8/4] = 0; break;
+    case 17: f->boot.atu[5] = 0; break;
+    case 18: f->boot.ep[1] = 0xffff; break;
+    case 19: f->boot.dbi[3] = 0; break;
+    }
+    return !f->no_sync;
 }
 
 static bool quiesce(void *ctx)
@@ -167,15 +223,21 @@ static void reset_fixture(struct pixel_fixture *f, const struct s5400_board *b)
     f->pins[0] = f->pins[1] = f->pins[4] = f->pins[6] = f->pins[7] = f->pins[9] = true;
 }
 
+static struct s5400_pixel_ops pixel_ops(const struct s5400_board *b, struct pixel_fixture *f)
+{
+    struct s5400_pixel_ops ops = {
+        {b, f, pixel_read, pixel_write, pause_us}, 0x1234, S5400_RESET_UNKNOWN,
+        {test_bl1, sizeof test_bl1}, {test_loader, sizeof test_loader},
+        verify_image, publish_image, acquire, supply, sample, drive, identity, prepare, tune,
+        ready, pixel_attach, pixel_sync, link_off, boot_poll, quiesce, release_cp
+    };
+    return ops;
+}
+
 static void pixel_test(const struct s5400_board *b)
 {
     struct pixel_fixture f;
-    struct s5400_pixel_ops ops = {
-        {b, &f, pixel_read, pixel_write, pause_us}, 0x1234, S5400_RESET_UNKNOWN,
-        {test_bl1, sizeof test_bl1}, {test_loader, sizeof test_loader},
-        verify_image, publish_image, acquire, supply, sample, drive, identity, prepare, tune,
-        ready, attach, notify_cp, link_off, boot_poll, quiesce, release_cp
-    };
+    struct s5400_pixel_ops ops = pixel_ops(b, &f);
     struct s5400_pixel s;
     memset(&s, 0, sizeof s);
     struct s5400_boot_report r;
@@ -199,6 +261,7 @@ static void pixel_test(const struct s5400_board *b)
     assert(s5400_pixel_start(&s, &ops, &r) == S5400_OK && r.phase == S5400_ONLINE);
     assert(f.boot.time_us + 30050 == wa_time && f.boot.rings == 3 && f.tunes == 2);
     assert(s5400_pixel_start(&s, &ops, &r) == S5400_BUSY);
+    assert(f.barriers == 3 && f.flushes == 3);
     unsigned count = f.boot.accesses;
     f.no_quiet = true;
     assert(!s5400_pixel_stop(&s) && f.mapped == 6 && !f.releases);
@@ -223,6 +286,20 @@ static void pixel_test(const struct s5400_board *b)
         assert(s5400_pixel_start(&s, &ops, &r) == S5400_IO_ERROR);
         assert(!f.mapped && f.releases == 1 && !f.boot.links);
     }
+    for (unsigned i = 1; i <= 19; ++i) {
+        reset_fixture(&f, b);
+        f.bar_error = i;
+        assert(s5400_pixel_start(&s, &ops, &r) == S5400_IO_ERROR);
+        assert(r.phase == (i <= 12 ? S5400_ROM_LINK : S5400_BL1));
+        assert(!f.boot.rings && !f.mapped && !s.owned);
+    }
+    reset_fixture(&f, b);
+    f.bad_flush = true;
+    assert(s5400_pixel_start(&s, &ops, &r) == S5400_IO_ERROR);
+    assert(f.boot.rings == 1 && f.flushes == 1 && !f.mapped);
+    reset_fixture(&f, b);
+    f.no_sync = true;
+    assert(s5400_pixel_start(&s, &ops, &r) == S5400_IO_ERROR && !f.boot.rings);
     const uint32_t locks[] = {0x1213c704, 0x12141a80, 0x121425c0, 0x1214240c};
     for (unsigned i = 0; i < 4; ++i) {
         reset_fixture(&f, b);

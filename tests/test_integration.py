@@ -38,6 +38,13 @@ class IntegrationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 adt.augment(augmented, board)
 
+    def test_managed_adt(self):
+        raw = adt.augment(tree(), "stallion", managed=True)
+        props = adt.parse(raw).children[b"arm-io"].children[b"s5400"].props
+        self.assertEqual(props[b"status"], b"okay\0")
+        self.assertEqual(struct.unpack("<QQ", props[b"pcie-memory-physical"]), (0x40000000, 0xff0000))
+        self.assertEqual(struct.unpack("<QQ", props[b"dl-control-physical"]), (0xe8000000, 0x100000))
+
     def test_adt_mismatch(self):
         for data in (tree("komodo"), tree(ranges=bytes(24)), tree(address=0x2400000),
                      tree() + b"x", tree()[:-1], tree()[:32], bytes(8)):

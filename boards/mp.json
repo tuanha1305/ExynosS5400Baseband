@@ -12,6 +12,7 @@
     "downlink_static_size": "0x100000",
     "dtbo_id": "0x60806",
     "dtbo_rev": "0x10000",
+    "fixed_doorbell": "0x0",
     "fmt": {
       "buffer_offset": "0x1000",
       "head_tail_offset": "0x8",
@@ -92,8 +93,13 @@
     "model": "ZUMA PRO KOMODO MP board based on ZUMA PRO",
     "modem": "s5400",
     "pcie_channel": 0,
+    "pcie_ip": "0x987500",
     "pcie_lanes": 2,
     "pcie_max_speed": 3,
+    "pcie_memory": [
+      "0x40000000",
+      "0xff0000"
+    ],
     "pcie_spi": [
       414,
       416,
@@ -201,6 +207,7 @@
     "downlink_static_size": "0x100000",
     "dtbo_id": "0x61306",
     "dtbo_rev": "0x10000",
+    "fixed_doorbell": "0x0",
     "fmt": {
       "buffer_offset": "0x1000",
       "head_tail_offset": "0x8",
@@ -281,8 +288,13 @@
     "model": "ZUMA PRO STALLION MP on ZUMA PRO",
     "modem": "s5400",
     "pcie_channel": 0,
+    "pcie_ip": "0x987500",
     "pcie_lanes": 2,
     "pcie_max_speed": 3,
+    "pcie_memory": [
+      "0x40000000",
+      "0xff0000"
+    ],
     "pcie_spi": [
       414,
       416,

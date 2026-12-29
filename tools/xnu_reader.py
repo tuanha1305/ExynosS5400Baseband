@@ -32,6 +32,8 @@ def main():
     arg.add_argument("--source", type=Path, required=True, help="Apple pexpert/gen/device_tree.c")
     arg.add_argument("--header", type=Path, required=True, help="Apple pexpert/pexpert/device_tree.h")
     arg.add_argument("--board", required=True, choices=PROFILES)
+    arg.add_argument("--expect-managed", action="store_true",
+                     help="expect simulated startup instead of a disabled node")
     arg.add_argument("tree", type=Path)
     args = arg.parse_args()
     with args.tree.open("rb") as src:
@@ -54,9 +56,11 @@ def main():
         test = d / ("reader.exe" if os.name == "nt" else "reader")
         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-Iinclude", "-I", d,
                         "-include", d / "host.h", d / "device_tree.c", "tests/xnu_reader.c",
-                        "src/adt.c", "src/probe.c", "src/rc.c", "src/xnu.c", "-o", test],
+                        "src/adt.c", "src/probe.c", "src/rc.c", "src/xnu.c",
+                        "src/pixel.c", "src/boot.c", "src/phy.c", "-o", test],
                        cwd=ROOT, check=True)
-        subprocess.run([test, d / "tree.adt", args.board], check=True)
+        mode = "managed" if args.expect_managed else "disabled"
+        subprocess.run([test, d / "tree.adt", args.board, mode], check=True)
 
 
 if __name__ == "__main__":

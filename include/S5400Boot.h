@@ -45,7 +45,7 @@ struct s5400_boot_ops {
     bool (*acquire)(void *ctx);
     bool (*power_on)(void *ctx);
     /* Prepare clocks, PHY, RC bus 0/1 and deassert PERST. Leave LTSSM off
-     * and iATU region 0 free. Runtime preparation follows power_down_link. */
+     * and outbound iATU regions 0 and 1 free. Runtime preparation follows power_down_link. */
     bool (*prepare_link)(void *ctx, bool runtime);
     /* Establish BAR0, MSI and restricted DMA mappings for this link. */
     bool (*attach)(void *ctx, bool runtime);
@@ -56,7 +56,8 @@ struct s5400_boot_ops {
      * requires main firmware handoff, capabilities and AP readiness, and a
      * fresh PHONE_START IRQ. Hold the command stable until INIT_END. */
     enum s5400_result (*poll)(void *ctx, enum s5400_phase event);
-    /* Quiesce DMA/IRQs, release mappings and power, even after partial setup. */
+    /* Quiesce DMA/IRQs, disable both routes and release mappings and power,
+     * even after partial setup. */
     bool (*shutdown)(void *ctx);
 };
 

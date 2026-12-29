@@ -24,7 +24,26 @@ static bool same(DTEntry entry, const char *key, const void *expected, unsigned 
     return true;
 }
 
-const struct s5400_board *s5400_xnu_adt_board(uint32_t id, uint32_t rev)
+static bool window(DTEntry node, const char *key, const struct s5400_window *w)
+{
+    const uint64_t pair[] = {w->base, w->size};
+    return same(node, key, pair, sizeof pair);
+}
+
+static bool boot_layout(DTEntry node, const struct s5400_board *b)
+{
+    const struct s5400_pixel_profile *p = &b->pixel;
+    return window(node, "pcie-memory-physical", &p->memory) &&
+           window(node, "sysmmu-physical", &p->sysmmu) &&
+           window(node, "ipc-physical", &b->ipc) &&
+           window(node, "msi-physical", &b->msi) &&
+           window(node, "uplink-physical", &p->uplink) &&
+           window(node, "voice-physical", &p->voice) &&
+           window(node, "gnss-physical", &p->gnss) &&
+           window(node, "dl-control-physical", &p->downlink_control);
+}
+
+static const struct s5400_board *match_adt(uint32_t id, uint32_t rev, bool *enabled)
 {
     const struct s5400_board *b = s5400_board_lookup(id, rev);
     DTEntry root = NULL, bus = NULL, node = NULL;
@@ -35,7 +54,7 @@ const struct s5400_board *s5400_xnu_adt_board(uint32_t id, uint32_t rev)
     static const char stallion[] = "google,stallion\0google,zumapro";
     static const char komodo[] = "google,komodo\0google,zumapro";
     static const char device[] = "google,zumapro-s5400";
-    static const char disabled[] = "disabled";
+    static const char disabled[] = "disabled", okay[] = "okay";
     static const uint64_t ranges[] = {0, 0x10000000, 0x10000000};
     const uint32_t cells = 2;
     const uint64_t reg[] = {b->elbi.base - ranges[1], b->elbi.size,
@@ -47,12 +66,38 @@ const struct s5400_board *s5400_xnu_adt_board(uint32_t id, uint32_t rev)
         !same(bus, "#address-cells", &cells, sizeof cells) ||
         !same(bus, "#size-cells", &cells, sizeof cells) ||
         !same(node, "compatible", device, sizeof device) ||
-        !same(node, "status", disabled, sizeof disabled) ||
         !same(node, "dtbo-id", &id, sizeof id) || !same(node, "dtbo-rev", &rev, sizeof rev) ||
         !same(node, "pcie-channel", &b->channel, sizeof b->channel) ||
         !same(node, "reg", reg, sizeof reg) || !same(node, "cfg0-physical", cfg, sizeof cfg))
         return NULL;
+    *enabled = same(node, "status", okay, sizeof okay);
+    if (*enabled ? !boot_layout(node, b) : !same(node, "status", disabled, sizeof disabled))
+        return NULL;
     return b;
+}
+
+const struct s5400_board *s5400_xnu_adt_board(uint32_t id, uint32_t rev)
+{
+    bool enabled;
+    return match_adt(id, rev, &enabled);
+}
+
+enum s5400_result s5400_xnu_pixel_start(struct s5400_pixel *session,
+                                        const struct s5400_pixel_ops *ops,
+                                        struct s5400_boot_report *out)
+{
+    if (!out)
+        return S5400_INVALID;
+    *out = (struct s5400_boot_report){0};
+    if (!session || !ops || !ops->rc.board)
+        return S5400_INVALID;
+    const struct s5400_board *b = ops->rc.board;
+    bool enabled = false;
+    if (match_adt(b->overlay_id, b->revision, &enabled) != b)
+        return S5400_BOARD_MISMATCH;
+    if (!enabled)
+        return S5400_DISABLED;
+    return s5400_pixel_start(session, ops, out);
 }
 
 static bool page_read(void *ctx, uint64_t addr, uint32_t *value)

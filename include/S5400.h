@@ -44,7 +44,7 @@ struct s5400_pixel_profile {
     struct s5400_pin power, reset_n, wake, active, dump, partial_n, cp_wrst_n, pm_wrst_n;
     struct s5400_pin cp_wake, perst_n;
     uint8_t pmic_usid, clock_usid, hsi;
-    struct s5400_window phy, pcs, soc, udbg, sysmmu;
+    struct s5400_window phy, pcs, soc, udbg, sysmmu, memory, outbound;
     struct s5400_window downlink_control, uplink, gnss, voice;
 };
 

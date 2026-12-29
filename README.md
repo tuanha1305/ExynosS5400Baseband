@@ -58,13 +58,13 @@ A permission error, different sysfs layout or unavailable endpoint leaves the re
 
 ## UniXNU integration
 
-[ADT generation and verification](docs/unixnu.md) describes the disabled diagnostic node, the four-page [XNU probe](include/S5400Xnu.h) and the host test using Apple's SecureDT reader. Only the komodo tree generator has been exercised. The stallion ADT tests use a synthetic board description.
+[ADT generation and verification](docs/unixnu.md) describes the default diagnostic node, the four-page [XNU probe and explicit board entry](include/S5400Xnu.h) and the host test using Apple's SecureDT reader. Only the komodo tree generator has been exercised. The stallion ADT tests use a synthetic board description.
 
 The [local factory archive check](docs/unixnu.md#factory-archive) matched Pixel 10a build CP1A.260505.005, including the radio version and bootloader overlay index. All four packaged base trees matched the modem profile after applying the production overlay. No images are written or distributed.
 
 ## Pixel power and DMA
 
-The [Pixel adapter](include/S5400Pixel.h) sequences cold reset, channel 0 PHY initialization and six static SysMMU mappings for both MP boards. It requires board services for device access, calibration, image verification and interrupt handling. See [integration and failure recovery](docs/boot.md#pixel-adapter) before calling it.
+The [Pixel adapter](include/S5400Pixel.h) sequences cold reset, channel 0 PHY initialization, outbound PCIe routing, BAR0 notifications and six static SysMMU mappings for both MP boards. It requires board services for device access, calibration, image verification and interrupt handling. See [integration and failure recovery](docs/boot.md#pixel-adapter) before calling it.
 
 ## PCIe and ROM boot
 
@@ -84,7 +84,7 @@ struct s5400_host host = {
 enum s5400_result rc = s5400_xnu_probe(&host);
 ```
 
-- Without `s5400-probe=1` the XNU entry returns `S5400_DISABLED` before any config access.
+- Without `s5400-probe=1` the diagnostic entry returns `S5400_DISABLED` before any config access.
 - The callback must report failed reads, serialize access and provide the root port and direct downstream function 0 on the selected host. Physical ranges are identity checks only. The probe never powers a controller, programs iATU, maps memory or enables DMA.
 - A board with stable, fault-free DBI and CFG0 mappings can separately call `s5400_probe_mapped`. This lower-level API has no boot argument gate. A raw MMIO read cannot recover a bus fault.
 - The XNU entry logs the result code, link status, speed, width and PCI identity through kprintf. Zero indicates a Samsung candidate. Capture an independent device ID and verify CPIF binding before treating it as a modem.

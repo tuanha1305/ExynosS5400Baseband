@@ -1,4 +1,4 @@
-"""Add a disabled S5400 diagnostic node to an unsigned UniXNU Apple device tree."""
+"""Add a board-specific S5400 node to an unsigned UniXNU Apple device tree."""
 import argparse
 from dataclasses import dataclass
 import json
@@ -60,7 +60,7 @@ def parse(data):
     return root
 
 
-def describe(board):
+def describe(board, *, managed=False):
     b = PROFILES[board]
     windows = b["pcie_windows"]
 
@@ -73,9 +73,9 @@ def describe(board):
         if not IO_BASE <= addr < addr + size <= IO_BASE + IO_SIZE:
             raise ValueError("resource outside arm-io bus")
         reg.extend(struct.pack("<QQ", addr - IO_BASE, size))
-    return {
+    props = {
         b"name": b"s5400\0", b"compatible": b"google,zumapro-s5400\0",
-        b"status": b"disabled\0",
+        b"status": b"okay\0" if managed else b"disabled\0",
         b"dtbo-id": struct.pack("<I", int(b["dtbo_id"], 16)),
         b"dtbo-rev": struct.pack("<I", int(b["dtbo_rev"], 16)),
         b"pcie-channel": struct.pack("<I", b["pcie_channel"]),
@@ -83,6 +83,13 @@ def describe(board):
         # The PCI aperture is outside arm-io. Keep its AP physical address.
         b"cfg0-physical": struct.pack("<QQ", *pair("config")),
     }
+    for name, region in (("pcie-memory", b["pcie_memory"]), ("sysmmu", b["sysmmu"]),
+                       ("ipc", b["regions"]["ipc"]), ("msi", b["regions"]["msi"]),
+                       ("uplink", b["regions"]["pktproc_ul"]), ("voice", b["regions"]["vss_aoc"]),
+                       ("gnss", b["regions"]["gnss_fw"]),
+                       ("dl-control", [b["regions"]["pktproc"][0], b["downlink_static_size"]])):
+        props[name.encode() + b"-physical"] = struct.pack("<QQ", *(int(v, 16) for v in region))
+    return props
 
 
 def encode(props):
@@ -94,7 +101,7 @@ def encode(props):
     return bytes(node)
 
 
-def augment(data, board):
+def augment(data, board, *, managed=False):
     root = parse(data)
     expected = b"google," + board.encode("ascii") + b"\0google,zumapro\0"
     if root.props.get(b"compatible") != expected:
@@ -104,7 +111,7 @@ def augment(data, board):
             any(bus.props.get(prop) != struct.pack("<I", 2)
                 for prop in (b"#address-cells", b"#size-cells"))):
         raise ValueError("unexpected arm-io layout")
-    props = describe(board)
+    props = describe(board, managed=managed)
     if b"s5400" in bus.children:
         raise ValueError("S5400 already described")
     for child in bus.children.values():
@@ -129,14 +136,17 @@ def augment(data, board):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--board", choices=PROFILES.keys(), required=True)
+    cli.add_argument("--board-managed", action="store_true",
+                     help="enable the explicit board entry for a host with reserved CP resources")
     cli.add_argument("source", type=Path)
     cli.add_argument("output", type=Path)
     args = cli.parse_args()
     try:
         with args.source.open("rb") as src:
-            result = augment(src.read(MAX_TREE + 1), args.board)
+            result = augment(src.read(MAX_TREE + 1), args.board, managed=args.board_managed)
         with args.output.open("xb") as dst:
             dst.write(result)
-        print(f"{args.board} /arm-io/s5400 disabled, {len(result)} bytes")
+        status = "okay" if args.board_managed else "disabled"
+        print(f"{args.board} /arm-io/s5400 {status}, {len(result)} bytes")
     except (OSError, ValueError) as exc:
         sys.exit(str(exc))

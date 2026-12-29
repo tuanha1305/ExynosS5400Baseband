@@ -38,6 +38,10 @@ class ToolsTest(unittest.TestCase):
         b = PROFILES["stallion"]
         for group, change in ((b, {"downlink_static_size": "0x1c00000"}),
                               (b, {"hsi_block": 0}),
+                              (b, {"pcie_ip": "0x987400"}),
+                              (b, {"fixed_doorbell": "0x40000000"}),
+                              (b, {"pcie_memory": ["0x40000000", "0x100000"]}),
+                              (b["pcie_windows"], {"dbi": ["0x12400000", "0x300000"]}),
                               (b["gpio"], {"perst_n": b["gpio"]["ap2cp_cp_pwr_on"]}),
                               (b["spmi"]["clock"], {"usid": 0}),
                               (b["regions"], {"gnss_fw": b["regions"]["ipc"]}),
