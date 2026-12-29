@@ -27,7 +27,8 @@ The host build links C11 objects against both C11 and C++17 tests. The ARM build
 For Linux sanitizer checks, run
 
 ```sh
-clang -std=c11 -Iinclude -Wall -Wextra -Werror -O1 -g \
+python tools/build.py test
+clang -std=c11 -Iinclude -Ibuild/test -Wall -Wextra -Werror -O1 -g \
   -fsanitize=address,undefined -fno-omit-frame-pointer \
   src/*.c tests/test.c -o build/check
 ./build/check
@@ -55,6 +56,12 @@ For the full PCI check on a build that exposes those attributes, run `python too
 
 A permission error, different sysfs layout or unavailable endpoint leaves the result unknown. Android evidence alone cannot establish that the XNU host works.
 
+## UniXNU integration
+
+[ADT generation and verification](docs/unixnu.md) describes the disabled diagnostic node, the four-page [XNU probe](include/S5400Xnu.h) and the host test using Apple's SecureDT reader. Only the komodo tree generator has been exercised. The stallion ADT tests use a synthetic board description.
+
+The [local factory archive check](docs/unixnu.md#factory-archive) recognizes one Pixel 10a build. It reports checksums without extracting or shipping any images.
+
 ## Pixel power and DMA
 
 The [Pixel adapter](include/S5400Pixel.h) sequences cold reset, channel 0 PHY initialization and six static SysMMU mappings for both MP boards. It requires board services for device access, calibration, image verification and interrupt handling. See [integration and failure recovery](docs/boot.md#pixel-adapter) before calling it.
@@ -65,7 +72,7 @@ See [board integration and boot requirements](docs/boot.md) and [S5400Boot.h](in
 
 ## XNU integration
 
-The public API is in [S5400.h](include/S5400.h). Link the matching archive or build all eight C files with the board. Call `s5400_xnu_probe` once after the Tensor PCIe driver has powered and trained channel 0 and established a safe route to its downstream function. The current [komodo boot record](https://unixnu.com/devices/komodo) still lists platform work. This repository does not install the call site in that tree.
+The public API is in [S5400.h](include/S5400.h). Link the matching archive or build all nine C files with the board. Call `s5400_xnu_probe` once after the Tensor PCIe driver has powered and trained channel 0 and established a safe route to its downstream function. The current [komodo boot record](https://unixnu.com/devices/komodo) still lists platform work. This repository does not install the call site in that tree.
 
 ```c
 /* Populate these fields from the board handoff and the PCIe host, not guesses. */

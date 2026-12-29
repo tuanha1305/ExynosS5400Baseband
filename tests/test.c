@@ -180,6 +180,7 @@ static void fmt_test(const struct s5400_board *b)
 #include "transport.inc"
 #include "boot.inc"
 #include "pixel.inc"
+#include "adt.inc"
 
 int main(void)
 {
@@ -192,6 +193,7 @@ int main(void)
         probe_test(b);
         boot_test(b);
         pixel_test(b);
+        adt_test(b);
         fmt_test(b);
         transport_test(b);
         printf("%s: PCIe, 2037 FMT lengths and CPIF loopback passed\n", b->name);

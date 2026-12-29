@@ -1,0 +1,106 @@
+#include "S5400Xnu.h"
+
+struct OpaqueDTEntry { unsigned index; };
+static const struct OpaqueDTEntry entries[] = {{0}, {1}, {2}};
+static const char *const paths[] = {"/", "/arm-io", "/arm-io/s5400"};
+static unsigned lookups;
+static uint32_t fixture_id;
+static const char *short_prop;
+static bool missing_node;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+int SecureDTLookupEntry(const struct OpaqueDTEntry *root, const char *path,
+                        const struct OpaqueDTEntry **out)
+{
+    ++lookups;
+    assert(!root);
+    for (unsigned i = 0; i < 3; ++i) {
+        if (strcmp(paths[i], path) == 0 && !(missing_node && i == 2)) {
+            *out = &entries[i];
+            return 1;
+        }
+    }
+    return -1;
+}
+
+int SecureDTGetProperty(const struct OpaqueDTEntry *entry, const char *name,
+                        const void **data, unsigned *size)
+{
+    static const struct {
+        uint32_t board;
+        unsigned index;
+        const char *key;
+        unsigned length;
+        uint8_t value[32];
+    } props[] = {
+#include "adt_fixture.h"
+    };
+    for (size_t i = 0; i < sizeof props / sizeof props[0]; ++i) {
+        if (props[i].board == fixture_id && entry->index == props[i].index &&
+            strcmp(name, props[i].key) == 0) {
+            *data = props[i].value;
+            *size = props[i].length;
+            if (short_prop && strcmp(short_prop, name) == 0)
+                --*size;
+            return 1;
+        }
+    }
+    return -1;
+}
+#ifdef __cplusplus
+}
+#endif
+
+static void adt_test(const struct s5400_board *b)
+{
+    static uint32_t pages[4][1024];
+    memset(pages, 0, sizeof pages);
+    struct s5400_xnu_pages p = {
+        b->overlay_id, b->revision,
+        {0x12100000, pages[0], 4096}, {0x12400000, pages[1], 4096},
+        {0x12700000, pages[2], 4096}, {0x40ffe000, pages[3], 4096}
+    };
+    struct s5400_report report;
+    lookups = 0;
+    boot_arg = 0;
+    assert(s5400_xnu_inspect_pages(&p, &report) == S5400_DISABLED && !lookups);
+    boot_arg = 1;
+    fixture_id = b->overlay_id == 0x61306 ? 0x60806 : 0x61306;
+    assert(s5400_xnu_inspect_pages(&p, &report) == S5400_BOARD_MISMATCH);
+    fixture_id = b->overlay_id;
+    missing_node = true;
+    assert(s5400_xnu_inspect_pages(&p, &report) == S5400_BOARD_MISMATCH);
+    missing_node = false;
+    const char *const keys[] = {"compatible", "ranges", "#address-cells", "#size-cells", "status",
+                                "dtbo-id", "dtbo-rev", "pcie-channel", "reg", "cfg0-physical"};
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
+        short_prop = keys[i];
+        assert(!s5400_xnu_adt_board(p.dtbo_id, p.dtbo_rev));
+    }
+    short_prop = NULL;
+    assert(s5400_xnu_adt_board(p.dtbo_id, p.dtbo_rev) == b);
+    p.cfg0.length = 4095;
+    assert(s5400_xnu_inspect_pages(&p, &report) == S5400_INVALID);
+    p.cfg0.length = 4096;
+    p.cfg0.words = pages[2] + 1;
+    assert(s5400_xnu_inspect_pages(&p, &report) == S5400_INVALID);
+    p.cfg0.words = pages[3];
+    p.cfg0.physical += 4;
+    assert(s5400_xnu_inspect_pages(&p, &report) == S5400_INVALID);
+    p.cfg0.physical -= 4;
+    assert(s5400_xnu_inspect_pages(&p, &report) == S5400_LINK_DOWN);
+    struct boot_fixture f;
+    memset(&f, 0, sizeof f);
+    assert(prepare(&f, false));
+    memcpy(pages[1], f.dbi, sizeof f.dbi);
+    memcpy(pages[3], f.ep, sizeof f.ep);
+    pages[0][0x2c8/4] = 0x11;
+    assert(s5400_xnu_inspect_pages(&p, &report) == S5400_BAD_CONFIG);
+    const uint32_t route[] = {4, 0x80000000, 0x40ffe000, 0, 0x40ffffff, 0x1000000, 0};
+    memcpy(pages[2], route, sizeof route);
+    assert(s5400_xnu_inspect_pages(&p, &report) == S5400_OK);
+    assert(report.device == 0x1234 && report.vendor == 0x144d && report.width == 1);
+    printf("%s: ADT matching and four-page XNU probe fixture passed\n", b->name);
+}

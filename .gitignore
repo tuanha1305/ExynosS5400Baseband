@@ -2,3 +2,6 @@
 /build/
 __pycache__/
 *.pyc
+*-factory-*.zip
+*-ota-*.zip
+radio-*.img

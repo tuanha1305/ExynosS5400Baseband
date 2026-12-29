@@ -7,6 +7,7 @@ import secrets
 import subprocess
 import sys
 
+from adt_fixture import write_fixture
 from profiles import ROOT, render
 
 
@@ -15,6 +16,7 @@ def main():
     parser.add_argument("--serial", required=True, help="ADB emulator serial, e.g. emulator-5554")
     parser.add_argument("--ndk", type=Path, default=os.environ.get("ANDROID_NDK_HOME"),
                         help="Android NDK directory (default ANDROID_NDK_HOME)")
+    parser.add_argument("--adt", type=Path, help="test an augmented UniXNU tree")
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-[0-9]+", args.serial):
         parser.error("use an emulator serial, not a physical device")
@@ -47,6 +49,7 @@ def main():
         sys.exit("requires an x86_64 or arm64-v8a AVD")
     out = ROOT / "build/avd"
     out.mkdir(parents=True, exist_ok=True)
+    write_fixture(out, args.adt)
     for abi, arch in targets.items():
         if abi not in abis:
             continue
@@ -54,8 +57,9 @@ def main():
         subprocess.run([str(compilers[0].resolve()), f"--target={arch}-linux-android28",
                         "-std=c11", "-Wall", "-Wextra", "-Wconversion", "-Werror",
                         "-O2", "-fsanitize=undefined", "-fsanitize-trap=undefined",
-                        "-Iinclude", "src/probe.c", "src/fmt.c", "src/message.c",
-                        "src/xnu.c", "src/rc.c", "src/boot.c", "src/pixel.c", "src/phy.c", "tests/test.c",
+                        "-Iinclude", "-I", str(out), "src/probe.c", "src/fmt.c", "src/message.c",
+                        "src/xnu.c", "src/rc.c", "src/boot.c", "src/pixel.c", "src/phy.c",
+                        "src/adt.c", "tests/test.c",
                         "-o", binary], cwd=ROOT, check=True)
         remote = "/data/local/tmp/s5400-" + secrets.token_hex(8)
         print(f"Testing {abi} with synthetic PCIe and IPC fixtures")
