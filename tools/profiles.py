@@ -16,9 +16,14 @@ def render():
         if (b["pcie_max_speed"], b["pcie_lanes"], b["fmt_first_channel"], b["fmt_channels"]) != (3, 2, 245, 2):
             raise ValueError(f"unexpected {name} PCIe or channel parameters")
         f = b["fmt"]
+        if (b["ap2cp_ctrl"] != [2, 0x800] or b["cp2ap_ctrl"] != [2, 0x804]
+                or int(b["raw_indices"], 16) != 0x18 or int(f["head_tail_offset"], 16) != 8
+                or int(f["buffer_offset"], 16) < 0x808):
+            raise ValueError(f"unsupported {name} CPIF control layout")
         rows.append("    {")
         rows.append(f'        "{name}", {expected_id:#x}, 0x10000, 0,')
         windows = [b["pcie_windows"][k] for k in ("dbi", "config")] + [b["regions"]["ipc"]]
+        windows.extend([b["pcie_windows"]["elbi"], b["regions"]["msi"]])
         ends = []
         for window in windows:
             base, size = (int(n, 16) for n in window)
@@ -29,11 +34,21 @@ def render():
                 raise ValueError(f"overlapping {name} windows")
             ends.append((base, base + size))
             rows.append(f"        {{ {base:#x}, {size:#x} }},")
+        offset = (int(b["raw_buffer_offset"], 16) + 65535) & ~65535
+        delay, irq = b["perst_delay_us"], b["ap2cp_message"]
+        cfg, cfg_size = (int(v, 16) for v in windows[1])
+        if (not (int(b["link_attrs"], 16) & 0x1000) or not 0 <= irq < 16
+                or cfg_size % 4096 or (cfg >> 32) != ((cfg + cfg_size - 1) >> 32)
+                or not 0 < delay <= 1000000 or not 0 < offset < int(windows[2][1], 16)
+                or int(windows[0][1], 16) < 0x30001c or int(windows[4][1], 16) < 0x44
+                or int(windows[3][1], 16) < 0x2cc or int(windows[1][1], 16) < 4096):
+            raise ValueError(f"unsupported {name} PCIe boot resources")
+        rows.append(f"        {offset:#x}, {0x10000 | irq:#x}, {delay},")
         fields = [int(f[key], 16) for key in
                   ("head_tail_offset", "buffer_offset", "txq_size", "rxq_size")]
         index, buffer, tx, rx = fields
         if not (8 <= index and index % 4 == 0 and index + 16 <= buffer and min(tx, rx) > 2048
-                and buffer + tx + rx <= int(b["regions"]["ipc"][1], 16)):
+                and buffer + tx + rx <= int(b["raw_buffer_offset"], 16) <= offset):
             raise ValueError(f"bad {name} FMT geometry")
         rows.append("        " + ", ".join(hex(v) for v in fields) + ",")
         rows.append(f'        {b["fmt_first_channel"]}, {b["fmt_channels"]}')

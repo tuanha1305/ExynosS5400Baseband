@@ -1,4 +1,4 @@
-#include "S5400.h"
+#include "rc_internal.h"
 
 static const struct s5400_board boards[] = {
 #include "boards.inc"
@@ -17,9 +17,8 @@ static bool matches(struct s5400_window actual, struct s5400_window expected)
     return actual.base == expected.base && actual.size == expected.size;
 }
 
-/* PCI Express Link Status is the high half of capability dword 0x10.
- * Only follow the root port's standard capability list. */
-static enum s5400_result root_link(const struct s5400_host *h, struct s5400_report *r)
+/* Only follow the root port's standard capability list. */
+enum s5400_result s5400_root_cap(const struct s5400_host *h, uint8_t *offset)
 {
     uint32_t v;
     uint64_t seen = 0;
@@ -45,23 +44,34 @@ static enum s5400_result root_link(const struct s5400_host *h, struct s5400_repo
         }
         if (pos > 0xec || ((v >> 20) & 15) != 4) /* root port */
             return S5400_BAD_CONFIG;
-        uint32_t caps;
-        if (!h->read32(h->context, S5400_ROOT, pos + 0xc, &caps) ||
-            !h->read32(h->context, S5400_ROOT, pos + 0x10, &v))
-            return S5400_IO_ERROR;
-        if (caps == UINT32_MAX || v == UINT32_MAX)
-            return S5400_BAD_CONFIG;
-        r->link_status = (uint16_t)(v >> 16);
-        r->speed = r->link_status & 15;
-        r->width = (r->link_status >> 4) & 63;
-        if (!r->speed || !r->width || (r->link_status & (1u << 11)) ||
-            ((caps & (1u << 20)) && !(r->link_status & (1u << 13))))
-            return S5400_LINK_DOWN;
-        if (r->speed > 3 || r->width > 2)
-            return S5400_BAD_CONFIG;
+        *offset = pos;
         return S5400_OK;
     }
     return S5400_BAD_CONFIG;
+}
+
+static enum s5400_result root_link(const struct s5400_host *h, struct s5400_report *r)
+{
+    uint8_t pos;
+    uint32_t v;
+    enum s5400_result result = s5400_root_cap(h, &pos);
+    if (result != S5400_OK)
+        return result;
+    uint32_t caps;
+    if (!h->read32(h->context, S5400_ROOT, pos + 0xc, &caps) ||
+        !h->read32(h->context, S5400_ROOT, pos + 0x10, &v))
+        return S5400_IO_ERROR;
+    if (caps == UINT32_MAX || v == UINT32_MAX)
+        return S5400_BAD_CONFIG;
+    r->link_status = (uint16_t)(v >> 16);
+    r->speed = r->link_status & 15;
+    r->width = (r->link_status >> 4) & 63;
+    if (!r->speed || !r->width || (r->link_status & (1u << 11)) ||
+        ((caps & (1u << 20)) && !(r->link_status & (1u << 13))))
+        return S5400_LINK_DOWN;
+    if (r->speed > 3 || r->width > 2)
+        return S5400_BAD_CONFIG;
+    return S5400_OK;
 }
 
 enum s5400_result s5400_probe(const struct s5400_host *h, struct s5400_report *r)

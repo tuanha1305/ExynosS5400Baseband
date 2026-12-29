@@ -19,6 +19,21 @@ class ToolsTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     render()
 
+    def test_boot_profile_guards(self):
+        b = PROFILES["stallion"]
+        for change in ({"link_attrs": "0x0"}, {"perst_delay_us": 0},
+                       {"ap2cp_ctrl": [1, 2048]}, {"raw_indices": "0x10"},
+                       {"ap2cp_message": 16}, {"raw_buffer_offset": "0x800000"}):
+            with self.subTest(change=change), patch.dict(b, change), \
+                 patch("tools.profiles.json.loads", return_value=PROFILES):
+                with self.assertRaises(ValueError):
+                    render()
+        for bad in (["0xfffff000", "0x2000"], ["0x40ffe000", "0x1800"]):
+            with patch.dict(b["pcie_windows"], config=bad), \
+                 patch("tools.profiles.json.loads", return_value=PROFILES):
+                with self.assertRaises(ValueError):
+                    render()
+
     def test_android_table(self):
         header = struct.pack(">8I", 0xd7b7ab1e, 68, 32, 32, 1, 32, 4096, 0)
         for offset in (63, 64, 65):

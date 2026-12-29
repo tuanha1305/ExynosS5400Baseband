@@ -1,5 +1,14 @@
 {
   "komodo": {
+    "ap2cp_ctrl": [
+      2,
+      2048
+    ],
+    "ap2cp_message": 0,
+    "cp2ap_ctrl": [
+      2,
+      2052
+    ],
     "dtbo_id": "0x60806",
     "dtbo_rev": "0x10000",
     "fmt": {
@@ -72,6 +81,7 @@
         1
       ]
     },
+    "link_attrs": "0x37c8",
     "model": "ZUMA PRO KOMODO MP board based on ZUMA PRO",
     "modem": "s5400",
     "pcie_channel": 0,
@@ -123,7 +133,10 @@
         "0xd000"
       ]
     },
+    "perst_delay_us": 18000,
     "protocol": "SIT",
+    "raw_buffer_offset": "0x3000",
+    "raw_indices": "0x18",
     "regions": {
       "gnss_fw": [
         "0xeac00000",
@@ -159,6 +172,15 @@
     ]
   },
   "stallion": {
+    "ap2cp_ctrl": [
+      2,
+      2048
+    ],
+    "ap2cp_message": 0,
+    "cp2ap_ctrl": [
+      2,
+      2052
+    ],
     "dtbo_id": "0x61306",
     "dtbo_rev": "0x10000",
     "fmt": {
@@ -231,6 +253,7 @@
         1
       ]
     },
+    "link_attrs": "0x37c8",
     "model": "ZUMA PRO STALLION MP on ZUMA PRO",
     "modem": "s5400",
     "pcie_channel": 0,
@@ -282,7 +305,10 @@
         "0xd000"
       ]
     },
+    "perst_delay_us": 18000,
     "protocol": "SIT",
+    "raw_buffer_offset": "0x3000",
+    "raw_indices": "0x18",
     "regions": {
       "gnss_fw": [
         "0xeac00000",

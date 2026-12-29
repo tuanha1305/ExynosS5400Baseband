@@ -178,6 +178,7 @@ static void fmt_test(const struct s5400_board *b)
 }
 
 #include "transport.inc"
+#include "boot.inc"
 
 int main(void)
 {
@@ -188,6 +189,7 @@ int main(void)
         const struct s5400_board *b = s5400_board_lookup(ids[i], 0x10000);
         assert(b && b->ipc.base == 0xea400000 && b->rx_size == 4096);
         probe_test(b);
+        boot_test(b);
         fmt_test(b);
         transport_test(b);
         printf("%s: PCIe, 2037 FMT lengths and CPIF loopback passed\n", b->name);

@@ -2,7 +2,7 @@
 
 Experimental Samsung Exynos 5400 support for UniXNU on the Google Pixel 10a and Pixel 9 Pro XL. Follow [issue #1](https://github.com/tuanha1305/ExynosS5400Baseband/issues/1) for hardware checkpoints.
 
-**Status** — The port includes production board profiles, a read-only PCIe probe, CPIF formatted queues and Samsung SIT fragmentation. The Android binding check ran on a stock Pixel 10a. The XNU probe and transport use simulated hardware in tests. There is no bootable image, modem startup, SIM registration, data service or calling support yet.
+**Status** — The port includes a Tensor G4 PCIe controller implementation, the two-stage S5400 ROM boot sequence, CPIF queues and SIT fragmentation. The Android driver binding check ran on a stock Pixel 10a. PCIe training, boot and transport have only run with simulated hardware. Board integration is incomplete. No bootable image, SIM registration, data service or calling support is available.
 
 | Target | Production DTBO ID | Revision | Evidence |
 | --- | --- | --- | --- |
@@ -29,7 +29,7 @@ For Linux sanitizer checks, run
 ```sh
 clang -std=c11 -Iinclude -Wall -Wextra -Werror -O1 -g \
   -fsanitize=address,undefined -fno-omit-frame-pointer \
-  src/probe.c src/fmt.c src/message.c src/xnu.c tests/test.c -o build/check
+  src/*.c tests/test.c -o build/check
 ./build/check
 ```
 
@@ -55,9 +55,13 @@ For the full PCI check on a build that exposes those attributes, run `python too
 
 A permission error, different sysfs layout or unavailable endpoint leaves the result unknown. Android evidence alone cannot establish that the XNU host works.
 
+## PCIe and ROM boot
+
+See [board integration and boot requirements](docs/boot.md) and [S5400Boot.h](include/S5400Boot.h). The read-only `s5400_xnu_rc_inspect` checks the channel 0 link and outbound configuration before reading the endpoint. The active `s5400_boot` entry requires a separate explicit board call. It cannot run from the Android inventory tool or the diagnostic boot argument.
+
 ## XNU integration
 
-The public API is in [S5400.h](include/S5400.h). Link the matching archive or build all four C files with the board. Call `s5400_xnu_probe` once after the Tensor PCIe driver has powered and trained channel 0 and established a safe route to its downstream function. The current [komodo boot record](https://unixnu.com/devices/komodo) still lists platform work. This repository does not install the call site in that tree.
+The public API is in [S5400.h](include/S5400.h). Link the matching archive or build all six C files with the board. Call `s5400_xnu_probe` once after the Tensor PCIe driver has powered and trained channel 0 and established a safe route to its downstream function. The current [komodo boot record](https://unixnu.com/devices/komodo) still lists platform work. This repository does not install the call site in that tree.
 
 ```c
 /* Populate these fields from the board handoff and the PCIe host, not guesses. */
@@ -83,6 +87,6 @@ enum s5400_result rc = s5400_xnu_probe(&host);
 - `s5400_fmt_part` splits one message into up to 256 frames with 2,036 bytes of payload each. `s5400_fmt_join` checks the packet ID, channel, remaining fragment count and channel sequence. Keep independent contexts per channel and packet ID. Clear them on timeout, link reset or malformed input.
 - Tests loop a 5,001-byte message through synthetic TX and RX rings, including wrapping headers, sequence rollover, backpressure and failed cursor publication. The test peer copies memory and never transmits to the phone.
 
-The board still needs a Tensor PCIe host, verified IPC mapping, modem boot, notification/acknowledgement handling and telephony command translation.
+The board still needs power and PHY support, verified IPC and DMA mappings, signed image delivery, interrupt handling and telephony command translation.
 
 The [Qualcomm CommCenter bridge](https://github.com/UniXNU/QcomSdx70Baseband/tree/main/commcenter) is a future host interface reference. This component has no dependency on Qualcomm MPSS, IPA, QMI or QRTR.

@@ -24,7 +24,10 @@ enum s5400_result {
     S5400_NO_SPACE,
     S5400_DISABLED,
     S5400_NOT_READY,
-    S5400_MORE
+    S5400_MORE,
+    S5400_TIMEOUT,
+    S5400_BUSY,
+    S5400_BOOT_ERROR
 };
 
 struct s5400_window {
@@ -35,7 +38,8 @@ struct s5400_window {
 struct s5400_board {
     const char *name;
     uint32_t overlay_id, revision, channel;
-    struct s5400_window dbi, config, ipc;
+    struct s5400_window dbi, config, ipc, elbi, msi;
+    uint32_t boot_offset, doorbell, perst_delay_us;
     uint32_t fmt_indices, fmt_buffer, tx_size, rx_size;
     uint8_t first_channel, channel_count;
 };

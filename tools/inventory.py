@@ -50,11 +50,13 @@ class Tree:
         if self.lib.fdt_overlay_apply(self.buf, c.create_string_buffer(overlay)):
             raise ValueError("failed to apply overlay")
 
-    def prop(self, path, key):
+    def prop(self, path, key, *, optional=False):
         node = self.lib.fdt_path_offset(self.buf, path.encode())
         length = c.c_int()
         ptr = self.lib.fdt_getprop(self.buf, node, key.encode(), c.byref(length))
         if not ptr:
+            if optional and length.value == -1:  # FDT_ERR_NOTFOUND
+                return None
             raise ValueError(f"missing {path}:{key}")
         return c.string_at(ptr, length.value)
 
@@ -131,6 +133,9 @@ def inventory(tree, board, ident):
         handle, pin, flags = tree.cells(cp, "gpio_" + key)
         signals[key] = [tree.resolve(handle), pin, flags]
 
+    for key in ("offset_cmsg_offset", "legacy_raw_qos_head_tail_offset"):
+        if tree.prop(cp, key, optional=True) is not None:
+            raise ValueError(f"unexpected alternate control layout: {key}")
     fmt = "/cpif/iodevs/io_device_0"
     if tree.text(fmt, "iod,name") != "umts_ipc":
         raise ValueError("unexpected formatted IPC device")
@@ -138,6 +143,13 @@ def inventory(tree, board, ident):
         "model": model, "dtbo_id": hex(ident), "dtbo_rev": "0x10000",
         "modem": tree.text(cp, "mif,name"), "protocol": "SIT",
         "pcie_channel": tree.cell(rc, "ch-num"),
+        "perst_delay_us": tree.cell(rc, "perst-delay-us"),
+        "link_attrs": hex(tree.cell(cp, "mif,link_attrs")),
+        "raw_buffer_offset": hex(tree.cell(cp, "legacy_raw_buffer_offset")),
+        "ap2cp_message": tree.cell(cp, "mif,int_ap2cp_msg"),
+        "ap2cp_ctrl": tree.cells(cp, "ap2cp_msg"),
+        "cp2ap_ctrl": tree.cells(cp, "cp2ap_msg"),
+        "raw_indices": hex(tree.cell(cp, "legacy_raw_head_tail_offset")),
         "pcie_max_speed": tree.cell(rc, "max-link-speed"),
         "pcie_lanes": tree.cell(rc, "num-lanes"),
         "pcie_windows": dict(zip(tree.text(rc, "reg-names").split("\0"), tree.windows(rc), strict=True)),
