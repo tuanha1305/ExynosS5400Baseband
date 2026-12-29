@@ -55,7 +55,7 @@ def main():
                         "-std=c11", "-Wall", "-Wextra", "-Wconversion", "-Werror",
                         "-O2", "-fsanitize=undefined", "-fsanitize-trap=undefined",
                         "-Iinclude", "src/probe.c", "src/fmt.c", "src/message.c",
-                        "src/xnu.c", "src/rc.c", "src/boot.c", "tests/test.c",
+                        "src/xnu.c", "src/rc.c", "src/boot.c", "src/pixel.c", "src/phy.c", "tests/test.c",
                         "-o", binary], cwd=ROOT, check=True)
         remote = "/data/local/tmp/s5400-" + secrets.token_hex(8)
         print(f"Testing {abi} with synthetic PCIe and IPC fixtures")

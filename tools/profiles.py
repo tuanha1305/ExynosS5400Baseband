@@ -1,8 +1,49 @@
 """Render the C board table from the checked MP inventory."""
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def platform_rows(board, used):
+    pins = ("ap2cp_cp_pwr_on", "ap2cp_nreset_n", "ap2cp_wake_up", "ap2cp_pda_active",
+            "ap2cp_dump_noti", "ap2cp_partial_rst_n", "ap2cp_cp_wrst_n", "ap2cp_pm_wrst_n",
+            "cp2ap_wake_up", "perst_n")
+    rows = ["        {"]
+    allocated = set()
+    for key in pins:
+        bank, pin, flags = board["gpio"][key]
+        if (not re.fullmatch(r"/pinctrl@[0-9A-Fa-f]{8}/gp[a-z][0-9]+", bank)
+                or not 0 <= pin <= 7 or flags != 1 or (bank.lower(), pin) in allocated):
+            raise ValueError(f"unexpected GPIO {key}")
+        allocated.add((bank.lower(), pin))
+        rows.append(f'            {{ "{bank}", {pin}, {flags} }},')
+    spmi = board["spmi"]
+    units = (spmi["pmic"]["usid"], spmi["clock"]["usid"], board["hsi_block"])
+    if units != (0, 5, 1):
+        raise ValueError("unexpected SPMI or SysMMU routing")
+    rows.append("            %d, %d, %d," % units)
+
+    def window(pair, minimum=4096, prefix=None):
+        addr, size = (int(v, 16) for v in pair)
+        if (addr <= 0 or addr % 4096 or size % 4096 or size < minimum
+                or addr + size > 2**32 or any(addr < hi and addr + size > lo for lo, hi in used)):
+            raise ValueError(f"invalid Pixel resource {pair}")
+        used.append((addr, addr + size))
+        rows.append(f"            {{ {addr:#x}, {prefix or size:#x} }},")
+
+    for key, limit in (("phy", 0x3000), ("pcs", 0x1000), ("soc", 0x5000), ("udbg", 0xd000)):
+        window(board["pcie_windows"][key], limit)
+    window(board["sysmmu"])
+    static = int(board["downlink_static_size"], 16)
+    if static != 0x100000:
+        raise ValueError("unexpected downlink control size")
+    window(board["regions"]["pktproc"], static, static)
+    for key in ("pktproc_ul", "gnss_fw", "vss_aoc"):
+        window(board["regions"][key])
+    rows.append("        }")
+    return rows
 
 
 def render():
@@ -28,7 +69,7 @@ def render():
         for window in windows:
             base, size = (int(n, 16) for n in window)
             if not (base > 0 and base % 4096 == 0 and 256 <= size <= 0xffffffff
-                    and base + size <= 2**64):
+                    and size % 4096 == 0 and base + size <= 2**32):
                 raise ValueError(f"bad {name} window")
             if any(base < end and start < base + size for start, end in ends):
                 raise ValueError(f"overlapping {name} windows")
@@ -41,7 +82,7 @@ def render():
                 or cfg_size % 4096 or (cfg >> 32) != ((cfg + cfg_size - 1) >> 32)
                 or not 0 < delay <= 1000000 or not 0 < offset < int(windows[2][1], 16)
                 or int(windows[0][1], 16) < 0x30001c or int(windows[4][1], 16) < 0x44
-                or int(windows[3][1], 16) < 0x2cc or int(windows[1][1], 16) < 4096):
+                or int(windows[3][1], 16) < 0x140c or int(windows[1][1], 16) < 4096):
             raise ValueError(f"unsupported {name} PCIe boot resources")
         rows.append(f"        {offset:#x}, {0x10000 | irq:#x}, {delay},")
         fields = [int(f[key], 16) for key in
@@ -51,7 +92,10 @@ def render():
                 and buffer + tx + rx <= int(b["raw_buffer_offset"], 16) <= offset):
             raise ValueError(f"bad {name} FMT geometry")
         rows.append("        " + ", ".join(hex(v) for v in fields) + ",")
-        rows.append(f'        {b["fmt_first_channel"]}, {b["fmt_channels"]}')
+        rows.append(f'        {b["fmt_first_channel"]}, {b["fmt_channels"]},')
+        if any(int(w[1], 16) % 4096 for w in windows[2:]):
+            raise ValueError("unaligned Pixel resource")
+        rows.extend(platform_rows(b, ends))
         rows.append("    },")
     return "\n".join(rows) + "\n"
 

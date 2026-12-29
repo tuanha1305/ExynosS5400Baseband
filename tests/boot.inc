@@ -51,7 +51,7 @@ static bool rc_write(void *ctx, uint64_t a, uint32_t value)
     if (++f->accesses == f->fail_at)
         return false;
     assert(a < 0x40ffe000 || (a >= 0xf6200000 && a < 0xf6200050) ||
-           (a >= 0xea400000 && a < 0xea400028) || a == 0xea400800);
+           (a >= 0xea400000 && a < 0xea400028) || a == 0xea400800 || a == 0xea400804);
     ++f->writes;
     *reg_ptr(f, a) = value;
     if (a == 0x12100054) {

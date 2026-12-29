@@ -71,6 +71,22 @@ def bindings(read, name, endpoint, root, profile):
         platform + "cpif/driver": "/sys/bus/platform/drivers/cp_interface",
         platform + "cp_shmem/driver": "/sys/bus/platform/drivers/cp_shmem",
     }
+    expected[platform + root + "/driver/module"] = "/sys/module/pcie_exynos_gs"
+    expected[platform + mmu + "/driver/module"] = "/sys/module/exynos_pcie_iommu"
+    suppliers = {"cpif": set(), root: set()}
+    for role, driver, module in (("pmic", "cp_pmic_driver", "cp_pmic"),
+                                  ("clock", "s5910_spmi_driver", "s5910")):
+        unit = f'0-{profile["spmi"][role]["usid"]:02x}'
+        path = "/sys/bus/spmi/devices/" + unit + "/driver"
+        expected[path] = "/sys/bus/spmi/drivers/" + driver
+        expected[path + "/module"] = "/sys/module/" + module
+        suppliers["cpif"].add("supplier:spmi:" + unit)
+    for key, (bank, _, _) in profile["gpio"].items():
+        addr = bank.split("@")[1].split("/")[0].lower()
+        suppliers[root if key == "perst_n" else "cpif"].add(f"supplier:platform:{addr}.pinctrl")
+    for device, links in suppliers.items():
+        if not links.issubset(read("ls", "-1", platform + device).splitlines()):
+            raise ValueError("missing supplier for " + device)
     for path, target in expected.items():
         if read("readlink", "-f", path) != target:
             raise ValueError("unexpected binding at " + path)
@@ -86,6 +102,7 @@ def bindings(read, name, endpoint, root, profile):
     return {
         "source": "Android driver bindings only",
         "board": name, "revision": "MP1.0", "endpoint": endpoint.split("/")[-1],
+        "suppliers": {k: sorted(v) for k, v in suppliers.items()},
         "bindings": expected, "ports": ports, "queue_interfaces": queues,
         "rmnet_count": sum(bool(re.fullmatch(r"rmnet[0-9]+", n)) for n in net),
         "unverified": ["DTBO identity", "PCI IDs and link", "IPC contents", "XNU"],

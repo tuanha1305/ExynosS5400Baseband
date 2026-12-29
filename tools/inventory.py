@@ -133,6 +133,16 @@ def inventory(tree, board, ident):
         handle, pin, flags = tree.cells(cp, "gpio_" + key)
         signals[key] = [tree.resolve(handle), pin, flags]
 
+    phandle, number, flags = tree.cells(rc, "gpios")
+    signals["perst_n"] = [tree.resolve(phandle), number, flags]
+    spmi = {}
+    for name, prop, compat in (("pmic", "google,cp-pmic-spmi", "google,cp-pmic-spmi"),
+                               ("clock", "google,clk-buffer", "google,s5910-spmi")):
+        node = tree.resolve(tree.cell(cp, prop))
+        usid, kind = tree.cells(node, "reg")
+        if kind or tree.text(node, "compatible") != compat:
+            raise ValueError(f"unexpected SPMI peripheral {node}")
+        spmi[name] = {"node": node, "usid": usid}
     for key in ("offset_cmsg_offset", "legacy_raw_qos_head_tail_offset"):
         if tree.prop(cp, key, optional=True) is not None:
             raise ValueError(f"unexpected alternate control layout: {key}")
@@ -141,6 +151,8 @@ def inventory(tree, board, ident):
         raise ValueError("unexpected formatted IPC device")
     return {
         "model": model, "dtbo_id": hex(ident), "dtbo_rev": "0x10000",
+        "spmi": spmi, "hsi_block": tree.cell(mmu, "hsi-block-num"),
+        "downlink_static_size": hex(tree.cell(cp, "pktproc_dl_buff_rgn_offset")),
         "modem": tree.text(cp, "mif,name"), "protocol": "SIT",
         "pcie_channel": tree.cell(rc, "ch-num"),
         "perst_delay_us": tree.cell(rc, "perst-delay-us"),

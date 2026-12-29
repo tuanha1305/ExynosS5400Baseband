@@ -8,9 +8,22 @@ Use `s5400_xnu_rc_inspect` with the existing `s5400-probe=1` boot argument after
 
 The check requires channel 0 in L0, the root bus set to 0 with secondary bus 1, and outbound region zero routed to 01:00.0. It accepts either a single 4 KiB configuration page or the full configuration window. It checks the root PCIe capability and checks L0 again before each endpoint read. A sleeping or recovering link may fail this check. No wake or retraining is attempted. A successful probe establishes a Samsung candidate only.
 
+## Pixel adapter
+
+Use [s5400_pixel_start](../include/S5400Pixel.h) from a serialized board worker with a zeroed session. See the [fixture](../tests/pixel.inc) for a complete synthetic caller. Replace every fixture callback with a verified board implementation. The adapter has no Android entry point or automatic boot hook.
+
+1. Select the reset policy explicitly from the target kernel configuration. The normal path toggles WAKE and the CP and PM reset lines. The CP_WRESET_WA path uses a 50 microsecond gap between power transitions. An unknown policy fails preflight. Confirm the PCI device ID independently. The [s51xx driver](https://android.googlesource.com/kernel/google-modules/radio/samsung/s5400/+/refs/tags/android-16.0.0_r0.10/s51xx_pcie.c) matches any Samsung device ID.
+2. Supply immutable signed BL1 and loader buffers. The board verifies both images before hardware acquisition, including their roles and compatibility. The publish callback copies each image to the reserved IPC staging slot and synchronizes it for DMA. Main firmware delivery and verification remain board responsibilities.
+3. Acquire a cold, isolated modem and a dedicated SysMMU domain. Confirm the CP PMIC at SPMI USID 0 and the S5910 clock buffer at USID 5. The adapter uses raw GPIO levels, delaying only after a change. It clears both IPC control words. Warm reset and S5910 reactivation are outside this path.
+4. Keep the six [static identity mappings](https://android.googlesource.com/kernel/google-modules/radio/samsung/s5400/+/refs/tags/android-16.0.0_r0.10/link_device_pcie_iommu.c) on HSI block 1 across both links. These cover IPC, MSI, the first 1 MiB of packet downlink, packet uplink, GNSS firmware and VSS/AOC. Reserve every window before use. Dynamic RX pages require separate mapping and lifetime management.
+5. Enable clocks with LTSSM off and PERST low. The adapter sets the external PLL path, pulses PMA reset and calls the board for validated two-lane analog and PCS tuning. It polls external PLL, internal PLL, clock recovery and offset completion for up to 100 ms each. The board must perform privileged PMU and root host setup before PERST release. Both links use the same two physical lanes during calibration. The ROM link trains at Gen1 x1.
+6. On success retain the session until clients have stopped. Call `s5400_pixel_stop` then, or after a failed start with `cleanup_failed`. A quiesce failure retains every mapping. Unmap failures preserve the failed entry and remaining entries for reverse-order retry. Release runs after the final unmap. Retain session storage and callbacks until stop succeeds.
+
+The stock Android check confirms kernel bindings and pin controller dependencies. It cannot verify electrical levels, selected reset policy, firmware compatibility, PCI device ID, PLL status or active DMA translations.
+
 ## Cold boot contract
 
-Only the board calls `s5400_boot`. Use a sleepable worker, serialize against other users and supply a separately established PCI device ID. The ID in the fixture is synthetic. The stock Android binding report cannot supply this ID.
+The board can call `s5400_boot` directly or through the Pixel adapter. Use a sleepable worker, serialize against other users and supply a separately established PCI device ID. The ID in the fixture is synthetic. The stock Android binding report cannot supply this ID.
 
 | Phase | Library action | Required board work |
 | --- | --- | --- |

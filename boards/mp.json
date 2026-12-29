@@ -9,6 +9,7 @@
       2,
       2052
     ],
+    "downlink_static_size": "0x100000",
     "dtbo_id": "0x60806",
     "dtbo_rev": "0x10000",
     "fmt": {
@@ -79,8 +80,14 @@
         "/pinctrl@154E0000/gpa5",
         1,
         1
+      ],
+      "perst_n": [
+        "/pinctrl@12040000/gph0",
+        0,
+        1
       ]
     },
+    "hsi_block": 1,
     "link_attrs": "0x37c8",
     "model": "ZUMA PRO KOMODO MP board based on ZUMA PRO",
     "modem": "s5400",
@@ -163,6 +170,16 @@
         "0x3000"
       ]
     },
+    "spmi": {
+      "clock": {
+        "node": "/s5910_bb/s5910@5",
+        "usid": 5
+      },
+      "pmic": {
+        "node": "/s5910_bb/pmic@0",
+        "usid": 0
+      }
+    },
     "sysmmu": [
       "0x12060000",
       "0x10000"
@@ -181,6 +198,7 @@
       2,
       2052
     ],
+    "downlink_static_size": "0x100000",
     "dtbo_id": "0x61306",
     "dtbo_rev": "0x10000",
     "fmt": {
@@ -251,8 +269,14 @@
         "/pinctrl@154E0000/gpa5",
         1,
         1
+      ],
+      "perst_n": [
+        "/pinctrl@12040000/gph0",
+        0,
+        1
       ]
     },
+    "hsi_block": 1,
     "link_attrs": "0x37c8",
     "model": "ZUMA PRO STALLION MP on ZUMA PRO",
     "modem": "s5400",
@@ -334,6 +358,16 @@
         "0x197fd000",
         "0x3000"
       ]
+    },
+    "spmi": {
+      "clock": {
+        "node": "/s5910_bb/s5910@5",
+        "usid": 5
+      },
+      "pmic": {
+        "node": "/s5910_bb/pmic@0",
+        "usid": 0
+      }
     },
     "sysmmu": [
       "0x12060000",

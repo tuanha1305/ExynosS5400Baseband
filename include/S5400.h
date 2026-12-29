@@ -35,6 +35,19 @@ struct s5400_window {
     uint32_t size;
 };
 
+struct s5400_pin {
+    const char *bank;
+    uint8_t pin, flags;
+};
+
+struct s5400_pixel_profile {
+    struct s5400_pin power, reset_n, wake, active, dump, partial_n, cp_wrst_n, pm_wrst_n;
+    struct s5400_pin cp_wake, perst_n;
+    uint8_t pmic_usid, clock_usid, hsi;
+    struct s5400_window phy, pcs, soc, udbg, sysmmu;
+    struct s5400_window downlink_control, uplink, gnss, voice;
+};
+
 struct s5400_board {
     const char *name;
     uint32_t overlay_id, revision, channel;
@@ -42,6 +55,7 @@ struct s5400_board {
     uint32_t boot_offset, doorbell, perst_delay_us;
     uint32_t fmt_indices, fmt_buffer, tx_size, rx_size;
     uint8_t first_channel, channel_count;
+    struct s5400_pixel_profile pixel;
 };
 
 /* Use the production Android DT table identity, not a marketing model number. */

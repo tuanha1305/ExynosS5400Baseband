@@ -34,6 +34,18 @@ class ToolsTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     render()
 
+    def test_pixel_resources(self):
+        b = PROFILES["stallion"]
+        for group, change in ((b, {"downlink_static_size": "0x1c00000"}),
+                              (b, {"hsi_block": 0}),
+                              (b["gpio"], {"perst_n": b["gpio"]["ap2cp_cp_pwr_on"]}),
+                              (b["spmi"]["clock"], {"usid": 0}),
+                              (b["regions"], {"gnss_fw": b["regions"]["ipc"]}),
+                              (b["pcie_windows"], {"udbg": ["0x12130000", "0xc000"]})):
+            with self.subTest(change=change), patch.dict(group, change), \
+                 patch("tools.profiles.json.loads", return_value=PROFILES), self.assertRaises(ValueError):
+                render()
+
     def test_android_table(self):
         header = struct.pack(">8I", 0xd7b7ab1e, 68, 32, 32, 1, 32, 4096, 0)
         for offset in (63, 64, 65):
@@ -69,6 +81,16 @@ class ToolsTest(unittest.TestCase):
                              ("12060000.sysmmu", "pcie-sysmmu"),
                              ("cp_shmem", "cp_shmem"), ("cpif", "cp_interface")):
             paths["readlink", "-f", platform + node + "/driver"] = "/sys/bus/platform/drivers/" + driver
+        for unit, driver, module in (("00", "cp_pmic_driver", "cp_pmic"),
+                                     ("05", "s5910_spmi_driver", "s5910")):
+            prefix = "/sys/bus/spmi/devices/0-" + unit + "/driver"
+            paths["readlink", "-f", prefix] = "/sys/bus/spmi/drivers/" + driver
+            paths["readlink", "-f", prefix + "/module"] = "/sys/module/" + module
+        paths["readlink", "-f", platform + "12100000.pcie/driver/module"] = "/sys/module/pcie_exynos_gs"
+        paths["readlink", "-f", platform + "12060000.sysmmu/driver/module"] = "/sys/module/exynos_pcie_iommu"
+        paths["ls", "-1", platform + "12100000.pcie"] = "supplier:platform:12040000.pinctrl"
+        paths["ls", "-1", platform + "cpif"] = "supplier:spmi:0-00\nsupplier:spmi:0-05\n" + "\n".join(
+            f"supplier:platform:{addr}.pinctrl" for addr in ("10840000", "10c40000", "154d0000", "154e0000"))
         for queue in ("legacy", "pktproc", "pktproc_ul"):
             paths["ls", "-1", platform + "cpif/" + queue] = "region\nstatus"
 
@@ -82,6 +104,8 @@ class ToolsTest(unittest.TestCase):
         self.assertNotIn("candidate", report)
         for key, wrong in (
             (("getprop", "ro.boot.hardware.revision"), "EVT1.0"),
+            (("ls", "-1", platform + "12100000.pcie"), ""),
+            (("readlink", "-f", "/sys/bus/spmi/devices/0-05/driver/module"), "/sys/module/cp_pmic"),
             (("readlink", "-f", endpoint + "/driver"), "/sys/bus/pci/drivers/dhdpcie"),
             (("readlink", "-f", endpoint + "/driver/module"), "/sys/module/other"),
             (("ls", "-1", PCI), "0001:01:00.0"),

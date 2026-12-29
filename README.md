@@ -2,7 +2,7 @@
 
 Experimental Samsung Exynos 5400 support for UniXNU on the Google Pixel 10a and Pixel 9 Pro XL. Follow [issue #1](https://github.com/tuanha1305/ExynosS5400Baseband/issues/1) for hardware checkpoints.
 
-**Status** — The port includes a Tensor G4 PCIe controller implementation, the two-stage S5400 ROM boot sequence, CPIF queues and SIT fragmentation. The Android driver binding check ran on a stock Pixel 10a. PCIe training, boot and transport have only run with simulated hardware. Board integration is incomplete. No bootable image, SIM registration, data service or calling support is available.
+**Status** — The port includes Pixel cold-start sequencing, a Tensor G4 PCIe controller implementation, the two-stage S5400 ROM boot sequence, CPIF queues and SIT fragmentation. The Android driver binding check ran on a stock Pixel 10a. PCIe training, boot and transport have only run with simulated hardware. Board integration is incomplete. No bootable image, SIM registration, data service or calling support is available.
 
 | Target | Production DTBO ID | Revision | Evidence |
 | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ Both board profiles run against synthetic PCIe configuration space and copied CP
 
 ## Android baseline
 
-On stock Android with USB debugging authorized, run `python tools/android.py --bindings-only`. This mode checks the MP1.0 revision, PCIe path, driver and module links, SysMMU, CPIF and shared-memory drivers, and the names of the boot and FMT device nodes. It only lists queue interfaces and counts rmnet interfaces. It never opens a modem device or requires root.
+On stock Android with USB debugging authorized, run `python tools/android.py --bindings-only`. This mode checks the MP1.0 revision, PCIe path, driver and module links, SysMMU, CPIF, shared memory, SPMI power and clock drivers, pin controller dependencies, and the names of the boot and FMT device nodes. It only lists queue interfaces and counts rmnet interfaces. It never opens a modem device or requires root.
 
 On a Pixel 10a, two runs confirmed the direct downstream endpoint at `0000:01:00.0` on `12100000.pcie` bound to `s51xx` in module `cpif`. The Android kernel exposed the legacy, pktproc and pktproc_ul interfaces. This check cannot verify the stock DTBO ID, PCI IDs, live link speed, memory contents or XNU operation.
 
@@ -55,13 +55,17 @@ For the full PCI check on a build that exposes those attributes, run `python too
 
 A permission error, different sysfs layout or unavailable endpoint leaves the result unknown. Android evidence alone cannot establish that the XNU host works.
 
+## Pixel power and DMA
+
+The [Pixel adapter](include/S5400Pixel.h) sequences cold reset, channel 0 PHY initialization and six static SysMMU mappings for both MP boards. It requires board services for device access, calibration, image verification and interrupt handling. See [integration and failure recovery](docs/boot.md#pixel-adapter) before calling it.
+
 ## PCIe and ROM boot
 
 See [board integration and boot requirements](docs/boot.md) and [S5400Boot.h](include/S5400Boot.h). The read-only `s5400_xnu_rc_inspect` checks the channel 0 link and outbound configuration before reading the endpoint. The active `s5400_boot` entry requires a separate explicit board call. It cannot run from the Android inventory tool or the diagnostic boot argument.
 
 ## XNU integration
 
-The public API is in [S5400.h](include/S5400.h). Link the matching archive or build all six C files with the board. Call `s5400_xnu_probe` once after the Tensor PCIe driver has powered and trained channel 0 and established a safe route to its downstream function. The current [komodo boot record](https://unixnu.com/devices/komodo) still lists platform work. This repository does not install the call site in that tree.
+The public API is in [S5400.h](include/S5400.h). Link the matching archive or build all eight C files with the board. Call `s5400_xnu_probe` once after the Tensor PCIe driver has powered and trained channel 0 and established a safe route to its downstream function. The current [komodo boot record](https://unixnu.com/devices/komodo) still lists platform work. This repository does not install the call site in that tree.
 
 ```c
 /* Populate these fields from the board handoff and the PCIe host, not guesses. */
@@ -87,6 +91,6 @@ enum s5400_result rc = s5400_xnu_probe(&host);
 - `s5400_fmt_part` splits one message into up to 256 frames with 2,036 bytes of payload each. `s5400_fmt_join` checks the packet ID, channel, remaining fragment count and channel sequence. Keep independent contexts per channel and packet ID. Clear them on timeout, link reset or malformed input.
 - Tests loop a 5,001-byte message through synthetic TX and RX rings, including wrapping headers, sequence rollover, backpressure and failed cursor publication. The test peer copies memory and never transmits to the phone.
 
-The board still needs power and PHY support, verified IPC and DMA mappings, signed image delivery, interrupt handling and telephony command translation.
+The board still needs PMIC access, analog tuning, verified IPC and SysMMU services, signed image delivery, interrupt handling and telephony command translation.
 
 The [Qualcomm CommCenter bridge](https://github.com/UniXNU/QcomSdx70Baseband/tree/main/commcenter) is a future host interface reference. This component has no dependency on Qualcomm MPSS, IPA, QMI or QRTR.
