@@ -1,0 +1,320 @@
+{
+  "komodo": {
+    "dtbo_id": "0x60806",
+    "dtbo_rev": "0x10000",
+    "fmt": {
+      "buffer_offset": "0x1000",
+      "head_tail_offset": "0x8",
+      "rxq_size": "0x1000",
+      "txq_size": "0x1000"
+    },
+    "fmt_channels": 2,
+    "fmt_first_channel": 245,
+    "gpio": {
+      "ap2cp_cp_pwr_on": [
+        "/pinctrl@10840000/gpp12",
+        2,
+        1
+      ],
+      "ap2cp_cp_wrst_n": [
+        "/pinctrl@10840000/gpp16",
+        3,
+        1
+      ],
+      "ap2cp_dump_noti": [
+        "/pinctrl@10840000/gpp16",
+        1,
+        1
+      ],
+      "ap2cp_nreset_n": [
+        "/pinctrl@10840000/gpp12",
+        3,
+        1
+      ],
+      "ap2cp_partial_rst_n": [
+        "/pinctrl@10C40000/gpp21",
+        6,
+        1
+      ],
+      "ap2cp_pda_active": [
+        "/pinctrl@10840000/gpp16",
+        2,
+        1
+      ],
+      "ap2cp_pm_wrst_n": [
+        "/pinctrl@10840000/gpp8",
+        3,
+        1
+      ],
+      "ap2cp_wake_up": [
+        "/pinctrl@10840000/gpp16",
+        0,
+        1
+      ],
+      "cp2ap_cp_ps_hold": [
+        "/pinctrl@154E0000/gpa5",
+        0,
+        1
+      ],
+      "cp2ap_cp_wrst_n": [
+        "/pinctrl@154D0000/gpa7",
+        3,
+        1
+      ],
+      "cp2ap_phone_active": [
+        "/pinctrl@154E0000/gpa5",
+        2,
+        1
+      ],
+      "cp2ap_wake_up": [
+        "/pinctrl@154E0000/gpa5",
+        1,
+        1
+      ]
+    },
+    "model": "ZUMA PRO KOMODO MP board based on ZUMA PRO",
+    "modem": "s5400",
+    "pcie_channel": 0,
+    "pcie_lanes": 2,
+    "pcie_max_speed": 3,
+    "pcie_spi": [
+      414,
+      416,
+      417,
+      418,
+      419,
+      420
+    ],
+    "pcie_windows": {
+      "config": [
+        "0x40ffe000",
+        "0x2000"
+      ],
+      "dbi": [
+        "0x12400000",
+        "0x381000"
+      ],
+      "elbi": [
+        "0x12100000",
+        "0x2000"
+      ],
+      "ia": [
+        "0x12170000",
+        "0x1000"
+      ],
+      "pcs": [
+        "0x12120000",
+        "0x5000"
+      ],
+      "phy": [
+        "0x12140000",
+        "0x3000"
+      ],
+      "soc": [
+        "0x12110000",
+        "0x5000"
+      ],
+      "sysreg": [
+        "0x12020000",
+        "0x2000"
+      ],
+      "udbg": [
+        "0x12130000",
+        "0xd000"
+      ]
+    },
+    "protocol": "SIT",
+    "regions": {
+      "gnss_fw": [
+        "0xeac00000",
+        "0x400000"
+      ],
+      "ipc": [
+        "0xea400000",
+        "0x800000"
+      ],
+      "msi": [
+        "0xf6200000",
+        "0x1000"
+      ],
+      "pktproc": [
+        "0xe8000000",
+        "0x1c00000"
+      ],
+      "pktproc_ul": [
+        "0xe9c00000",
+        "0x400000"
+      ],
+      "vss_aoc": [
+        "0x197fd000",
+        "0x3000"
+      ]
+    },
+    "sysmmu": [
+      "0x12060000",
+      "0x10000"
+    ],
+    "sysmmu_spi": [
+      424
+    ]
+  },
+  "stallion": {
+    "dtbo_id": "0x61306",
+    "dtbo_rev": "0x10000",
+    "fmt": {
+      "buffer_offset": "0x1000",
+      "head_tail_offset": "0x8",
+      "rxq_size": "0x1000",
+      "txq_size": "0x1000"
+    },
+    "fmt_channels": 2,
+    "fmt_first_channel": 245,
+    "gpio": {
+      "ap2cp_cp_pwr_on": [
+        "/pinctrl@10840000/gpp12",
+        2,
+        1
+      ],
+      "ap2cp_cp_wrst_n": [
+        "/pinctrl@10840000/gpp16",
+        3,
+        1
+      ],
+      "ap2cp_dump_noti": [
+        "/pinctrl@10840000/gpp16",
+        1,
+        1
+      ],
+      "ap2cp_nreset_n": [
+        "/pinctrl@10840000/gpp12",
+        3,
+        1
+      ],
+      "ap2cp_partial_rst_n": [
+        "/pinctrl@10C40000/gpp21",
+        6,
+        1
+      ],
+      "ap2cp_pda_active": [
+        "/pinctrl@10840000/gpp16",
+        2,
+        1
+      ],
+      "ap2cp_pm_wrst_n": [
+        "/pinctrl@10840000/gpp8",
+        3,
+        1
+      ],
+      "ap2cp_wake_up": [
+        "/pinctrl@10840000/gpp16",
+        0,
+        1
+      ],
+      "cp2ap_cp_ps_hold": [
+        "/pinctrl@154E0000/gpa5",
+        0,
+        1
+      ],
+      "cp2ap_cp_wrst_n": [
+        "/pinctrl@154D0000/gpa7",
+        3,
+        1
+      ],
+      "cp2ap_phone_active": [
+        "/pinctrl@154E0000/gpa5",
+        2,
+        1
+      ],
+      "cp2ap_wake_up": [
+        "/pinctrl@154E0000/gpa5",
+        1,
+        1
+      ]
+    },
+    "model": "ZUMA PRO STALLION MP on ZUMA PRO",
+    "modem": "s5400",
+    "pcie_channel": 0,
+    "pcie_lanes": 2,
+    "pcie_max_speed": 3,
+    "pcie_spi": [
+      414,
+      416,
+      417,
+      418,
+      419,
+      420
+    ],
+    "pcie_windows": {
+      "config": [
+        "0x40ffe000",
+        "0x2000"
+      ],
+      "dbi": [
+        "0x12400000",
+        "0x381000"
+      ],
+      "elbi": [
+        "0x12100000",
+        "0x2000"
+      ],
+      "ia": [
+        "0x12170000",
+        "0x1000"
+      ],
+      "pcs": [
+        "0x12120000",
+        "0x5000"
+      ],
+      "phy": [
+        "0x12140000",
+        "0x3000"
+      ],
+      "soc": [
+        "0x12110000",
+        "0x5000"
+      ],
+      "sysreg": [
+        "0x12020000",
+        "0x2000"
+      ],
+      "udbg": [
+        "0x12130000",
+        "0xd000"
+      ]
+    },
+    "protocol": "SIT",
+    "regions": {
+      "gnss_fw": [
+        "0xeac00000",
+        "0x400000"
+      ],
+      "ipc": [
+        "0xea400000",
+        "0x800000"
+      ],
+      "msi": [
+        "0xf6200000",
+        "0x1000"
+      ],
+      "pktproc": [
+        "0xe8000000",
+        "0x1c00000"
+      ],
+      "pktproc_ul": [
+        "0xe9c00000",
+        "0x400000"
+      ],
+      "vss_aoc": [
+        "0x197fd000",
+        "0x3000"
+      ]
+    },
+    "sysmmu": [
+      "0x12060000",
+      "0x10000"
+    ],
+    "sysmmu_spi": [
+      424
+    ]
+  }
+}
