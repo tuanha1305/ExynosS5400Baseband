@@ -1,6 +1,6 @@
 # Tensor G4 production board evidence
 
-The inventory comes from released GrapheneOS kernel artifacts. The base chosen for this comparison is `zumapro-a1-ipop.dtb` for both families. This choice exercises the MP overlays offline. The actual package, bootloader selection and Google stock DT on physical phones are unverified.
+The inventory comes from released GrapheneOS kernel artifacts. The base chosen for this comparison is `zumapro-a1-ipop.dtb` for both families. This choice exercises the MP overlays offline. The [stock archive check](unixnu.md#factory-archive) independently matched the stallion inventory for Google build CP1A.260505.005. The phone reported DTBO index 8. The corresponding entry has ID 0x61306 and revision 0x10000. All four packaged base trees yield the same modem profile. The exact base selected at boot, any bootloader changes and the komodo stock tree remain unverified.
 
 | Input prefix | Kernel artifact tree | MP overlay ID | MP model |
 | --- | --- | --- | --- |

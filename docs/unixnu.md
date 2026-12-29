@@ -49,4 +49,22 @@ For the stock Pixel 10a Android 16 build CP1A.260505.005, [Google's factory imag
 python tools/firmware.py /path/to/stallion-factory.zip
 ```
 
-The tool hashes the full archive before reading its directory. It checks for one matching radio image and streams it for a digest. It writes no image files. The exact archive layout still needs confirmation with the original ZIP. Tests use generated data. The tool does not authenticate individual boot stages or produce images for the boot API. Board-specific signature checks, compatibility and rollback policy remain mandatory.
+The tool verifies the whole ZIP against Google's SHA-256 before opening the directory and hashing the radio image. For a full comparison supply [libfdt](boards.md#reproduce). Add `--device` to read six properties from the selected Android phone. Set ANDROID_SERIAL if multiple devices are connected. Without `--device` this runs offline.
+
+```sh
+python tools/firmware.py /path/to/stallion-factory.zip --libfdt libfdt.so.1 --device
+```
+
+The extended check matches the board and baseband requirements in android-info.txt. It uses the [Android DT table](https://source.android.com/docs/core/architecture/dto/partitions) and [vendor boot v4 layout](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) in vendor_kernel_boot.img. Each concatenated base tree receives the MP overlay. Every field collected by tools/inventory.py must agree with boards/mp.json. The phone's reported overlay index must point at that exact ID and revision.
+
+### Observed CP1A.260505.005 results
+
+The original Google ZIP passed. The Pixel 10a reported MP1.0, matching build and radio versions, and DTBO index 8. All four base trees matched. The phone did not report a base DTB index. This compares the packaged descriptions with the driver profile and does not read the live kernel tree.
+
+| Object | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Factory ZIP | 4237951126 | `bbf7096a916e34a53e226a90f10a37d84936e89ae7dd1d023a41b262f619a97f` |
+| Outer radio image | 191426700 | `a9d1296f3079798ef91d2173b99e4d9bfe469a2cc596328b13e057107b407503` |
+| Inner modem.img | 191426560 | `4f054206715985f9db03df547193bc2a44115f3c699a99a27bc5b69697e1b248` |
+
+The two images have distinct digests. Neither is passed to the BL1 or loader callbacks. The checker writes no images and performs no signature validation. The boot API still needs board-specific authentication, compatibility and rollback checks.

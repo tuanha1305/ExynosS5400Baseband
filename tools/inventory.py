@@ -21,7 +21,9 @@ def checked(path, sha):
     return data
 
 
-def select_overlay(image, board_id):
+def select_overlay(image, board_id, *, expected_index=None):
+    if len(image) < 32:
+        raise ValueError("truncated Android DT table")
     magic, size, header, stride, count, start, _, version = struct.unpack_from(">8I", image)
     if (magic, size, header, stride, version) != (0xd7b7ab1e, len(image), 32, 32, 0):
         raise ValueError("unsupported Android DT table")
@@ -32,6 +34,8 @@ def select_overlay(image, board_id):
     for pos in range(start, end, stride):
         length, offset, ident, rev = struct.unpack_from(">4I", image, pos)
         if ident == board_id and rev == 0x10000:
+            if expected_index is not None and (pos - start) // stride != expected_index:
+                raise ValueError("selected DTBO index does not match the production board")
             if offset < end or not length or offset + length > size:
                 raise ValueError("invalid overlay bounds")
             matches.append(image[offset:offset + length])

@@ -60,7 +60,7 @@ A permission error, different sysfs layout or unavailable endpoint leaves the re
 
 [ADT generation and verification](docs/unixnu.md) describes the disabled diagnostic node, the four-page [XNU probe](include/S5400Xnu.h) and the host test using Apple's SecureDT reader. Only the komodo tree generator has been exercised. The stallion ADT tests use a synthetic board description.
 
-The [local factory archive check](docs/unixnu.md#factory-archive) recognizes one Pixel 10a build. It reports checksums without extracting or shipping any images.
+The [local factory archive check](docs/unixnu.md#factory-archive) matched Pixel 10a build CP1A.260505.005, including the radio version and bootloader overlay index. All four packaged base trees matched the modem profile after applying the production overlay. No images are written or distributed.
 
 ## Pixel power and DMA
 
