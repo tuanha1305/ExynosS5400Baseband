@@ -38,6 +38,11 @@ class ToolsTest(unittest.TestCase):
         b = PROFILES["stallion"]
         for group, change in ((b, {"downlink_static_size": "0x1c00000"}),
                               (b, {"hsi_block": 0}),
+                              (b, {"pcie_spi": [414, 417, 416, 418, 419, 420]}),
+                              (b, {"pcie_pmu_offset": "0x3ecc"}),
+                              (b, {"pcie_coherent": False}),
+                              (b, {"pcie_separated_msi": False}),
+                              (b["pinctrl"], {"/pinctrl@10840000": ["0x10841000", "0x1000"]}),
                               (b, {"pcie_ip": "0x987400"}),
                               (b, {"fixed_doorbell": "0x40000000"}),
                               (b, {"pcie_memory": ["0x40000000", "0x100000"]}),

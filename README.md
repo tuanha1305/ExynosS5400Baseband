@@ -62,6 +62,10 @@ A permission error, different sysfs layout or unavailable endpoint leaves the re
 
 The [local factory archive check](docs/unixnu.md#factory-archive) matched Pixel 10a build CP1A.260505.005, including the radio version and bootloader overlay index. All four packaged base trees matched the modem profile after applying the production overlay. No images are written or distributed.
 
+## Tensor G4 platform
+
+The [Tensor backend](docs/tensor.md) adds a native 4 KiB XNU register mapper, GPIO operations, PHY power sequencing, HSI1 coherency and primary MSI handling. The tests use simulated devices, interrupt delivery and XNU mapping calls. The default diagnostic tree keeps this path disabled.
+
 ## Pixel power and DMA
 
 The [Pixel adapter](include/S5400Pixel.h) sequences cold reset, channel 0 PHY initialization, outbound PCIe routing, BAR0 notifications and six static SysMMU mappings for both MP boards. It requires board services for device access, calibration, image verification and interrupt handling. See [integration and failure recovery](docs/boot.md#pixel-adapter) before calling it.
@@ -72,7 +76,7 @@ See [board integration and boot requirements](docs/boot.md) and [S5400Boot.h](in
 
 ## XNU integration
 
-The public API is in [S5400.h](include/S5400.h). Link the matching archive or build all nine C files with the board. Call `s5400_xnu_probe` once after the Tensor PCIe driver has powered and trained channel 0 and established a safe route to its downstream function. The current [komodo boot record](https://unixnu.com/devices/komodo) still lists platform work. This repository does not install the call site in that tree.
+The public API is in [S5400.h](include/S5400.h). Link the matching archive or build all eleven C files with the board. Call `s5400_xnu_probe` once after the Tensor PCIe driver has powered and trained channel 0 and established a safe route to its downstream function. The current [komodo boot record](https://unixnu.com/devices/komodo) still lists platform work. This repository does not install the call site in that tree.
 
 ```c
 /* Populate these fields from the board handoff and the PCIe host, not guesses. */

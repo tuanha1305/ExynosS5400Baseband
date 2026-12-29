@@ -43,6 +43,10 @@ class IntegrationTest(unittest.TestCase):
         props = adt.parse(raw).children[b"arm-io"].children[b"s5400"].props
         self.assertEqual(props[b"status"], b"okay\0")
         self.assertEqual(struct.unpack("<QQ", props[b"pcie-memory-physical"]), (0x40000000, 0xff0000))
+        self.assertEqual(struct.unpack("<4Q", props[b"gpio-pages"]),
+                         (0x10840000, 0x10c40000, 0x154e0000, 0x12040000))
+        self.assertEqual(struct.unpack("<I", props[b"msi-spi"]), (416,))
+        self.assertEqual(struct.unpack("<I", props[b"pmu-offset"]), (0x3ec4,))
         self.assertEqual(struct.unpack("<QQ", props[b"dl-control-physical"]), (0xe8000000, 0x100000))
 
     def test_adt_mismatch(self):

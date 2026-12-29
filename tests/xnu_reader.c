@@ -8,6 +8,8 @@
 static int boot_arg = 1;
 #include "boot.inc"
 #include "pixel.inc"
+#include "tensor.inc"
+#include "xnu_bus.inc"
 
 int PE_parse_boot_argn(const char *name, void *dst, int size)
 {
@@ -68,8 +70,12 @@ int main(int argc, char **argv)
     if (strcmp(argv[3], "managed") == 0) {
         assert(result == S5400_OK && r.phase == S5400_ONLINE && f.flushes == 3);
         assert(s5400_pixel_stop(&session) && !f.mapped);
+        bus_test(b);
+        tensor_test(b);
         puts("Simulated board-managed startup and shutdown passed");
     } else {
+        struct s5400_xnu_bus bus = {0};
+        assert(s5400_xnu_bus_open(&bus, b, 4096, fake_ipc, fake_msi) == S5400_DISABLED && !map_depth);
         assert(result == S5400_DISABLED && !f.verified && !f.boot.accesses);
         puts("Diagnostic tree blocked cold startup before hardware access");
     }

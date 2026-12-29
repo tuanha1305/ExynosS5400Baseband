@@ -33,7 +33,18 @@ static bool window(DTEntry node, const char *key, const struct s5400_window *w)
 static bool boot_layout(DTEntry node, const struct s5400_board *b)
 {
     const struct s5400_pixel_profile *p = &b->pixel;
-    return window(node, "pcie-memory-physical", &p->memory) &&
+    const uint64_t gpio[] = {p->power.con & ~4095u, p->partial_n.con & ~4095u,
+                             p->cp_wake.con & ~4095u, p->perst_n.con & ~4095u};
+    return same(node, "gpio-pages", gpio, sizeof gpio) &&
+           window(node, "phy-physical", &p->phy) &&
+           window(node, "pcs-physical", &p->pcs) &&
+           window(node, "soc-physical", &p->soc) &&
+           window(node, "udbg-physical", &p->udbg) &&
+           window(node, "pmu-physical", &p->pmu) &&
+           same(node, "pmu-offset", &p->pmu_offset, sizeof p->pmu_offset) &&
+           window(node, "sysreg-physical", &p->sysreg) &&
+           same(node, "msi-spi", &p->msi_spi, sizeof p->msi_spi) &&
+           window(node, "pcie-memory-physical", &p->memory) &&
            window(node, "sysmmu-physical", &p->sysmmu) &&
            window(node, "ipc-physical", &b->ipc) &&
            window(node, "msi-physical", &b->msi) &&
@@ -82,6 +93,14 @@ const struct s5400_board *s5400_xnu_adt_board(uint32_t id, uint32_t rev)
     return match_adt(id, rev, &enabled);
 }
 
+enum s5400_result s5400_xnu_admit(const struct s5400_board *b)
+{
+    bool enabled = false;
+    if (!b || match_adt(b->overlay_id, b->revision, &enabled) != b)
+        return S5400_BOARD_MISMATCH;
+    return enabled ? S5400_OK : S5400_DISABLED;
+}
+
 enum s5400_result s5400_xnu_pixel_start(struct s5400_pixel *session,
                                         const struct s5400_pixel_ops *ops,
                                         struct s5400_boot_report *out)
@@ -91,12 +110,9 @@ enum s5400_result s5400_xnu_pixel_start(struct s5400_pixel *session,
     *out = (struct s5400_boot_report){0};
     if (!session || !ops || !ops->rc.board)
         return S5400_INVALID;
-    const struct s5400_board *b = ops->rc.board;
-    bool enabled = false;
-    if (match_adt(b->overlay_id, b->revision, &enabled) != b)
-        return S5400_BOARD_MISMATCH;
-    if (!enabled)
-        return S5400_DISABLED;
+    enum s5400_result status = s5400_xnu_admit(ops->rc.board);
+    if (status != S5400_OK)
+        return status;
     return s5400_pixel_start(session, ops, out);
 }
 

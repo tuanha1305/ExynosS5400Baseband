@@ -73,17 +73,25 @@ def describe(board, *, managed=False):
         if not IO_BASE <= addr < addr + size <= IO_BASE + IO_SIZE:
             raise ValueError("resource outside arm-io bus")
         reg.extend(struct.pack("<QQ", addr - IO_BASE, size))
+    pins = ("ap2cp_cp_pwr_on", "ap2cp_partial_rst_n", "cp2ap_wake_up", "perst_n")
+    gpio_pages = [int(b["pinctrl"][b["gpio"][k][0].rsplit("/", 1)[0]][0], 16) for k in pins]
     props = {
         b"name": b"s5400\0", b"compatible": b"google,zumapro-s5400\0",
         b"status": b"okay\0" if managed else b"disabled\0",
         b"dtbo-id": struct.pack("<I", int(b["dtbo_id"], 16)),
         b"dtbo-rev": struct.pack("<I", int(b["dtbo_rev"], 16)),
         b"pcie-channel": struct.pack("<I", b["pcie_channel"]),
+        b"gpio-pages": struct.pack("<4Q", *gpio_pages),
+        b"msi-spi": struct.pack("<I", b["pcie_spi"][1]),
+        b"pmu-offset": struct.pack("<I", int(b["pcie_pmu_offset"], 16)),
         b"reg": bytes(reg),
         # The PCI aperture is outside arm-io. Keep its AP physical address.
         b"cfg0-physical": struct.pack("<QQ", *pair("config")),
     }
-    for name, region in (("pcie-memory", b["pcie_memory"]), ("sysmmu", b["sysmmu"]),
+    for name, region in (("pmu", b["pcie_pmu"]), ("sysreg", windows["sysreg"]),
+                       ("phy", windows["phy"]), ("pcs", windows["pcs"]),
+                       ("soc", windows["soc"]), ("udbg", windows["udbg"]),
+                       ("pcie-memory", b["pcie_memory"]), ("sysmmu", b["sysmmu"]),
                        ("ipc", b["regions"]["ipc"]), ("msi", b["regions"]["msi"]),
                        ("uplink", b["regions"]["pktproc_ul"]), ("voice", b["regions"]["vss_aoc"]),
                        ("gnss", b["regions"]["gnss_fw"]),

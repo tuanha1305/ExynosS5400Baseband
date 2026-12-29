@@ -229,7 +229,7 @@ static struct s5400_pixel_ops pixel_ops(const struct s5400_board *b, struct pixe
         {b, f, pixel_read, pixel_write, pause_us}, 0x1234, S5400_RESET_UNKNOWN,
         {test_bl1, sizeof test_bl1}, {test_loader, sizeof test_loader},
         verify_image, publish_image, acquire, supply, sample, drive, identity, prepare, tune,
-        ready, pixel_attach, pixel_sync, link_off, boot_poll, quiesce, release_cp
+        ready, pixel_attach, pixel_sync, link_off, boot_poll, quiesce, release_cp, NULL
     };
     return ops;
 }

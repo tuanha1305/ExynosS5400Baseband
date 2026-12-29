@@ -143,6 +143,19 @@ def inventory(tree, board, ident):
         raise ValueError("expected one identity-mapped PCI memory range")
     phandle, number, flags = tree.cells(rc, "gpios")
     signals["perst_n"] = [tree.resolve(phandle), number, flags]
+    pmu = tree.resolve(tree.cell(rc, "samsung,syscon-phandle"))
+    pmu_window, = tree.windows(pmu)
+    if (tree.text(pmu, "compatible").split("\0")[0] != "samsung,gs101-pmu" or
+            tree.cell(rc, "separated-msi") != 1 or tree.text(rc, "use-msi") != "true" or
+            tree.text(rc, "support-msi64-addressing") != "false" or
+            tree.text(rc, "use-cache-coherency") != "true"):
+        raise ValueError("unsupported Tensor power, coherency or MSI configuration")
+    controllers = {}
+    for bank, _, _ in signals.values():
+        path = bank.rsplit("/", 1)[0]
+        if tree.text(path, "compatible") != "google,zumapro-pinctrl":
+            raise ValueError("unsupported pin controller")
+        controllers[path], = tree.windows(path)
     spmi = {}
     for name, prop, compat in (("pmic", "google,cp-pmic-spmi", "google,cp-pmic-spmi"),
                                ("clock", "google,clk-buffer", "google,s5910-spmi")):
@@ -163,6 +176,9 @@ def inventory(tree, board, ident):
         "downlink_static_size": hex(tree.cell(cp, "pktproc_dl_buff_rgn_offset")),
         "modem": tree.text(cp, "mif,name"), "protocol": "SIT",
         "pcie_channel": tree.cell(rc, "ch-num"),
+        "pinctrl": controllers,
+        "pcie_pmu": pmu_window, "pcie_pmu_offset": hex(tree.cell(rc, "pmu-offset")),
+        "pcie_separated_msi": True, "pcie_coherent": True,
         "pcie_ip": hex(tree.cell(rc, "ip-ver")),
         "pcie_memory": [hex(cpu_lo), hex(size_lo)],
         "fixed_doorbell": hex(tree.cell(cp, "pci_db_addr")),

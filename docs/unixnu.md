@@ -43,7 +43,7 @@ python tools/build.py test --adt build/komodo-managed.adt
 python tools/xnu_reader.py --source ../xnu/pexpert/gen/device_tree.c --header ../xnu/pexpert/pexpert/device_tree.h --board komodo --expect-managed build/komodo-managed.adt
 ```
 
-No live board worker is installed in UniXNU-komodo. Clocks and PMU access, analog tuning, host BAR allocation, interrupt delivery, restricted SysMMU services and signed image handling still need a working Tensor host.
+See the [Tensor G4 backend](tensor.md) for native mappings, GPIO, PMU, coherency and interrupt integration. Regenerate older managed trees to include the required GPIO, PHY, PMU, SYSREG and SPI properties. No live board worker is installed in UniXNU-komodo. The board must still provide clocks, privileged PMU updates, analog tuning, BAR allocation, GIC registration, SysMMU services and signed image handling.
 
 ## Verify the integration offline
 
@@ -55,7 +55,7 @@ python tools/build.py arm64 --link-test
 python tools/build.py arm64e --link-test
 ```
 
-The optional link tests use clang++, Darwin LLD and the iOS 17 deployment target used by the komodo link stub builder. The check dylib links a C++ caller and stand-ins for four kernel symbols. Only the production archive belongs in a board build. Confirm the kernel exports PE_parse_boot_argn, kprintf, SecureDTLookupEntry and SecureDTGetProperty and verify the target ABI. The link test does not establish kernel compatibility.
+The optional link tests use clang++, Darwin LLD and the iOS 17 deployment target used by the komodo link stub builder. The check dylib links a C++ caller and stand-ins for six kernel symbols. Only the production archive belongs in a board build. Confirm the kernel exports PE_parse_boot_argn, kprintf, SecureDTLookupEntry and SecureDTGetProperty. The optional native mapper also imports ml_io_map_unmappable and ml_io_unmap. Verify the target ABI. The link test does not establish kernel compatibility.
 
 ## Factory archive
 

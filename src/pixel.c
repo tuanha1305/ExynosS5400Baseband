@@ -1,5 +1,6 @@
 #include "phy_internal.h"
 #include "rc_internal.h"
+#include "tensor_internal.h"
 
 static bool read32(void *ctx, uint64_t a, uint32_t *v)
 {
@@ -48,7 +49,7 @@ bool s5400_pixel_stop(struct s5400_pixel *s)
     const struct s5400_pixel_ops *ops = s->ops;
     const struct s5400_board *b = ops->rc.board;
     void *ctx = ops->rc.ctx;
-    if (!s->quiet && !ops->quiesce(ctx))
+    if (!s5400_tensor_disarm(s) || (!s->quiet && !ops->quiesce(ctx)))
         return false;
     s->quiet = true;
     while (s->mapped) {
@@ -56,7 +57,7 @@ bool s5400_pixel_stop(struct s5400_pixel *s)
             return false;
         --s->mapped;
     }
-    if (!ops->release(ctx))
+    if (!s5400_tensor_restore(s) || !ops->release(ctx))
         return false;
     s->owned = false;
     return true;
@@ -72,11 +73,11 @@ static bool level(const struct s5400_pixel_ops *ops, const struct s5400_pin *pin
 {
     void *ctx = ops->rc.ctx;
     bool old;
-    if (!ops->sample(ctx, pin, &old))
+    if (!s5400_tensor_sample(ops, pin, &old))
         return false;
     if (old == high)
         return true;
-    if (!ops->drive(ctx, pin, high))
+    if (!s5400_tensor_drive(ops, pin, high))
         return false;
     if (delay_ms)
         ops->rc.delay_us(ctx, delay_ms * 1000u);
@@ -89,7 +90,7 @@ static bool power(void *ctx)
     const struct s5400_pixel_ops *ops = s->ops;
     const struct s5400_board *b = ops->rc.board;
     const struct s5400_pixel_profile *p = &b->pixel;
-    if (!ops->supplies_ready(ops->rc.ctx, p->pmic_usid, p->clock_usid))
+    if (!ops->supplies_ready(ops->rc.ctx, p->pmic_usid, p->clock_usid) || !s5400_tensor_power(s))
         return false;
     const struct s5400_window *w;
     while ((w = region(b, s->mapped)) != NULL) {
@@ -121,7 +122,7 @@ static bool prepare(void *ctx, bool runtime)
     const struct s5400_pin *perst = &ops->rc.board->pixel.perst_n;
     if (!level(ops, perst, false, 0))
         return false;
-    s->phy_status = s5400_pixel_phy(ops, runtime);
+    s->phy_status = s5400_pixel_phy(s, runtime);
     return s->phy_status == S5400_OK && level(ops, perst, true, 0);
 }
 
@@ -130,7 +131,7 @@ static bool attach(void *ctx, bool runtime)
     struct s5400_pixel *s = ctx;
     const struct s5400_pixel_ops *ops = s->ops;
     s->bar0 = (struct s5400_window){0};
-    return ops->attach(ops->rc.ctx, runtime, &s->bar0) &&
+    return s5400_tensor_arm(s) && ops->attach(ops->rc.ctx, runtime, &s->bar0) &&
            s5400_rc_bar_ready(&ops->rc, ops->expected_device, &s->bar0);
 }
 
@@ -160,7 +161,7 @@ static bool ring(void *ctx, uint32_t mask)
 static bool down(void *ctx)
 {
     const struct s5400_pixel_ops *ops = ((struct s5400_pixel *)ctx)->ops;
-    return ops->link_off(ops->rc.ctx);
+    return s5400_tensor_disarm(ctx) && ops->link_off(ops->rc.ctx);
 }
 
 static enum s5400_result poll(void *ctx, enum s5400_phase event)
@@ -168,7 +169,7 @@ static enum s5400_result poll(void *ctx, enum s5400_phase event)
     const struct s5400_pixel_ops *ops = ((struct s5400_pixel *)ctx)->ops;
     if (event == S5400_WAKE) {
         bool awake;
-        if (!ops->sample(ops->rc.ctx, &ops->rc.board->pixel.cp_wake, &awake))
+        if (!s5400_tensor_sample(ops, &ops->rc.board->pixel.cp_wake, &awake))
             return S5400_IO_ERROR;
         return awake ? S5400_OK : S5400_MORE;
     }
@@ -185,7 +186,7 @@ enum s5400_result s5400_pixel_start(struct s5400_pixel *s, const struct s5400_pi
         !ops->expected_device || ops->expected_device == UINT16_MAX ||
         (ops->reset != S5400_RESET_NORMAL && ops->reset != S5400_RESET_WA) ||
         !ops->bl1.data || !ops->loader.data || !ops->verify || !ops->publish ||
-        !ops->acquire || !ops->supplies_ready || !ops->sample || !ops->drive ||
+        !ops->acquire || !ops->supplies_ready || !s5400_tensor_valid(ops) ||
         !ops->identity || !ops->enable || !ops->tune || !ops->host_ready ||
         !ops->attach || !ops->sync_for_device || !ops->link_off || !ops->poll ||
         !ops->quiesce || !ops->release)

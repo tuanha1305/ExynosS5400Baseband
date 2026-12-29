@@ -11,14 +11,30 @@ def platform_rows(board, used):
             "ap2cp_dump_noti", "ap2cp_partial_rst_n", "ap2cp_cp_wrst_n", "ap2cp_pm_wrst_n",
             "cp2ap_wake_up", "perst_n")
     rows = ["        {"]
+    # Google pinctrl-gs.c, zumapro bank offsets and pin counts.
+    banks = {"/pinctrl@10840000/gpp8": (0x100, 4),
+             "/pinctrl@10840000/gpp12": (0x180, 4),
+             "/pinctrl@10840000/gpp16": (0x220, 4),
+             "/pinctrl@10C40000/gpp21": (0x40, 8),
+             "/pinctrl@154E0000/gpa5": (0, 8),
+             "/pinctrl@12040000/gph0": (0, 4)}
+    expected_banks = ("gpp12", "gpp12", "gpp16", "gpp16", "gpp16", "gpp21", "gpp16",
+                      "gpp8", "gpa5", "gph0")
     allocated = set()
-    for key in pins:
+    for key, expected_bank in zip(pins, expected_banks, strict=True):
         bank, pin, flags = board["gpio"][key]
         if (not re.fullmatch(r"/pinctrl@[0-9A-Fa-f]{8}/gp[a-z][0-9]+", bank)
                 or not 0 <= pin <= 7 or flags != 1 or (bank.lower(), pin) in allocated):
             raise ValueError(f"unexpected GPIO {key}")
+        if bank not in banks or not bank.endswith("/" + expected_bank) or pin >= banks[bank][1]:
+            raise ValueError(f"unsupported Tensor GPIO {key}")
+        controller = bank.rsplit("/", 1)[0]
+        base = int(controller.split("@")[1], 16)
+        if board["pinctrl"].get(controller) != [hex(base), "0x1000"]:
+            raise ValueError("unexpected pin controller range")
         allocated.add((bank.lower(), pin))
-        rows.append(f'            {{ "{bank}", {pin}, {flags} }},')
+        con = base + banks[bank][0]
+        rows.append(f'            {{ "{bank}", {pin}, {flags}, {con:#x} }},')
     spmi = board["spmi"]
     units = (spmi["pmic"]["usid"], spmi["clock"]["usid"], board["hsi_block"])
     if units != (0, 5, 1):
@@ -49,6 +65,14 @@ def platform_rows(board, used):
     window(board["regions"]["pktproc"], static, static)
     for key in ("pktproc_ul", "gnss_fw", "vss_aoc"):
         window(board["regions"][key])
+    if (board["pcie_pmu"] != ["0x15460000", "0x10000"] or board["pcie_pmu_offset"] != "0x3ec4"
+            or board["pcie_spi"] != [414, 416, 417, 418, 419, 420]
+            or board["pcie_windows"]["sysreg"] != ["0x12020000", "0x2000"]
+            or board["pcie_separated_msi"] is not True or board["pcie_coherent"] is not True):
+        raise ValueError("unsupported Tensor PCIe resources")
+    window(board["pcie_windows"]["sysreg"])
+    window(board["pcie_pmu"])
+    rows.append(f'            {board["pcie_pmu_offset"]}, {board["pcie_spi"][1]},')
     rows.append("        }")
     return rows
 

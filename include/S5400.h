@@ -38,6 +38,7 @@ struct s5400_window {
 struct s5400_pin {
     const char *bank;
     uint8_t pin, flags;
+    uint32_t con; /* Tensor GPIO bank CON physical address */
 };
 
 struct s5400_pixel_profile {
@@ -46,6 +47,8 @@ struct s5400_pixel_profile {
     uint8_t pmic_usid, clock_usid, hsi;
     struct s5400_window phy, pcs, soc, udbg, sysmmu, memory, outbound;
     struct s5400_window downlink_control, uplink, gnss, voice;
+    struct s5400_window sysreg, pmu;
+    uint32_t pmu_offset, msi_spi;
 };
 
 struct s5400_board {

@@ -1,4 +1,4 @@
-/* Link-only stand-ins for the four XNU imports. Never ship this object. */
+/* Link-only stand-ins for the XNU imports. Never ship this object. */
 #include "S5400Xnu.h"
 
 extern "C" {
@@ -9,6 +9,15 @@ int SecureDTLookupEntry(DTEntry, const char *, DTEntry *) { return -1; }
 int SecureDTGetProperty(DTEntry, const char *, const void **, unsigned *) { return -1; }
 int PE_parse_boot_argn(const char *, void *, int) { return 0; }
 void kprintf(const char *, ...) {}
+
+uintptr_t ml_io_map_unmappable(uintptr_t, size_t, uint32_t) { return 0; }
+void ml_io_unmap(uintptr_t, size_t) {}
+
+s5400_result board_map(s5400_xnu_bus *bus, const s5400_board *b, volatile uint32_t *ipc,
+                       volatile uint32_t *msi)
+{
+    return s5400_xnu_bus_open(bus, b, 4096, ipc, msi);
+}
 
 s5400_result board_start(s5400_pixel *session, const s5400_pixel_ops *ops, s5400_boot_report *out)
 {

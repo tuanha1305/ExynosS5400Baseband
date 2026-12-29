@@ -93,6 +93,7 @@
     "model": "ZUMA PRO KOMODO MP board based on ZUMA PRO",
     "modem": "s5400",
     "pcie_channel": 0,
+    "pcie_coherent": true,
     "pcie_ip": "0x987500",
     "pcie_lanes": 2,
     "pcie_max_speed": 3,
@@ -100,6 +101,12 @@
       "0x40000000",
       "0xff0000"
     ],
+    "pcie_pmu": [
+      "0x15460000",
+      "0x10000"
+    ],
+    "pcie_pmu_offset": "0x3ec4",
+    "pcie_separated_msi": true,
     "pcie_spi": [
       414,
       416,
@@ -147,6 +154,28 @@
       ]
     },
     "perst_delay_us": 18000,
+    "pinctrl": {
+      "/pinctrl@10840000": [
+        "0x10840000",
+        "0x1000"
+      ],
+      "/pinctrl@10C40000": [
+        "0x10c40000",
+        "0x1000"
+      ],
+      "/pinctrl@12040000": [
+        "0x12040000",
+        "0x1000"
+      ],
+      "/pinctrl@154D0000": [
+        "0x154d0000",
+        "0x1000"
+      ],
+      "/pinctrl@154E0000": [
+        "0x154e0000",
+        "0x1000"
+      ]
+    },
     "protocol": "SIT",
     "raw_buffer_offset": "0x3000",
     "raw_indices": "0x18",
@@ -288,6 +317,7 @@
     "model": "ZUMA PRO STALLION MP on ZUMA PRO",
     "modem": "s5400",
     "pcie_channel": 0,
+    "pcie_coherent": true,
     "pcie_ip": "0x987500",
     "pcie_lanes": 2,
     "pcie_max_speed": 3,
@@ -295,6 +325,12 @@
       "0x40000000",
       "0xff0000"
     ],
+    "pcie_pmu": [
+      "0x15460000",
+      "0x10000"
+    ],
+    "pcie_pmu_offset": "0x3ec4",
+    "pcie_separated_msi": true,
     "pcie_spi": [
       414,
       416,
@@ -342,6 +378,28 @@
       ]
     },
     "perst_delay_us": 18000,
+    "pinctrl": {
+      "/pinctrl@10840000": [
+        "0x10840000",
+        "0x1000"
+      ],
+      "/pinctrl@10C40000": [
+        "0x10c40000",
+        "0x1000"
+      ],
+      "/pinctrl@12040000": [
+        "0x12040000",
+        "0x1000"
+      ],
+      "/pinctrl@154D0000": [
+        "0x154d0000",
+        "0x1000"
+      ],
+      "/pinctrl@154E0000": [
+        "0x154e0000",
+        "0x1000"
+      ]
+    },
     "protocol": "SIT",
     "raw_buffer_offset": "0x3000",
     "raw_indices": "0x18",

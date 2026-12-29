@@ -59,7 +59,7 @@ def main():
                         "-O2", "-fsanitize=undefined", "-fsanitize-trap=undefined",
                         "-Iinclude", "-I", str(out), "src/probe.c", "src/fmt.c", "src/message.c",
                         "src/xnu.c", "src/rc.c", "src/boot.c", "src/pixel.c", "src/phy.c",
-                        "src/adt.c", "tests/test.c",
+                        "src/adt.c", "src/tensor.c", "src/xnu_bus.c", "tests/test.c",
                         "-o", binary], cwd=ROOT, check=True)
         remote = "/data/local/tmp/s5400-" + secrets.token_hex(8)
         print(f"Testing {abi} with synthetic PCIe and IPC fixtures")

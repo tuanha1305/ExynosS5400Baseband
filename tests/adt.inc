@@ -1,4 +1,6 @@
 #include "S5400Xnu.h"
+#include "tensor.inc"
+#include "xnu_bus.inc"
 
 struct OpaqueDTEntry { unsigned index; };
 static const struct OpaqueDTEntry entries[] = {{0}, {1}, {2}};
@@ -120,7 +122,9 @@ static void adt_test(const struct s5400_board *b)
     status_override = "unknown";
     assert(s5400_xnu_pixel_start(&session, &ops, &r) == S5400_BOARD_MISMATCH);
     status_override = "okay";
-    const char *const windows[] = {"pcie-memory-physical", "sysmmu-physical", "ipc-physical",
+    const char *const windows[] = {"gpio-pages", "phy-physical", "pcs-physical", "soc-physical",
+        "udbg-physical", "pmu-physical", "pmu-offset", "sysreg-physical", "msi-spi",
+        "pcie-memory-physical", "sysmmu-physical", "ipc-physical",
         "msi-physical", "uplink-physical", "voice-physical", "gnss-physical", "dl-control-physical"};
     for (size_t i = 0; i < sizeof windows / sizeof windows[0]; ++i) {
         short_prop = windows[i];
@@ -130,6 +134,8 @@ static void adt_test(const struct s5400_board *b)
     assert(!hardware.boot.accesses && !hardware.verified);
     assert(s5400_xnu_pixel_start(&session, &ops, &r) == S5400_OK && r.phase == S5400_ONLINE);
     assert(hardware.flushes == 3 && s5400_pixel_stop(&session));
+    bus_test(b);
+    tensor_test(b);
     status_override = NULL;
     printf("%s: ADT, XNU probe, BAR0 and simulated cold start passed\n", b->name);
 }

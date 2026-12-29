@@ -1,4 +1,5 @@
 #include "phy_internal.h"
+#include "tensor_internal.h"
 
 static bool bits(const struct s5400_rc *rc, uint64_t addr, uint32_t clear, uint32_t set)
 {
@@ -21,8 +22,9 @@ static enum s5400_result wait_high(const struct s5400_rc *rc, uint64_t addr, uin
 }
 
 /* Zuma channel 0 only. Keep PERST asserted through calibration. */
-enum s5400_result s5400_pixel_phy(const struct s5400_pixel_ops *ops, bool runtime)
+enum s5400_result s5400_pixel_phy(struct s5400_pixel *s, bool runtime)
 {
+    const struct s5400_pixel_ops *ops = s->ops;
     const struct s5400_rc *rc = &ops->rc;
     const struct s5400_pixel_profile *p = &rc->board->pixel;
     uint64_t phy = p->phy.base, ext = p->udbg.base, elbi = rc->board->elbi.base;
@@ -72,6 +74,7 @@ enum s5400_result s5400_pixel_phy(const struct s5400_pixel_ops *ops, bool runtim
         return status;
     if (!bits(rc, ext + 0xc710, 0, 0x300) || !rc->write(ctx, last + 0x32c, 0) ||
         !rc->write(ctx, elbi + 0x1078, 1) || !ops->host_ready(ctx, runtime) ||
+        !s5400_tensor_coherent(s) ||
         !bits(rc, ext + 0xc800, 0x60, 0) || !rc->write(ctx, phy + 0x32c, 0) ||
         !rc->write(ctx, rc->board->dbi.base + 0x890, 0x12000))
         return S5400_IO_ERROR;
