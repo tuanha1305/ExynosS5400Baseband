@@ -2,6 +2,8 @@
 
 The [Stallion entry](../include/S5400Stallion.h) connects the [Tensor G4 backend](tensor.md) to board services supplied by a UniXNU kernel. Host tests exercise this entry with Apple's SecureDT reader and a simulated PCIe endpoint. There is no installed kernel worker or hardware boot result.
 
+The [early handoff test](handoff.md) adds memory metadata for a QEMU-owned window and exercises this description after enabling the ARM64 MMU.
+
 ## Reproduce the board description
 
 Use a local Google factory ZIP for CP1A.260505.005 and the [factory checker](unixnu.md#factory-archive) to verify provenance. The ADT generator uses checked-in constants so development and testing can run offline without the ZIP. The checker compares those constants and the [modem inventory](../boards/mp.json) against every merged base tree. The optional device check also verifies the Android build, radio, board revision and selected overlay index.

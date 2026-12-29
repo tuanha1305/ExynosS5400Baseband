@@ -1,5 +1,6 @@
 /* Link-only stand-ins for the XNU imports. Never ship this object. */
 #include "S5400Stallion.h"
+#include "S5400StallionBoot.h"
 
 extern "C" {
 struct OpaqueDTEntry;
@@ -12,6 +13,13 @@ void kprintf(const char *, ...) {}
 
 uintptr_t ml_io_map_unmappable(uintptr_t, size_t, uint32_t) { return 0; }
 void ml_io_unmap(uintptr_t, size_t) {}
+
+#ifdef S5400_TEST_HANDOFF
+s5400_result board_handoff(const boot_args *args, uint64_t pa, uint32_t id, uint32_t rev)
+{
+    return s5400_stallion_boot_check(args, pa, id, rev);
+}
+#endif
 
 s5400_result board_map(s5400_xnu_bus *bus, const s5400_board *b, volatile uint32_t *ipc,
                        volatile uint32_t *msi)

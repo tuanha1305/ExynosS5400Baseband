@@ -17,7 +17,11 @@ def main():
     parser.add_argument("target", choices=("test", "arm64", "arm64e"))
     parser.add_argument("--adt", type=Path, help="test an augmented UniXNU tree")
     parser.add_argument("--link-test", action="store_true", help="check C++ calls with Darwin LLD")
+    parser.add_argument("--with-handoff", action="store_true",
+                        help="include the matching tools/virt.py early object in the link test")
     args = parser.parse_args()
+    if args.with_handoff and not args.link_test:
+        parser.error("--with-handoff requires --link-test")
     if args.link_test and args.target == "test":
         parser.error("--link-test requires an ARM target")
     if args.adt and args.target != "test":
@@ -50,12 +54,19 @@ def main():
         print(archive)
         if args.link_test:
             # Keep stand-ins for XNU symbols out of the archive.
+            extra = []
+            if args.with_handoff:
+                early = ROOT / "build/virt" / f"StallionBoot-{args.target}.o"
+                if not early.is_file():
+                    parser.error("run tools/virt.py to build the early object first")
+                extra.append(early)
+                flags.append("-DS5400_TEST_HANDOFF")
             caller = out / "link.o"
             run(os.environ.get("CXX", "clang++"), "-std=c++17", *flags, "-fno-exceptions",
                 "-fno-rtti", "-c", "tests/link_xnu.cpp", "-o", caller)
             run(os.environ.get("LLD", "ld.lld.exe" if os.name == "nt" else "ld.lld"), "-flavor", "darwin", "-arch", args.target,
                 "-platform_version", "ios", "17.0", "17.0", "-dylib", "-o", out / "check.dylib",
-                caller, archive)
+                caller, *extra, archive)
 
 
 if __name__ == "__main__":

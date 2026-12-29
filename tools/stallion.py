@@ -1,6 +1,6 @@
 """Build the unsigned Pixel 10a MP board subset used by the XNU S5400 worker."""
 import argparse
-import ctypes
+import json
 from pathlib import Path
 import struct
 import sys
@@ -14,6 +14,28 @@ CPU_REGS = tuple(range(0, 0x800, 0x100))
 TIMER_HZ = 24576000
 GIC = [(0x10400000, 0x10000), (0x10440000, 0x200000)]
 PROFILE = adt.PROFILES["stallion"]
+MEMORY = adt.ROOT / "boards/stallion-memory.json"
+
+
+def memory_profile(tree):
+    """Retain fixed exclusions even for disabled nodes. Never assign dynamic pools."""
+    if tree.lib.fdt_num_mem_rsv(tree.buf) != 0 or tree.prop("/reserved-memory", "ranges"):
+        raise ValueError("unexpected FDT reservations or address translation")
+    banks = [path for path in tree.children("/") if path.startswith("/memory@")]
+    if banks != ["/memory@80000000"] or tree.text(banks[0], "device_type") != "memory":
+        raise ValueError("unexpected memory nodes")
+    fixed, dynamic = {}, {}
+    for path in tree.children("/reserved-memory"):
+        name = path.split("/")[-1]
+        if name in fixed or name in dynamic:
+            raise ValueError("duplicate memory reservation")
+        if tree.prop(path, "reg", optional=True) is not None:
+            pair, = tree.windows(path)
+            fixed[name] = list(pair)
+        else:
+            dynamic[name] = hex(tree.cell(path, "size"))
+    bank, = tree.windows(banks[0])
+    return {"bank": list(bank), "fixed": fixed, "dynamic_sizes": dynamic}
 
 
 def validate(tree, seq):
@@ -22,26 +44,18 @@ def validate(tree, seq):
         if value != expected:
             raise ValueError(f"stock DTB {seq} differs from stallion in {label}")
 
+    require(memory_profile(tree), json.loads(MEMORY.read_text()), "DRAM and reservations")
     require(tree.text("/", "compatible"), "google,ZUMA PRO STALLION\0google,ZUMA PRO", "board")
     require(tree.cell("/cpus", "#address-cells"), 2, "CPU address width")
     require(tree.cell("/cpus", "#size-cells"), 0, "CPU size width")
-    lib = tree.lib
-    lib.fdt_get_name.restype = ctypes.c_char_p
-    off = lib.fdt_first_subnode(tree.buf, lib.fdt_path_offset(tree.buf, b"/cpus"))
     regs = []
-    while off >= 0:
-        name = lib.fdt_get_name(tree.buf, off, None)
-        if not name:
-            raise ValueError(f"stock DTB {seq} contains an unnamed CPU child")
-        path = "/cpus/" + name.decode("ascii")
+    for path in tree.children("/cpus"):
         if tree.prop(path, "device_type", optional=True) == b"cpu\0":
             require(tree.text(path, "compatible"), "arm,armv9.2", path)
             require(tree.text(path, "enable-method"), "psci", path)
             reg = tree.prop(path, "reg")
             require(len(reg), 8, path)
             regs.append(int.from_bytes(reg, "big"))
-        off = lib.fdt_next_subnode(tree.buf, off)
-    require(off, -1, "CPU enumeration")
     require(tuple(sorted(regs)), CPU_REGS, "MPIDRs")
     require(tree.text("/psci", "compatible"), "arm,psci-1.0", "PSCI")
     require(tree.text("/psci", "method"), "smc", "PSCI method")

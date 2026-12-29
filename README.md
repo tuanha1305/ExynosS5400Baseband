@@ -56,6 +56,10 @@ For the full PCI check on a build that exposes those attributes, run `python too
 
 A permission error, different sysfs layout or unavailable endpoint leaves the result unknown. Android evidence alone cannot establish that the XNU host works.
 
+## ARM64 boot diagnostic
+
+The [Stallion handoff test](docs/handoff.md) runs a freestanding guest in QEMU. It enters high virtual memory, drops the low RAM mapping and checks the boot arguments and ADT with Apple's SecureDT reader. The modem stays disabled. The optional early board check links with both Darwin archives.
+
 ## UniXNU integration
 
 [ADT generation and verification](docs/unixnu.md) describes the default diagnostic node, the four-page [XNU probe and explicit board entry](include/S5400Xnu.h) and the host test using Apple's SecureDT reader. The [Pixel 10a board adapter](docs/stallion.md) has its own ADT generator, a GIC interrupt bridge and retryable HSI1 page management. Both diagnostic and managed trees passed the host SecureDT tests.

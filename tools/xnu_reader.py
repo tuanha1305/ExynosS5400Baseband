@@ -27,6 +27,19 @@ typedef size_t vm_size_t;
 """
 
 
+def prepare_headers(d, source, header):
+    for name in ("pexpert/protos.h", "pexpert/boot.h", "mach/mach_types.h", "mach/vm_types.h",
+                 "mach/machine/vm_types.h", "kern/debug.h", "kern/kern_types.h", "kern/kalloc.h",
+                 "libkern/kernel_mach_header.h", "os/overflow.h", "sys/appleapiopts.h"):
+        (d / name).parent.mkdir(parents=True, exist_ok=True)
+        (d / name).touch()
+    for path, name in ((source, "device_tree.c"), (header, "pexpert/device_tree.h")):
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != FILES[name]:
+            raise SystemExit("expected unmodified xnu-10063.141.1 " + name)
+        (d / name).write_bytes(raw)
+
+
 def main():
     arg = argparse.ArgumentParser(description=__doc__)
     arg.add_argument("--source", type=Path, required=True, help="Apple pexpert/gen/device_tree.c")
@@ -41,16 +54,7 @@ def main():
     parse(data)
     with tempfile.TemporaryDirectory() as work:
         d = Path(work)
-        for name in ("pexpert/protos.h", "pexpert/boot.h", "mach/mach_types.h", "mach/vm_types.h",
-                     "mach/machine/vm_types.h", "kern/debug.h", "kern/kern_types.h", "kern/kalloc.h",
-                     "libkern/kernel_mach_header.h", "os/overflow.h", "sys/appleapiopts.h"):
-            (d / name).parent.mkdir(parents=True, exist_ok=True)
-            (d / name).touch()
-        for path, name in ((args.source, "device_tree.c"), (args.header, "pexpert/device_tree.h")):
-            raw = path.read_bytes()
-            if hashlib.sha256(raw).hexdigest() != FILES[name]:
-                raise SystemExit("expected unmodified xnu-10063.141.1 " + name)
-            (d / name).write_bytes(raw)
+        prepare_headers(d, args.source, args.header)
         (d / "host.h").write_text(SUPPORT, encoding="ascii")
         (d / "tree.adt").write_bytes(data)
         test = d / ("reader.exe" if os.name == "nt" else "reader")

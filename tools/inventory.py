@@ -54,6 +54,21 @@ class Tree:
         if self.lib.fdt_overlay_apply(self.buf, c.create_string_buffer(overlay)):
             raise ValueError("failed to apply overlay")
 
+    def children(self, path):
+        self.lib.fdt_get_name.restype = c.c_char_p
+        parent = self.lib.fdt_path_offset(self.buf, path.encode())
+        if parent < 0:
+            raise ValueError(f"missing {path}")
+        off = self.lib.fdt_first_subnode(self.buf, parent)
+        while off >= 0:
+            name = self.lib.fdt_get_name(self.buf, off, None)
+            if not name:
+                raise ValueError(f"unnamed child of {path}")
+            yield path.rstrip("/") + "/" + name.decode("ascii")
+            off = self.lib.fdt_next_subnode(self.buf, off)
+        if off != -1:
+            raise ValueError(f"failed to enumerate {path}")
+
     def prop(self, path, key, *, optional=False):
         node = self.lib.fdt_path_offset(self.buf, path.encode())
         length = c.c_int()
