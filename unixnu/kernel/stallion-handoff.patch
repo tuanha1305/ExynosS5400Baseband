@@ -1,0 +1,15 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -359,4 +359,5 @@
+ 
+ 	/* If kernel integrity is supported, use a constant copy of the boot args. */
++	const boot_args *stallion_original_args = args;
+ 	const_boot_args = *args;
+ 	BootArgs = args = &const_boot_args;
+@@ -370,4 +371,6 @@
+ 
+ 	PE_init_platform(FALSE, args); /* Get platform expert set up */
++	extern void s5400_stallion_kernel_entry(const boot_args *);
++	s5400_stallion_kernel_entry(stallion_original_args);
+ 
+ #if __arm64__

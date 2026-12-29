@@ -57,7 +57,7 @@ def main():
         subprocess.run([str(compilers[0].resolve()), f"--target={arch}-linux-android28",
                         "-std=c11", "-Wall", "-Wextra", "-Wconversion", "-Werror",
                         "-O2", "-fsanitize=undefined", "-fsanitize-trap=undefined",
-                        "-Iinclude", "-I", str(out), "src/probe.c", "src/fmt.c", "src/message.c",
+                        "-Iinclude", "-I", str(out), "src/boards.c", "src/probe.c", "src/fmt.c", "src/message.c",
                         "src/xnu.c", "src/rc.c", "src/boot.c", "src/pixel.c", "src/phy.c",
                         "src/adt.c", "src/tensor.c", "src/xnu_bus.c", "src/stallion.c", "tests/test.c",
                         "-o", binary], cwd=ROOT, check=True)

@@ -36,7 +36,7 @@ def main():
         flags.extend([f"--target={args.target}-apple-ios17.0", "-ffreestanding",
                       "-fno-stack-protector", "-mgeneral-regs-only", "-mno-red-zone"])
     objects = []
-    for name in ("probe", "fmt", "message", "xnu", "rc", "boot", "pixel", "phy", "adt", "tensor", "xnu_bus", "stallion"):
+    for name in ("boards", "probe", "fmt", "message", "xnu", "rc", "boot", "pixel", "phy", "adt", "tensor", "xnu_bus", "stallion"):
         obj = out / (name + ".o")
         run(cc, "-std=c11", *flags, "-c", "src/" + name + ".c", "-o", obj)
         objects.append(obj)

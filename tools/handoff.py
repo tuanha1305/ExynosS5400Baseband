@@ -45,11 +45,36 @@ def validate(layout, profile):
         raise ValueError("invalid handoff placement")
 
 
-def prepare(layout):
+def volatile_nvram():
+    """Empty CHRP v1 bank for the diagnostic guest. No persistent storage."""
+    bank = bytearray(8192)
+    for offset, end, tag, name in ((0, 32, 0x70, b"nvram"),
+                                   (32, 2096, 0x70, b"common"),
+                                   (2096, len(bank), 0x7f, b"free")):
+        struct.pack_into("<BBH12s", bank, offset, tag, 0, (end - offset) // 16, name)
+        total = sum(bank[offset:offset + 16])
+        bank[offset + 1] = 1 + (total - 1) % 255
+    return bytes(bank)
+
+
+def prepare(layout, *, guest=False):
     """Caller must own the full range after any runtime reservations."""
     validate(layout, json.loads(stallion.MEMORY.read_text()))
     p, size, v = layout.physical, layout.size, layout.virtual
     base = adt.parse(stallion.build())
+    chosen_props = {}
+    if guest:
+        if layout != VIRT:
+            raise ValueError("synthetic loader properties are limited to QEMU")
+        bank = volatile_nvram()
+        chosen_props = {
+            b"nvram-bank-size": struct.pack("<I", len(bank)),
+            b"nvram-bank-count": struct.pack("<I", 1),
+            b"nvram-current-bank": struct.pack("<I", 0),
+            b"nvram-proxy-data": bank,
+            b"loader-dtbo-id": struct.pack("<I", 0x61306),
+            b"loader-dtbo-rev": struct.pack("<I", 0x10000),
+        }
 
     def encode(entry):
         return adt.encode(entry.props, [encode(child) for child in entry.children.values()])
@@ -62,11 +87,16 @@ def prepare(layout):
         })
         chosen = adt.encode({
             b"name": b"chosen\0",
+            **chosen_props,
             b"dram-base": struct.pack("<Q", p),
             b"dram-size": struct.pack("<Q", size),
             b"darwinboot-memory-size": struct.pack("<Q", size),
         }, [regions])
-        return adt.encode(base.props, [chosen, *(encode(c) for c in base.children.values())])
+        nodes = [chosen, *(encode(c) for c in base.children.values())]
+        if guest:
+            nodes.extend([adt.encode({b"name": b"defaults\0", b"sleep-disabled": struct.pack("<I", 1)}),
+                          adt.encode({b"name": b"options\0"})])
+        return adt.encode(base.props, nodes)
 
     tree = render(len(render(0)))
     if layout.tree + len(tree) > layout.image:

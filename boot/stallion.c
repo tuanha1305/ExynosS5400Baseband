@@ -92,3 +92,28 @@ enum s5400_result s5400_stallion_boot_check(const struct boot_args *args,
         return S5400_BOARD_MISMATCH;
     return s5400_xnu_admit(board);
 }
+
+volatile enum s5400_result s5400_stallion_boot_result = S5400_NOT_READY;
+
+void s5400_stallion_kernel_entry(const struct boot_args *original)
+{
+    s5400_stallion_boot_result = S5400_INVALID;
+    if (!original)
+        return;
+    /* start.s converts the incoming physical address to a KVA. arm_init
+     * saves this pointer before replacing args with its constant copy. */
+    uint64_t offset = (uintptr_t)original - original->virtBase;
+    if (offset >= original->memSize || original->physBase > UINT64_MAX - offset)
+        return;
+
+    DTEntry chosen;
+    const uint32_t id = 0x61306, rev = 0x10000;
+    if (SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess || !chosen ||
+        !property(chosen, "loader-dtbo-id", &id, sizeof id) ||
+        !property(chosen, "loader-dtbo-rev", &rev, sizeof rev)) {
+        s5400_stallion_boot_result = S5400_BOARD_MISMATCH;
+        return;
+    }
+    s5400_stallion_boot_result = s5400_stallion_boot_check(
+        original, original->physBase + offset, id, rev);
+}

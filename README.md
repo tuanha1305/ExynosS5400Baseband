@@ -56,6 +56,10 @@ For the full PCI check on a build that exposes those attributes, run `python too
 
 A permission error, different sysfs layout or unavailable endpoint leaves the result unknown. Android evidence alone cannot establish that the XNU host works.
 
+## UniXNU kernel profile
+
+The [Stallion kernel profile](docs/kernel.md) includes a 4 KiB ARM64 defconfig, an early XNU board check and a separate diagnostic archive. UniXNU configuration, patch application and the SecureDT link test pass. A complete kernel build and physical boot remain unverified.
+
 ## ARM64 boot diagnostic
 
 The [Stallion handoff test](docs/handoff.md) runs a freestanding guest in QEMU. It enters high virtual memory, drops the low RAM mapping and checks the boot arguments and ADT with Apple's SecureDT reader. The guest handles GICv3 timer and PL011 transmit interrupts with the modem disabled. The Exynos UART uses simulated registers. The early board and I/O objects link with both Darwin archives.

@@ -26,6 +26,32 @@ class HandoffTest(unittest.TestCase):
         self.assertEqual(modem.props[b"status"], b"disabled\0")
         self.assertEqual(handoff.prepare(VIRT), (args, tree))
 
+    def test_guest_platform_nodes(self):
+        _, plain = handoff.prepare(VIRT)
+        self.assertNotIn(b"loader-dtbo-id", adt.parse(plain).children[b"chosen"].props)
+        with self.assertRaisesRegex(ValueError, "limited to QEMU"):
+            handoff.prepare(replace(VIRT, top=VIRT.top + 4096), guest=True)
+        _, raw = handoff.prepare(VIRT, guest=True)
+        root = adt.parse(raw)
+        self.assertTrue({b"cpus", b"arm-io", b"defaults", b"options"} <= root.children.keys())
+        props = root.children[b"chosen"].props
+        self.assertEqual(struct.unpack("<I", props[b"loader-dtbo-id"]), (0x61306,))
+        self.assertEqual(struct.unpack("<I", props[b"loader-dtbo-rev"]), (0x10000,))
+        bank = props[b"nvram-proxy-data"]
+        self.assertEqual(len(bank), 8192)
+        self.assertEqual(struct.unpack("<I", props[b"nvram-bank-size"]), (len(bank),))
+        pos = 0
+        for expected in (b"nvram", b"common", b"free"):
+            tag, check, blocks, name = struct.unpack_from("<BBH12s", bank, pos)
+            self.assertEqual(name.rstrip(b"\0"), expected)
+            total = tag + sum(bank[pos + 2:pos + 16])
+            while total > 255:
+                total = (total & 255) + (total >> 8)
+            self.assertEqual(check, total)
+            self.assertFalse(any(bank[pos + 16:pos + 16 * blocks]))
+            pos += 16 * blocks
+        self.assertEqual(pos, len(bank))
+
     def test_fixed_reservations(self):
         profile = json.loads(stallion.MEMORY.read_text())
         self.assertEqual(len(profile["fixed"]), 33)

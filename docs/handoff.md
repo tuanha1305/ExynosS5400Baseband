@@ -21,7 +21,7 @@ python -m unittest discover -s tests
 
 Omit `--run` for build only. To use Docker, build the runner with `docker build -t s5400-qemu:local - < boot/Dockerfile` in a POSIX shell, or `Get-Content boot/Dockerfile | docker build -t s5400-qemu:local -` in PowerShell. Replace `--run` with `--docker s5400-qemu:local`. The runner receives just a read-only guest ELF and has networking disabled.
 
-The successful run ends with `PASS: stallion diagnostic, modem disabled`. Five separate negative runs must reject a shifted ADT pointer, inconsistent memory metadata, an incorrect board name, a wrong virtual timer PPI and an unsupported UART access width. Each prints its expected failure and the tool exits successfully only when every result matches.
+The successful run ends with `PASS: stallion diagnostic, modem disabled`. Seven negative runs reject a shifted ADT pointer, inconsistent memory metadata, an incorrect board name, a wrong virtual timer PPI, an unsupported UART access width, a mismatched loader overlay ID and an incorrect revision. Each prints its expected failure and the tool exits successfully only when every result matches.
 
 ## Memory evidence and limits
 
@@ -50,6 +50,8 @@ The [early I/O API](../include/S5400Early.h) requires a platform-owned interrupt
 The Exynos byte writer assumes the board already owns the powered UART with clocks, mux, baud rate and CPU transmit mode configured. It polls with a finite budget and leaves the configuration untouched. Only the simulated register tests exercise this code. No UART is selected as the physical Pixel console by this experiment.
 
 ## UniXNU integration point
+
+The [Stallion device profile](kernel.md) patches the XNU call site. The guest runs the same C adapter with synthetic loader properties and an empty volatile CHRP bank. These guest inputs provide no physical board identification. The virtual guest does not run the XNU kernel or IOKit.
 
 `build/virt/` contains the test ELF, `args.bin`, `stallion.adt` and a pair of Mach-O objects per architecture named `StallionBoot-<arch>.o` and `StallionEarly-<arch>.o`. The optional Darwin link test uses these objects with the matching baseband archive. The [early check](../boot/stallion.c) has no QEMU, UART or MMU initialization code. The check uses the pinned ARM64 ABI, generated fixed reservations and SecureDT. The shims and stand-ins are for compilation and testing. Verify the ABI and exports in the real kernel build.
 

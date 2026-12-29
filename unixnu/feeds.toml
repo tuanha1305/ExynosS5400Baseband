@@ -1,0 +1,4 @@
+[[source]]
+kind = "soc"
+name = "zumapro"
+local = "soc"

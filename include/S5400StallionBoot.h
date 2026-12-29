@@ -9,6 +9,11 @@ extern "C" {
 
 struct boot_args;
 
+/* arm_init adapter. The result is observable by the board or a debugger.
+ * This hook never owns hardware or starts a modem, even on an enabled tree. */
+extern volatile enum s5400_result s5400_stallion_boot_result;
+void s5400_stallion_kernel_entry(const struct boot_args *original);
+
 /* Read-only check immediately after PE_init_platform(FALSE, args), before
  * the device tree slides. Supply the original BootArgs physical address,
  * even if XNU has copied the structure, and independent overlay evidence.

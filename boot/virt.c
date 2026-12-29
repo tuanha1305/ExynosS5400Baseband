@@ -307,12 +307,22 @@ _Noreturn void late(const boot_args *args)
     line("EL1: MMU on, high PC and stack");
     retire_identity(args);
     SecureDTInit(args->deviceTreeP, args->deviceTreeLength);
-    enum s5400_result result = s5400_stallion_boot_check(args, PA + 0x10000, 0x61306, 0x10000);
+    s5400_stallion_kernel_entry(args);
+    enum s5400_result result = s5400_stallion_boot_result;
     if (result == S5400_INVALID)
         end("FAIL: memory-map");
     if (result != S5400_DISABLED)
         end("FAIL: stallion platform");
-    line("SecureDT: boot_args and memory-map agree");
+    DTEntry entry;
+    const void *bank = NULL;
+    unsigned size = 0;
+    if (SecureDTLookupEntry(NULL, "/options", &entry) != kSuccess ||
+        SecureDTLookupEntry(NULL, "/defaults", &entry) != kSuccess ||
+        SecureDTLookupEntry(NULL, "/chosen", &entry) != kSuccess ||
+        SecureDTGetProperty(entry, "nvram-proxy-data", &bank, &size) != kSuccess ||
+        !bank || size != 8192)
+        end("FAIL: platform nodes");
+    line("SecureDT: arm_init adapter accepted disabled Stallion and guest platform nodes");
     console_test();
     virt_gic();
     timer_test();
