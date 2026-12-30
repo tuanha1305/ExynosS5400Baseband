@@ -63,6 +63,8 @@ Inspect `build/xnu-virt/ramdisk-checkpoint.json` and `ramdisk-checkpoint.log`. T
 
 The process loops at its completion marker until QEMU stops. This test covers one static executable on mockfs. It does not exercise APFS, persistent storage, Apple's launchd, an OS distribution or any Pixel hardware.
 
+The separate [storage profile](storage.md) attaches a read-only VirtIO data disk and checks APFS discovery from PID 1.
+
 ## Memory and scope
 
 The prelinked layout places the virtual base at `0xfffffff004000000` so extension segments fit below the kernel header at physical `0x83004000`. Arguments, ADT and the trust bundle reside at `0x84800000`, `0x84810000` and `0x84900000` respectively. The top of the handoff is `0x84a00000`. All addresses are QEMU-only.

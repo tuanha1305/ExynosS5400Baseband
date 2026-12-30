@@ -30,7 +30,7 @@ foreach ($stage in "fetch","setup","kernel") {
 }
 ```
 
-- `fetch` selects UniXNU `8d507ace`, resolves the ArmCpu, ArmDTPlatform and XnuPrelink submodules and the kernel feeds, and checks the board configuration.
+- `fetch` selects UniXNU `8d507ace`, resolves the ArmCpu, ArmDTPlatform, SoftwareAES, VirtioMmioBlock and XnuPrelink submodules and the kernel feeds, and checks the board configuration.
 - `setup` checks the host LLVM 20 tools and builds AArch64 Clang from LLVM `58c46bae` with UniXNU's XNU builtin patch. The compiler itself uses `-O1` and LLD to reduce build time. XNU keeps its own compiler flags. The upstream installer supplies the remaining Linux tools.
 - `kernel` runs UniXNU with `--skip-prelink` and checks the staged file against the unstripped kernel, the initial translation granules, the ARM64 objects and the direct call to the Stallion entry in `arm_init`.
 

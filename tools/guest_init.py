@@ -13,21 +13,25 @@ else:
 INIT_SHA = "8be453b629c5eeb33667edf2623de7f1d290b6a36a6b8a106cbd288da62e6ab7"
 CDHASH = bytes.fromhex("2b25742f0c6263db5d266ead65a0289f63b38a6a")
 USER = {"_start": 0x100003f94, "_done": 0x100003fec, "_failed": 0x100003ff0}
+APFS_SHA = "9b6e51ef7ac823f23e1ec50eb40448b0763c23935cdf68598c3b683eaf392738"
+APFS_CDHASH = bytes.fromhex("cfeea0a923263d2f9c9ea81cbb5c7d71fc9f5d3b")
+APFS_USER = {"_start": 0x100003e5c, "_discovered": 0x100003f08, "_done": 0x100003fc8, "_failed": 0x100003fcc}
 PROBE_SIZE = 32
 
 
-def fixtures(trust, program, probe):
+def fixtures(trust, program, probe, storage=False):
     """Keep both original modules intact. Only the VM gets a third test module."""
     if hashlib.sha256(trust).hexdigest() != prelink_inputs.TRUST_SHA:
         raise ValueError("wrong 21H461 trust bundle")
-    if hashlib.sha256(program).hexdigest() != INIT_SHA:
+    cdhash = APFS_CDHASH if storage else CDHASH
+    if hashlib.sha256(program).hexdigest() != (APFS_SHA if storage else INIT_SHA):
         raise ValueError("expected the pinned guest-init build")
     if probe is None or len(probe) != PROBE_SIZE:
         raise ValueError("wrong readback length")
 
     # Version 2 module for this exact test binary, following UniXNU's native-user fixture.
-    ident = uuid.uuid5(uuid.NAMESPACE_URL, "stallion-qemu:" + CDHASH.hex())
-    module = struct.pack("<I16sI20s4B", 2, ident.bytes, 1, CDHASH, 2, 0, 0, 0)
+    ident = uuid.uuid5(uuid.NAMESPACE_URL, "stallion-qemu:" + cdhash.hex())
+    module = struct.pack("<I16sI20s4B", 2, ident.bytes, 1, cdhash, 2, 0, 0, 0)
     _, first, second = struct.unpack_from("<3I", trust)
     bundle = struct.pack("<4I", 3, first + 4, second + 4, len(trust) + 4) + trust[first:] + module
     if len(bundle) != handoff.GUEST_TRUST_SIZE:
@@ -43,6 +47,68 @@ def fixtures(trust, program, probe):
     image[page:page + len(program)] = program
     image[offset:offset + len(probe)] = probe
     return bundle, image
+
+
+def inspect_disk(path):
+    if not path.is_file() or path.stat().st_size != 128 << 20:
+        raise ValueError("expected a 128 MiB raw APFS fixture")
+    with path.open("rb") as f:
+        sector = f.read(512)
+    if struct.unpack_from("<4sIQ", sector, 32) != (b"NXSB", 4096, 32768):
+        raise ValueError("unexpected APFS geometry")
+    return hashlib.sha256(sector).hexdigest()
+
+
+def entries(page):
+    """Parse bounded getdirentries64 records from Darwin 23 sys/dirent.h."""
+    names = []
+    pos = 0
+    while pos < len(page):
+        if pos + 22 > len(page):
+            raise ValueError("truncated dirent64")
+        size, length = struct.unpack_from("<HH", page, pos + 16)
+        if size < 22 + length or pos + size > len(page) or page[pos + 21 + length]:
+            raise ValueError("invalid dirent64")
+        names.append(page[pos + 21:pos + 21 + length].decode())
+        pos += size
+    return names
+
+
+def volume(page, count):
+    # Darwin 23 sys/mount.h statfs64, followed by a separate directory buffer.
+    def string(start, width):
+        return page[start:start + width].split(b"\0", 1)[0].decode()
+
+    if len(page) != 4096 or not 0 <= count <= 1024:
+        raise ValueError("invalid directory byte count")
+    names = entries(page[3072:3072 + count])
+    return {"type": string(72, 16), "path": string(88, 1024), "source": string(1112, 1024),
+            "readonly": bool(page[64] & 1), "block_size": struct.unpack_from("<I", page)[0],
+            "blocks": struct.unpack_from("<Q", page, 8)[0], "entries": names}
+
+
+def disk_evidence(log, report, require_mount):
+    state = report.get("storage", {})
+    checks = {
+        "storage_abi": state.get("class_layout") is True,
+        "virtio": (state.get("_native_virtio_ready") == 1
+                   and state.get("_native_virtio_mmio_physical") == 0x0a000000
+                   and state.get("_native_virtio_sectors") == 262144
+                   and state.get("_native_virtio_read_failures") == 0
+                   and state.get("_native_virtio_read_requests", 0) > 1
+                   and bool(report.get("sector_sha256"))
+                   and state.get("sector_sha256") == report["sector_sha256"]),
+        "apfs_container": ("disk0 stable checkpoint indices:" in log
+                           and "Container corruption detected" not in log),
+        "devfs": {"disk0", "disk1", "disk1s1"} <= set(report.get("devices", [])),
+    }
+    if require_mount:
+        fs = report.get("volume", {})
+        checks["apfs_mount"] = (report.get("mount_errno") == 0 and fs.get("type") == "apfs"
+                                and fs.get("readonly") is True and fs.get("path") == "/dev/stallion"
+                                and fs.get("source") == "/dev/disk1s1" and fs.get("block_size") == 4096
+                                and fs.get("blocks", 0) > 0 and {".", ".."} <= set(fs.get("entries", [])))
+    return checks
 
 
 def evidence(log, report):

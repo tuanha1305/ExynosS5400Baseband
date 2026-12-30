@@ -12,7 +12,7 @@ if ! git -C upstream rev-parse --verify HEAD >/dev/null 2>&1; then
     git -C upstream checkout -q --detach "$pin"
 fi
 [[ $(git -C upstream rev-parse HEAD) == "$pin" ]] || { echo 'Unexpected UniXNU checkout' >&2; exit 1; }
-for module in drivers/ArmDTPlatform drivers/ArmCpu kits/XnuPrelink; do
+for module in drivers/ArmDTPlatform drivers/ArmCpu drivers/SoftwareAES drivers/VirtioMmioBlock kits/XnuPrelink; do
     if ! git -C upstream config --get-all submodule.active | grep -Fxq "$module"; then
         git -C upstream config --add submodule.active "$module"
     fi
@@ -27,23 +27,33 @@ args=(-D /work/port/unixnu --out /work/out)
 profile=stallion
 if [[ ${1:-} == prelink ]]; then
     profile=stallion_prelink
+elif [[ ${1:-} == storage ]]; then
+    profile=stallion_storage
 fi
 python3 upstream/unixnu defconfig "${profile}_defconfig" "${args[@]}"
 case "${1:-kernel}" in
     fetch)
         python3 upstream/unixnu fetch "${args[@]}" xnu libplatform libdispatch AvailabilityVersions libpthread corecrypto-2023 IOStorageFamily
         python3 upstream/unixnu release --check --no-deps "${args[@]}" ;;
-    kernel|prelink)
+    kernel|prelink|storage)
         # Keep the upstream submodule clean. The diagnostic board has no sleep hooks.
         git -C upstream submodule update --init -- drivers/ArmCpu
         cpu=/work/out/ArmCpu-$profile
         mkdir -p "$cpu"
         git -C upstream/drivers/ArmCpu archive HEAD | tar -x -C "$cpu"
         git -C "$cpu" apply /work/port/unixnu/kernel/armcpu-diagnostic.patch
-        if [[ $profile == stallion_prelink ]]; then
+        if [[ $profile != stallion ]]; then
             git -C "$cpu" apply /work/port/unixnu/kernel/armcpu-qemu.patch
         fi
         args+=(--local-module "driver:ArmCpu=$cpu")
+        if [[ $profile == stallion_storage ]]; then
+            git -C upstream submodule update --init -- drivers/ArmDTPlatform
+            platform=/work/out/ArmDTPlatform-$profile
+            mkdir -p "$platform"
+            git -C upstream/drivers/ArmDTPlatform archive HEAD | tar -x -C "$platform"
+            git -C "$platform" apply /work/port/unixnu/kernel/armdt-qemu.patch
+            args+=(--local-module "driver:ArmDTPlatform=$platform")
+        fi
         # A failed first pass can leave startup.o.json before link.filelist exists.
         # Re-enter UniXNU's bootstrap and regenerate this one object and its record.
         obj=out/stallion/ipados-17.7.11-21H461/$profile/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837
@@ -52,7 +62,7 @@ case "${1:-kernel}" in
             rm -f "$startup" "$startup.json"
         fi
         export MAKEFLAGS=--output-sync=target
-        if [[ $profile == stallion_prelink ]]; then
+        if [[ $profile != stallion ]]; then
             inputs=/work/out/ipsw/21H461
             cache=$inputs/kernelcache.decompressed
             static=$inputs/044-76040-038.dmg.trustcache
@@ -70,5 +80,5 @@ case "${1:-kernel}" in
             python3 upstream/unixnu build kernel --skip-prelink -j "${JOBS:-8}" "${args[@]}"
             bash port/unixnu/linux/audit.sh
         fi ;;
-    *) echo 'Expected setup, fetch, kernel or prelink' >&2; exit 2 ;;
+    *) echo 'Expected setup, fetch, kernel, prelink or storage' >&2; exit 2 ;;
 esac

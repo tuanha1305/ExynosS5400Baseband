@@ -21,6 +21,14 @@ def build(tree, xnu):
     ar = shutil.which("llvm-ar") or ("ar" if sys.platform == "darwin" else None)
     if not ar:
         raise SystemExit("need llvm-ar or Apple ar for the Mach-O archive")
+    if os.environ.get("XNU_NATIVE_VIRTIO_BLOCK") == "1":
+        if Path(os.environ.get("UNIXNU_OS_PROFILE", "")).parent.name != "ipados-17.7.11-21H461":
+            raise SystemExit("VirtIO bindings require 21H461")
+        subprocess.run([sys.executable, tree / "scripts/build-software-aes-bindings.py"], cwd=tree, check=True)
+        binding = out / "storage-bindings.o"
+        subprocess.run([cc, "--target=arm64-apple-ios17.0", "-c", Path(__file__).with_name("storage-bindings.S"),
+                        "-o", binding], check=True)
+        subprocess.run([ar, "rcs", tree / "build/virtio-mmio-block/libVirtioMmioBlock.a", binding], check=True)
     with tempfile.TemporaryDirectory(dir=out) as temp:
         d = Path(temp)
         prepare_arm64(d, xnu / "pexpert/gen/device_tree.c", xnu / "pexpert/pexpert/device_tree.h",

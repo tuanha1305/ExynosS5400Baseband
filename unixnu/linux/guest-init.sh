@@ -10,3 +10,10 @@ ld -arch arm64 -static -e _start -platform_version ios 17.0 17.0 \
     -version_load_command -no_uuid -adhoc_codesign -o guest-init guest-init.o
 sha256sum guest-init
 nm guest-init
+if [[ ${1:-} == apfs ]]; then
+    clang -target arm64-apple-ios17.0 -DSTALLION_APFS -c "$port/boot/guest-init.S" -o apfs-init.o
+    ld -arch arm64 -static -e _start -platform_version ios 17.0 17.0 \
+        -version_load_command -no_uuid -adhoc_codesign -o apfs-init apfs-init.o
+    sha256sum apfs-init
+    nm apfs-init
+fi

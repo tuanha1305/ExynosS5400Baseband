@@ -1,0 +1,18 @@
+// IOBlockStorageDevice symbols for the pinned 21H461 prelink at slide -0x1000000.
+// Measured with UniXNU audit-storage-interface.py and IOStorageFamily e45fbe30.
+// Only the base D2 destructor is called by the concrete subclass.
+.macro storage_symbol name, address
+.globl \name
+.set \name, \address
+.endm
+storage_symbol __ZN20IOBlockStorageDevice10gMetaClassE, 0xfffffff006add1d0
+storage_symbol __ZTV20IOBlockStorageDevice, 0xfffffff005cb44c0
+storage_symbol __ZN20IOBlockStorageDeviceC2EPK11OSMetaClass, 0xfffffff00496ed98
+storage_symbol __ZN20IOBlockStorageDeviceD2Ev, 0xfffffff00496edb8
+storage_symbol __ZN20IOBlockStorageDevice4initEP12OSDictionary, 0xfffffff00496ee30
+storage_symbol __ZNK20IOBlockStorageDevice11getPropertyEPK8OSSymbol, 0xfffffff00496ee88
+storage_symbol __ZN20IOBlockStorageDevice13setPropertiesEP8OSObject, 0xfffffff00496ef38
+storage_symbol __ZN20IOBlockStorageDevice11requestIdleEv, 0xfffffff00496f050
+storage_symbol __ZN20IOBlockStorageDevice7doUnmapEP26IOBlockStorageDeviceExtentjj, 0xfffffff00496f05c
+storage_symbol __ZN20IOBlockStorageDevice13doSetPriorityEP26IOBlockStorageDeviceExtentjh, 0xfffffff00496f068
+storage_symbol __ZN20IOBlockStorageDevice20doGetProvisionStatusEyyPjP35IOBlockStorageProvisionDeviceExtenty, 0xfffffff00496f08c

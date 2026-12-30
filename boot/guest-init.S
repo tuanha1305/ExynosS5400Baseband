@@ -29,9 +29,95 @@ _start:
     mov x16, #6                    // close()
     svc #0x80
     b.cs _failed
+#ifdef STALLION_APFS
+    mov x22, sp                   // preserve the mockfs readback
+    sub sp, sp, #4, lsl #12
+    adr x0, Ldev
+    mov x1, #0
+    mov x2, #0
+    mov x16, #5                    // open("/dev", O_RDONLY)
+    svc #0x80
+    b.cs _failed
+    mov x23, x0
+    mov x1, sp
+    mov x2, #16368
+    add x3, sp, #4, lsl #12
+    sub x3, x3, #8
+    mov x16, #344                  // getdirentries64()
+    svc #0x80
+    b.cs _failed
+    mov x25, x0
+    mov x0, x23
+    mov x16, #6
+    svc #0x80
+    b.cs _failed
+.globl _discovered
+_discovered:
+    add sp, sp, #3, lsl #12
+    adr x0, Lmountpoint
+    mov x1, #0755
+    mov x16, #136                 // mkdir()
+    svc #0x80
+    b.cs _failed
+
+    // The 21H461 mount_apfs data ABI from UniXNU native-apfs-mount.inc.
+    mov x8, #0x150
+1:  sub x8, x8, #16
+    add x9, sp, x8
+    stp xzr, xzr, [x9]
+    cbnz x8, 1b
+    adr x8, Ldevice
+    mov x9, #1
+    stp x8, x9, [sp]              // fspec, MNT_RDONLY
+    strh w9, [sp, #16]            // ordinary data volume
+    mov w8, #99
+    str w8, [sp, #0x144]
+    str w8, [sp, #0x148]
+    adr x0, Ltype
+    adr x1, Lmountpoint
+    mov x2, #1
+    mov x3, sp
+    mov x16, #167                 // mount()
+    svc #0x80
+    b.cs _failed
+
+    adr x0, Lmountpoint
+    mov x1, sp
+    mov x16, #345                 // statfs64()
+    svc #0x80
+    b.cs _failed
+    adr x0, Lmountpoint
+    mov x1, #0
+    mov x2, #0
+    mov x16, #5
+    svc #0x80
+    b.cs _failed
+    mov x23, x0
+    add x1, sp, #3072
+    mov x2, #1024
+    add x3, sp, #3064
+    mov x16, #344                 // getdirentries64()
+    svc #0x80
+    b.cs _failed
+    mov x24, x0
+    mov x0, x23
+    mov x16, #6
+    svc #0x80
+    b.cs _failed
+#endif
 _done:
     b _done
 _failed:
     b _failed
 Lpath:
     .asciz "/probe.bin"
+#ifdef STALLION_APFS
+Ldev:
+    .asciz "/dev"
+Ltype:
+    .asciz "apfs"
+Ldevice:
+    .asciz "/dev/disk1s1"
+Lmountpoint:
+    .asciz "/dev/stallion"
+#endif

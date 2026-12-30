@@ -1,0 +1,10 @@
+--- a/ArmDTPlatform.cpp
++++ b/ArmDTPlatform.cpp
+@@ -178,6 +178,6 @@
+ bool ArmDTPlatform::createDeviceNubs (IOService *provider)
+ {
+-  IORegistryEntry *bus = provider->childFromPath ("arm-io", gIODTPlane);
++  IORegistryEntry *bus = provider->childFromPath ("qemu-io", gIODTPlane);
+   if (bus == nullptr) {
+     return false;
+   }

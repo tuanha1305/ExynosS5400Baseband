@@ -80,10 +80,12 @@ def volatile_nvram():
     return bytes(bank)
 
 
-def prepare(layout, *, guest=False, ramdisk=False):
+def prepare(layout, *, guest=False, ramdisk=False, storage=False):
     """Caller must own the full range after any runtime reservations."""
     validate(layout, json.loads(stallion.MEMORY.read_text()))
     p, size, v = layout.physical, layout.size, layout.virtual
+    if storage and not ramdisk:
+        raise ValueError("VirtIO storage requires the md0 test root")
     if ramdisk and (layout != PRELINK or not guest):
         raise ValueError("RAMDisk requires the prelinked QEMU guest")
     base = adt.parse(stallion.build())
@@ -111,6 +113,9 @@ def prepare(layout, *, guest=False, ramdisk=False):
             base.props[b"model"] = b"stallion-qemu\0"
             chosen_props[b"amfi-only-platform-code"] = struct.pack("<I", 1)
             chosen_props[b"crypto-hash-method"] = b"sha2-384\0"
+
+        if storage:
+            chosen_props[b"osenvironment"] = b"ramdisk\0"
 
     def encode(entry):
         return adt.encode(entry.props, [encode(child) for child in entry.children.values()])
@@ -149,8 +154,16 @@ def prepare(layout, *, guest=False, ramdisk=False):
             # QEMU virt GICv3, separate from the physical Stallion description.
             gic = adt.encode({b"name": b"intc\0", b"compatible": b"arm,gic-v3\0",
                               b"reg": struct.pack("<4Q", 0, 0x10000, 0xa0000, 0xf60000)})
-            nodes.append(adt.encode({b"name": b"qemu-io\0",
-                                     b"ranges": struct.pack("<3Q", 0, 0x8000000, 0x4000000)}, [gic]))
+            bus = {b"name": b"qemu-io\0", b"ranges": struct.pack("<3Q", 0, 0x8000000, 0x4000000)}
+            devices = [gic]
+            if storage:
+                cells = {key: struct.pack("<I", 2) for key in (b"#address-cells", b"#size-cells")}
+                base.props.update(cells)
+                bus.update(cells)
+                # QEMU virtio-mmio-bus.0 at 0x0a000000, relative to qemu-io.
+                devices.append(adt.encode({b"name": b"virtio-mmio-0\0", b"compatible": b"virtio,mmio\0",
+                                           b"reg": struct.pack("<2Q", 0x2000000, 0x200), b"dma-coherent": b""}))
+            nodes.append(adt.encode(bus, devices))
             nodes.append(adt.encode({b"name": b"product\0", b"product-name": b"QEMU virt\0",
                                      b"model": b"linux,dummy-virt\0"}))
         return adt.encode(base.props, nodes)

@@ -1,0 +1,87 @@
+import hashlib
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+
+from tools import adt, guest_init, handoff, xnu_virt
+
+
+def dirent(name):
+    size = (22 + len(name) + 7) & ~7
+    return struct.pack("<QQHHB", 1, 0, size, len(name), 4) + name.ljust(size - 21, b"\0")
+
+
+class StorageTest(unittest.TestCase):
+    def test_qemu_bus(self):
+        with self.assertRaisesRegex(ValueError, "md0"):
+            handoff.prepare(handoff.PRELINK, guest=True, storage=True)
+        for enabled in (True, False):
+            _, tree = handoff.prepare(handoff.PRELINK, guest=True, ramdisk=True, storage=enabled)
+            root = adt.parse(tree)
+            self.assertEqual(root.children[b"arm-io"].props[b"ranges"], adt.RANGES)
+            bus = root.children[b"qemu-io"]
+            self.assertEqual(b"virtio-mmio-0" in bus.children, enabled)
+            if enabled:
+                dev = bus.children[b"virtio-mmio-0"]
+                self.assertEqual(dev.props[b"compatible"], b"virtio,mmio\0")
+                self.assertEqual(struct.unpack("<QQ", dev.props[b"reg"]), (0x2000000, 512))
+                self.assertEqual(dev.props[b"dma-coherent"], b"")
+                for node in (root, bus):
+                    for prop in (b"#address-cells", b"#size-cells"):
+                        self.assertEqual(node.props[prop], struct.pack("<I", 2))
+
+    def test_fixture_geometry(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "data.img"
+            sector = bytearray(512)
+            struct.pack_into("<4sIQ", sector, 32, b"NXSB", 4096, 32768)
+            path.write_bytes(sector)
+            with self.assertRaisesRegex(ValueError, "128 MiB"):
+                guest_init.inspect_disk(path)
+            with path.open("r+b") as f:
+                f.truncate(128 << 20)
+            self.assertEqual(guest_init.inspect_disk(path), hashlib.sha256(sector).hexdigest())
+            with path.open("r+b") as f:
+                f.seek(32)
+                f.write(b"bad!")
+            with self.assertRaisesRegex(ValueError, "geometry"):
+                guest_init.inspect_disk(path)
+
+    def test_directory_records(self):
+        row = dirent(b"disk1s1")
+        self.assertEqual(guest_init.entries(dirent(b"disk0") + row), ["disk0", "disk1s1"])
+        for bad in (row[:2], row[:-1], bytes(24), row[:18] + b"\xff\xff" + row[20:],
+                    row[:28] + b"!" + row[29:]):
+            with self.assertRaises(ValueError):
+                guest_init.entries(bad)
+
+    def test_discovery_and_mount_are_distinct(self):
+        log = "nx_mount: disk0 stable checkpoint indices: desc 0 data 0"
+        state = dict(_native_virtio_ready=1, _native_virtio_sectors=262144,
+                     _native_virtio_read_requests=30, _native_virtio_read_failures=0,
+                     _native_virtio_mmio_physical=0xa000000, class_layout=True, sector_sha256="abc")
+        report = dict(storage=state, devices=["disk0", "disk1", "disk1s1"], sector_sha256="abc")
+        self.assertTrue(all(guest_init.disk_evidence(log, report, False).values()))
+        self.assertFalse(all(guest_init.disk_evidence(log, report, True).values()))
+        for key in state:
+            partial = state.copy()
+            del partial[key]
+            self.assertFalse(all(guest_init.disk_evidence(log, dict(report, storage=partial), False).values()))
+        for bad in ("", log + " Container corruption detected"):
+            self.assertFalse(all(guest_init.disk_evidence(bad, report, False).values()))
+        page = bytearray(4096)
+        struct.pack_into("<I4xQ", page, 0, 4096, 32768)
+        struct.pack_into("<I4x16s1024s1024s", page, 64, 1, b"apfs", b"/dev/stallion", b"/dev/disk1s1")
+        data = dirent(b".") + dirent(b"..")
+        page[3072:3072 + len(data)] = data
+        report.update(mount_errno=0, volume=guest_init.volume(page, len(data)))
+        self.assertTrue(all(guest_init.disk_evidence(log, report, True).values()))
+        for key in report["volume"]:
+            partial = report["volume"].copy()
+            del partial[key]
+            self.assertFalse(all(guest_init.disk_evidence(log, dict(report, volume=partial), True).values()))
+        report["mount_errno"] = 1
+        self.assertFalse(all(guest_init.disk_evidence(log, report, True).values()))
+        self.assertNotEqual(xnu_virt.output_name(xnu_virt.DISK_STEPS, "checkpoint"),
+                            xnu_virt.output_name(xnu_virt.APFS_STEPS, "checkpoint"))
