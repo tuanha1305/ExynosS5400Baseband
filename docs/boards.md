@@ -49,6 +49,26 @@ The selected modem resources agree across the two MP trees. The platform identit
 
 These values describe Android's hardware layout. They do not establish XNU memory reservations, powered clocks, interrupt routing, active DMA translations or a configured PCIe outbound window. Channel 1 belongs to WLAN. Avoid using it for CP traffic.
 
+## Check Android peripheral bindings
+
+On an authorized production Stallion MP1.0 device, run these checks from the repository root. If multiple devices are attached, set `ANDROID_SERIAL` locally to select the phone. Both tools use read-only ADB shell commands. No APK, root access or reboot is needed.
+
+```sh
+python tools/peripherals.py
+python tools/android.py --bindings-only
+```
+
+The [peripheral check](../tools/peripherals.py) compares ten device and driver links, checks module links where available, and follows the display and USB supplier relationships. It also checks the SPI input directory and reports the physical screen size separately from any Android resolution override. The modem check covers the CP interface and its PCIe and power dependencies.
+
+The pinned MP trees above resolve `/aliases/spi20` to `/spi@111D0000` for both boards. In both trees `spi2` resolves to a different controller at `0x10890000`. The following values come from `/spi@111D0000/touchscreen@0` and `/gs-drm-connector/panel@0`.
+
+| MP tree | Touch compatible | SPI maximum | Touch display resolution | Panel compatible |
+| --- | --- | --- | --- | --- |
+| Stallion | `focaltech,ts` | 20 MHz | 1080 × 2424 | `google,gs-staea` |
+| Komodo | `synaptics,tcm-spi` | 10 MHz | 1344 × 2992 | `google,gs-km4` |
+
+The clock values are limits from the reference trees. The ADB check cannot establish live SPI clock rates, GPIO polarity, register values or XNU driver support. The reported DTBO index is an array position. Only the [factory comparison](unixnu.md#factory-archive) checks the selected overlay against the matching archive. A build ID match alone does not verify a firmware image.
+
 ## Protocol references
 
 - Google's [S5400 PCIe source](https://android.googlesource.com/kernel/google-modules/radio/samsung/s5400/+/refs/tags/android-16.0.0_r0.10/s51xx_pcie.c) uses a broad Samsung PCI match. The test ID 0x1234 is synthetic.
