@@ -1,0 +1,146 @@
+"""Build and exercise a RAM-only ARM64 DTB reader under QEMU's GDB stub."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import threading
+
+if __package__:
+    from . import boot_layout, dxe, inventory, xnu_virt
+else:
+    import boot_layout
+    import dxe
+    import inventory
+    import xnu_virt
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "boot/entry"
+UEFI = ROOT / "boot/uefi"
+OUT = ROOT / "build/first-entry"
+
+
+def build(core):
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != dxe.BASECORE:
+        raise ValueError("expected pinned Mu Basecore")
+    OUT.mkdir(parents=True, exist_ok=True)
+    inc = core / "MdePkg/Include"
+    fdt = core / "MdePkg/Library/BaseFdtLib"
+    dtc = fdt / "libfdt/libfdt"
+    target = [os.environ.get("CLANG", "clang"), "--target=aarch64-none-elf"]
+    flags = ["-std=c11", "-ffreestanding", "-fpie", "-fvisibility=hidden", "-fshort-wchar",
+             "-ffunction-sections", "-fdata-sections", "-fno-stack-protector", "-mstrict-align",
+             "-mgeneral-regs-only", "-Os", "-I", inc, "-I", inc / "AArch64", "-I", fdt,
+             "-I", dtc, "-I", UEFI, "-I", UEFI / "StallionPkg", "-include", "Uefi.h",
+             "-DMDEPKG_NDEBUG"]
+    objects = ["start.o"]
+    subprocess.run([*target, "-c", SRC / "Entry.S", "-o", objects[0]], cwd=OUT, check=True)
+    for source in (SRC / "Entry.c", UEFI / "boot_fdt.c", UEFI / "StallionPkg/Review.c",
+                   fdt / "LibFdtWrapper.c", dtc / "fdt.c", dtc / "fdt_check.c", dtc / "fdt_ro.c"):
+        warnings = [] if core in source.parents else ["-Wall", "-Wextra", "-Werror"]
+        obj = source.stem + ".o"
+        subprocess.run([*target, *flags, *warnings, "-c", source, "-o", obj], cwd=OUT, check=True)
+        objects.append(obj)
+    subprocess.run([os.environ.get("LLD", "ld.lld"), "--gc-sections", "-T", SRC / "Entry.ld",
+                    *objects, "-o", "entry.elf"], cwd=OUT, check=True)
+    subprocess.run([os.environ.get("OBJCOPY", "llvm-objcopy"), "-O", "binary", "entry.elf",
+                    "entry.Image"], cwd=OUT, check=True)
+    raw = (OUT / "entry.Image").read_bytes()
+    if boot_layout.arm64(raw)["memory_bytes"] != len(raw) or raw[-16384:] != bytes(16384):
+        raise ValueError("invalid ARM64 image or stack")
+    print(f"entry.Image {len(raw)} bytes SHA-256 {hashlib.sha256(raw).hexdigest()}")
+
+
+def exercise(image, parked, dt, base, el2, expected, *, pointer=None, extra=0, linux=False):
+    # The VM sees the raw image at two different placements. Set x0 before
+    # executing its first instruction, exactly as a Linux loader would.
+    machine = "virt,virtualization=on" if el2 else "virt"
+    tree = 0x48000000
+    arg = tree if pointer is None else pointer
+    cmd = ["qemu-system-aarch64", "-machine", machine, "-cpu", "cortex-a72", "-m", "512M",
+           "-nodefaults", "-display", "none", "-monitor", "none", "-serial", "none",
+           "-S", "-gdb", "stdio"]
+    if linux:
+        cmd.extend(["-kernel", image])
+        if dt:
+            cmd.extend(["-dtb", dt])
+    else:
+        cmd.extend(["-device", f"loader,file={image},addr={base:#x},cpu-num=0,force-raw=on",
+                    "-device", f"loader,file={dt},addr={tree:#x},force-raw=on"])
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
+        watchdog = threading.Timer(6, vm.kill)
+        watchdog.start()
+        try:
+            def ask(command):
+                return xnu_virt.packet(vm, command)
+
+            if not ask("?").startswith(("T05", "S05")):
+                raise RuntimeError("QEMU failed to stop")
+            if not linux:
+                regs = bytearray.fromhex(ask("g"))
+                struct.pack_into("<4Q", regs, 0, arg, extra, 0, 0)
+                if ask("G" + regs.hex()) != "OK":
+                    raise RuntimeError("could not set test registers")
+            if ask(f"Z1,{base + parked:x},4") != "OK":
+                raise RuntimeError("failed to initialize entry diagnostic")
+            reason = ask("c")
+            result = struct.unpack_from("<33QI", bytes.fromhex(ask("g")))
+            if (not reason.startswith(("T05", "S05")) or result[32] != base + parked or
+                    result[19:22] != (arg, 8 if el2 else 4, expected) or result[33] & 0x3c0 != 0x3c0):
+                raise RuntimeError(f"unexpected stop at {result[32]:#x}, registers {result[19:22]}")
+            if expected != 0x100 and result[31] != base + image.stat().st_size:
+                raise RuntimeError("stack did not return to the image boundary")
+        finally:
+            watchdog.cancel()
+            vm.kill()
+    print(f"EL{2 if el2 else 1} base={base:#x} x0={arg:#x} findings={expected:#x}")
+
+
+def test(inputs, library, stock):
+    prefix, ident, sha = inventory.TARGETS["stallion"]
+    base = inventory.checked(inputs / (prefix + "-zumapro-a1-ipop.dtb"), inventory.BASE)
+    table = inventory.checked(inputs / (prefix + "-dtbo.img"), sha)
+    tree = inventory.Tree(library, base, inventory.select_overlay(table, ident))
+    syms = subprocess.check_output(["llvm-nm", OUT / "entry.elf"], text=True).splitlines()
+    parked, = [int(s.split()[0], 16) for s in syms if s.endswith(" T parked")]
+    with tempfile.TemporaryDirectory(dir=OUT) as folder:
+        dt = Path(folder) / "input.dtb"
+        image = OUT / "entry.Image"
+        dt.write_bytes(bytes(tree.buf))
+        for el2 in (False, True):
+            exercise(image, parked, None, 0x40200000, el2, 2, linux=True)
+            for address in (0x40200000, 0x50000000):
+                exercise(image, parked, dt, address, el2, 0xe0)
+        for pointer in (0, 0x48000001, 0x40200000):
+            exercise(image, parked, dt, 0x40200000, False, 0x100, pointer=pointer)
+        exercise(image, parked, dt, 0x40200000, False, 0x100, extra=1)
+        dt.write_bytes(bytes(tree.buf).replace(b"ZUMA PRO STALLION", b"ZUMA PRO XXXXXXXX"))
+        exercise(image, parked, dt, 0x40200000, False, 2)
+        dt.write_bytes(bytes(64))
+        exercise(image, parked, dt, 0x40200000, False, 0x100)
+        hashes = []
+        if stock:
+            for i in range(4):
+                dt.write_bytes((stock / f"mp-{i}.dtb").read_bytes())
+                hashes.append(hashlib.sha256(dt.read_bytes()).hexdigest())
+                exercise(image, parked, dt, 0x40200000, False, 0xe0)
+                exercise(image, parked, dt, 0x50000000, True, 0xe0)
+                for el2 in (False, True):
+                    exercise(image, parked, dt, 0x40200000, el2, 0xe0, linux=True)
+    result = dict(sha256=hashlib.sha256(image.read_bytes()).hexdigest(), parked=parked,
+                  qemu_cases=28 if stock else 12, stock_inputs=hashes)
+    (OUT / "entry.json").write_text(json.dumps(result, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--edk2", type=Path, required=True)
+    cli.add_argument("--inputs", type=Path, required=True)
+    cli.add_argument("--libfdt", default="libfdt.so.1")
+    cli.add_argument("--stock", type=Path, help="also test four local merged Android 17 trees")
+    args = cli.parse_args()
+    build(args.edk2.resolve())
+    test(args.inputs, args.libfdt, args.stock)

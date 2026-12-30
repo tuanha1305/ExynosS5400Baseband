@@ -26,7 +26,10 @@ def unpack_legacy(data, limit=64 << 20):
         pos += 4
         if not size or size > len(data) - pos or len(output) >= limit:
             raise ValueError("bad LZ4 block size")
-        block = lz4.block.decompress(data[pos:pos + size], uncompressed_size=min(8 << 20, limit - len(output)))
+        try:
+            block = lz4.block.decompress(data[pos:pos + size], uncompressed_size=min(8 << 20, limit - len(output)))
+        except lz4.block.LZ4BlockError as exc:
+            raise ValueError("invalid or oversized LZ4 block") from exc
         if not block:
             raise ValueError("empty LZ4 block")
         output.extend(block)

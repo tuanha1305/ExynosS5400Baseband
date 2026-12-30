@@ -1,0 +1,72 @@
+// AArch64 Linux Image contract. Statically linked, relocatable, no fixed PA.
+.section .text.entry, "ax"
+.global _start
+_start:
+    b run
+    .long 0
+    .quad 0
+    .quad image_size
+    .quad 10
+    .quad 0, 0, 0
+    .ascii "ARM\x64"
+    .long 0
+
+run:
+    msr daifset, #15
+    mov x19, x0
+    mrs x20, CurrentEL
+    mov x21, #0x100
+    cmp x20, #4
+    b.eq el1
+    cmp x20, #8
+    b.ne parked
+    mrs x4, sctlr_el2
+    b check
+el1:
+    mrs x4, sctlr_el1
+check:
+    tbnz x4, #0, parked
+    orr x4, x1, x2
+    orr x4, x4, x3
+    cbnz x4, parked
+    cbz x0, parked
+    tst x0, #7
+    b.ne parked
+    adr x5, _start
+    tst x5, #0x1fffff
+    b.ne parked
+    adr x6, image_end
+    // x0 is a bootloader-supplied, accessible FDT according to the ABI.
+    adds x7, x0, #40
+    b.cs parked
+    cmp x7, x5
+    b.ls header
+    cmp x0, x6
+    b.lo parked
+header:
+    ldr w4, [x0]
+    mov w7, #0x0dd0
+    movk w7, #0xedfe, lsl #16
+    cmp w4, w7
+    b.ne parked
+    ldr w1, [x0, #4]
+    rev w1, w1
+    cmp w1, #40
+    b.lo parked
+    cmp w1, #0x200, lsl #12
+    b.hi parked
+    adds x7, x0, x1
+    b.cs parked
+    cmp x7, x5
+    b.ls inspect
+    cmp x0, x6
+    b.lo parked
+inspect:
+    mov sp, x6
+    bl inspect_tree
+    mov w21, w0
+.global parked
+parked:
+    dsb sy
+1:  wfe
+    b 1b

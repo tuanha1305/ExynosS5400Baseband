@@ -49,7 +49,7 @@ static int ranges(const void *dt, int parent, int node, struct boot_range *dest,
 
 static int read_reserved(const void *dt, struct boot_fdt *out)
 {
-    static const char *const names[] = {"abl", "pkvm_guest_firmware", "sec_dram", "sec_pt"};
+    static const char names[][24] = {"abl", "pkvm_guest_firmware", "sec_dram", "sec_pt"};
     int parent = fdt_path_offset(dt, "/reserved-memory");
     if (parent == -FDT_ERR_NOTFOUND)
         return 0;
