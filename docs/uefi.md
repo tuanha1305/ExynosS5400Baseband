@@ -218,6 +218,32 @@ qemu-system-aarch64 -machine virt,gic-version=2 -cpu cortex-a72 -m 512M \
 
 The VM stays on the test card until closed. This RELEASE fixture implements a fixed boot policy and only a subset of UEFI architectural protocols. It has no persistent boot variables, physical storage integration or full platform boot manager. The application returns with Boot Services active. It does not start XNU. Keep all generated images on the host.
 
+## Exit Boot Services and check the ARM64 handoff
+
+Use the pinned Mu checkouts and tools from the BDS test above, with Python 3.10+ on x86-64 Linux. The build also runs a [native descriptor test](../tests/loader_map.c) against Mu's X64 headers. Select this mode separately from `--bds`.
+
+```sh
+python3 tools/bootshim.py --mu .work/mu-stallion --edk2 .work/mu-core --loader
+```
+
+The [EFI loader](../tests/dxe/Loader.c) boots from the FAT disk and runs the application checks. The VM has 1280 MiB of RAM starting at `0x40000000`. SEC checks the DTB reservations and assigns the last 256 MiB, from `0x80000000` up to but excluding `0x90000000`, to an identity-mapped, writable, execute-never handoff region. These addresses apply only to QEMU.
+
+1. The build embeds the synthetic ARM64 `boot_args` and Stallion Apple Device Tree (ADT) from [the existing guest generator](../tools/handoff.py). The loader allocates space for the EFI memory map and walks it using the reported descriptor stride. It requires a single non-runtime `EfiLoaderData` owner for each of the handoff region and the map buffer before copying the data.
+2. Normally the loader uses the latest map key immediately. On `loader-retry.img`, the presence of `STALE.KEY` triggers an extra page allocation to invalidate the first key. The test requires a rejected key and a fresh map at both EL1 and EL2. The loader allows three exit attempts in total.
+3. After `ExitBootServices()` succeeds, the loader checks that the exit event fired once and the Boot Services pointer was cleared. It masks interrupts, sets SP to `0x80400000` and branches to a local probe with the physical address of the 0x480-byte argument block (`0x80010000`) in x0. The VM passes private map state in x1.
+4. The probe checks the stack, IRQ mask, final map and argument fields. It converts the ADT pointer `0xffffff8000020000` to `0x80020000` by arithmetic and checks every tree byte. It draws **UEFI EXIT** and **HANDOFF TEST** directly into the framebuffer, writes `Post-exit handoff verified` to the serial console and parks. The harness checks the live scanout through QMP.
+
+The probe retains the incoming exception level and identity mapping. It does not install high virtual mappings or load or start XNU. Keep the generated files in `build/bootshim/` on the host. Inspect `loader-el1.png`, `loader-el2.png`, the build log `loader.log` and the standalone application `loader/BOOTAA64.EFI`. To replay the normal case interactively, run the following.
+
+```sh
+qemu-system-aarch64 -machine virt,gic-version=2 -cpu cortex-a72 -m 1280M \
+    -nodefaults -display gtk -serial stdio -device ramfb -no-reboot \
+    -kernel build/bootshim/loader.Image -dtb build/bootshim/panel.dtb \
+    -device loader,file=build/bootshim/loader-boot.img,addr=0x4e000000,force-raw=on
+```
+
+Replace `loader-boot.img` with `loader-retry.img` to see `Refreshing stale map key` before exit. Add `,virtualization=on` to the machine options for EL2.
+
 ## Exercise the VM
 
 On Ubuntu with `qemu-system-arm` and `qemu-efi-aarch64` installed, build with `--mu` above and run `sh tests/uefi.sh`. The script stages both applications separately in a temporary read-only virtual ESP. It expects the defaults from QEMU 8.2 and Ubuntu AAVMF 2024.02. Set `AAVMF` to override the firmware path.

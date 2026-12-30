@@ -82,17 +82,47 @@ static const UINT8 font[91][7] = {
     ['Z']={31,1,2,4,8,16,31}, ['/']={1,1,2,4,8,16,16}
 };
 
-static void label(UINTN x, UINTN y, UINTN size, const char *s, UINT32 color)
+#ifdef STALLION_QEMU_LOADER
+// The framebuffer remains mapped after exit. Never call GOP from this path.
+static void raw_fill(UINTN x, UINTN y, UINTN w, UINTN h, UINT32 color)
+{
+    for (UINTN j = 0; j < h; ++j) {
+        volatile UINT32 *row = (volatile UINT32 *)(UINTN)(VIRT_FB + (y + j) * VIRT_PITCH);
+        for (UINTN i = 0; i < w; ++i) row[x + i] = color;
+    }
+}
+#endif
+
+typedef void (*Paint)(UINTN, UINTN, UINTN, UINTN, UINT32);
+
+static void text_pixels(Paint paint, UINTN x, UINTN y, UINTN size, const char *s, UINT32 color)
 {
     while (*s) {
         const UINT8 *rows = font[(UINT8)*s++];
         for (UINTN j = 0; j < 7; ++j)
             for (UINTN i = 0; i < 5; ++i)
                 if (rows[j] & (16 >> i))
-                    fill(x + size * i, y + size * j, size, size, color);
+                    paint(x + size * i, y + size * j, size, size, color);
         x += size * 6;
     }
 }
+
+static void label(UINTN x, UINTN y, UINTN size, const char *s, UINT32 color)
+{
+    text_pixels(fill, x, y, size, s, color);
+}
+
+#ifdef STALLION_QEMU_LOADER
+void ShowHandoff(void)
+{
+    raw_fill(84, 1300, 912, 260, ink);
+    text_pixels(raw_fill, 169, 1320, 14, "UEFI EXIT", white);
+    text_pixels(raw_fill, 327, 1480, 6, "HANDOFF TEST", mint);
+    raw_fill(152, 1498, 144, 6, mint);
+    raw_fill(784, 1498, 144, 6, mint);
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+#endif
 
 static void dial(void)
 {

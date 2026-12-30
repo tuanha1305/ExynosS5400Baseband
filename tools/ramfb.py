@@ -8,7 +8,7 @@ import time
 READY = "GOP 1080x2424 pitch 4352 verified"
 
 
-def check_screen(ppm, el2, application=False):
+def check_screen(ppm, el2, application=False, exited=False):
     header = b"P6\n1080 2424\n255\n"
     if not ppm.startswith(header) or len(ppm) != len(header) + 1080 * 2424 * 3:
         raise ValueError("unexpected QEMU screen dimensions or format")
@@ -20,7 +20,11 @@ def check_screen(ppm, el2, application=False):
             raise ValueError(f"unexpected scanout pixel at {x},{y}")
 
     check(88, 120, "61efd0")       # header
-    if application:
+    if exited:
+        check(180, 1324, "eaf5ff")  # UEFI EXIT written after ExitBootServices
+        check(927, 1503, "61efd0")  # end of the direct scanout indicator
+        check(927, 1504, "09131f")
+    elif application:
         check(180, 1324, "09131f")  # no driver title
         check(258, 1324, "eaf5ff")  # EFI APP
     check(976, 1734, "eaf5ff")    # EL digit
@@ -31,7 +35,7 @@ def check_screen(ppm, el2, application=False):
         check(235 + 152 * i, 2283, color)
 
 
-def capture(cmd, out, el2, *, ready=READY, application=False):
+def capture(cmd, out, el2, *, ready=READY, guest="platform"):
     """Use a private QMP pipe and a fresh output directory on every boot."""
     with tempfile.TemporaryDirectory(dir=out) as folder:
         serial = Path(folder) / "serial"
@@ -59,8 +63,8 @@ def capture(cmd, out, el2, *, ready=READY, application=False):
         replies = [json.loads(line) for line in responses.splitlines()]
         if vm.returncode or sum("return" in reply for reply in replies) != len(commands):
             raise RuntimeError(f"QMP capture failed: {replies}")
-        check_screen((Path(folder) / "screen.ppm").read_bytes(), el2, application)
-        prefix = "bds" if application else "platform"
-        name = f"{prefix}-el{2 if el2 else 1}.png"
+        check_screen((Path(folder) / "screen.ppm").read_bytes(), el2,
+                     application=guest == "bds", exited=guest == "loader")
+        name = f"{guest}-el{2 if el2 else 1}.png"
         (Path(folder) / "screen.png").replace(out / name)
         return serial.read_bytes()

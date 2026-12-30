@@ -1,9 +1,24 @@
 """Synthetic CLANGPDB section layout. No firmware files required."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from struct import pack_into, unpack_from
 from uuid import UUID
 import unittest
 
-from tools import dxe
+from tools import dxe, handoff
+
+
+class LoaderTest(unittest.TestCase):
+    def test_staged_virt_handoff(self):
+        self.assertEqual(dxe.ram_size("bds"), 512 << 20)
+        self.assertEqual(0x40000000 + dxe.ram_size("loader"), handoff.VIRT.physical + handoff.VIRT.size)
+        with TemporaryDirectory() as temp:
+            dxe.stage_handoff(Path(temp))
+            header = (Path(temp) / "LoaderData.h").read_text(encoding="ascii")
+        args, tree = handoff.prepare(handoff.VIRT, guest=True)
+        for name, expected in (("loader_args", args), ("loader_tree", tree)):
+            data = header.split(name + "[] = {", 1)[1].split("}", 1)[0]
+            self.assertEqual(bytes(int(n) for n in data.split(",") if n.strip()), expected)
 
 
 class DxeLayoutTest(unittest.TestCase):

@@ -94,7 +94,7 @@ def build(mu, core, guest="capture"):
     c += [*stack, "-include", "PiPei.h", "-DMDEPKG_NDEBUG", "-I", sec.parent, "-I", pkg / "Include",
           "-I", mmu, "-D_PCD_VALUE_PcdSerialRegisterBase=0x09000000",
           "-D_PCD_VALUE_PcdStallionHeapBase=0x44000000", f"-D_PCD_VALUE_PcdStallionHeapSize={dxe.heap_size(guest):#x}",
-          "-DSTALLION_DTB_START=0x40000000", "-DSTALLION_DTB_END=0x60000000",
+          "-DSTALLION_DTB_START=0x40000000", f"-DSTALLION_DTB_END={0x40000000 + dxe.ram_size(guest):#x}",
           "-D_PCD_VALUE_PcdFdBaseAddress=0x42000000", "-D_PCD_VALUE_PcdFdSize=0x100000",
           "-D_PCD_VALUE_PcdSystemMemoryBase=0x40000000", "-D_PCD_GET_MODE_8_PcdPrePiCpuIoSize=16",
           "-D_PCD_GET_MODE_BOOL_PcdPrePiProduceMemoryTypeInformationHob=0"]
@@ -112,10 +112,15 @@ def build(mu, core, guest="capture"):
     check_map_config(coff, memory_map)
     # Normally supplied by EDK II AutoGen for the MMU library constructor.
     (OUT / "MmuAutoGen.h").write_text("extern EFI_GUID gArmMmuReplaceLiveTranslationEntryFuncGuid;\n")
+    if guest == "loader":
+        run(CC, "-std=c11", "-fshort-wchar", "-I", inc, "-I", inc / "X64",
+            ROOT / "tests/loader_map.c", "-o", "check-map")
+        run("./check-map")
+        print("Loader: padded descriptors and ownership checks passed")
     if with_dxe:
         payload, defines, data_start, offset = dxe.build(core, OUT, guest)
         c.extend(defines)
-        if guest in ("platform", "bds"):
+        if guest in dxe.DISPLAY_MODES:
             c.extend(["-I", ROOT / "tests/dxe"])
     objects = []
     for src in (sec / "Helper.S", platform / "PlatformHelper.S", arm / "ArmLibSupport.S",
@@ -182,22 +187,23 @@ SECTIONS {
 
 
 def exercise(name, image, dtb, expected, el2=False, display=True, disk="boot"):
-    devices = image in ("platform", "bds")
+    devices = image in dxe.DISPLAY_MODES
     machine = "virt,virtualization=on" if el2 else "virt"
     if devices:
         machine += ",gic-version=2"
-    cmd = ["qemu-system-aarch64", "-machine", machine, "-cpu", "cortex-a72", "-m", "512M",
+    cmd = ["qemu-system-aarch64", "-machine", machine, "-cpu", "cortex-a72", "-m",
+           f"{dxe.ram_size(image) >> 20}M",
            "-nodefaults", "-display", "none", "-serial", "stdio", "-no-reboot",
            "-kernel", image + ".Image"]
     if dtb:
         cmd += ["-dtb", dtb]
-    if image == "bds":
-        cmd += bds.loader(disk)
+    if image in dxe.DISK_MODES:
+        cmd += bds.loader(disk, image)
     if devices and display:
         cmd += ["-device", "ramfb"]
     if devices and display and dtb == "panel.dtb" and disk == "boot":
-        ready = bds.RETURNED if image == "bds" else ramfb.READY
-        output = ramfb.capture(cmd, OUT, el2, ready=ready, application=image == "bds")
+        ready = {"bds": bds.RETURNED, "loader": bds.HANDOFF}.get(image, ramfb.READY)
+        output = ramfb.capture(cmd, OUT, el2, ready=ready, guest=image)
     else:
         # The diagnostic spins at its last checkpoint. Bound every VM invocation.
         try:
@@ -210,13 +216,13 @@ def exercise(name, image, dtb, expected, el2=False, display=True, disk="boot"):
     if expected[-1] == "FDT HOB captured":
         expected.insert(1, "MMU active, mappings and RAM verified")
         expected.insert(2, "PEIM rejected out-of-bank heap")
-        if image in ("dxe", "fv", "platform", "bds"):
+        if image in ("dxe", *dxe.VOLUME_MODES):
             panel = "no panel" if "no simple-framebuffer" in expected else "panel"
             expected += ["DXE Core late init", f"DXE HOB {panel}", "DXE Boot Services verified"]
             if image == "fv":
                 expected += ["FV provider installed", f"FV consumer {panel}", "DXE dispatch verified"]
-            elif image == "bds":
-                expected += bds.trace(disk, display, ramfb.READY)
+            elif image in dxe.DISK_MODES:
+                expected += bds.trace(disk, display, ramfb.READY, image)
             elif image == "platform":
                 if display:
                     expected += ["Platform driver ready", "CPU interrupts enabled",
@@ -254,6 +260,7 @@ def main():
     parser.add_argument("--fv", action="store_true", help="dispatch two DXE drivers from a QEMU firmware volume")
     parser.add_argument("--platform", action="store_true", help="run the ARM CPU, GIC, timer and QEMU ramfb GOP")
     parser.add_argument("--bds", action="store_true", help="boot a separate BOOTAA64.EFI from a QEMU FAT disk")
+    parser.add_argument("--loader", action="store_true", help="exit Boot Services and verify the ARM64 handoff")
     args = parser.parse_args()
     guest = "capture"
     if args.dxe:
@@ -264,6 +271,8 @@ def main():
         guest = "platform"
     if args.bds:
         guest = "bds"
+    if args.loader:
+        guest = "loader"
     OUT.mkdir(parents=True, exist_ok=True)
     if args.inputs:
         check_reference(args.edk2.resolve(), args.inputs, args.libfdt)
@@ -283,7 +292,7 @@ def main():
                             /memreserve/ 0x44000000 0x1000;"""))):
         (OUT / (name + ".dts")).write_text(text)
         run("dtc", "-q", "-I", "dts", "-O", "dtb", "-o", name + ".dtb", name + ".dts")
-    memory = ["ram 40000000+20000000"]
+    memory = [f"ram 40000000+{dxe.ram_size(guest):x}"]
     reservations = ["abl 51000000+1000", "pkvm 52000000+2000", "sec_dram 53000000+3000",
                     "sec_pt 54000000+4000"]
     display = ["fb 55000000+b00000", "x8r8g8b8 width=438 height=978 stride=1100", "FDT HOB captured"]
@@ -293,21 +302,27 @@ def main():
     exercise("EL1", guest, "panel.dtb", memory + reservations + display)
     exercise("EL2", guest, "panel.dtb", memory + reservations + display, el2=True)
     exercise("disabled display", guest, "disabled.dtb", memory + reservations + absent)
-    if guest in ("platform", "bds"):
+    if guest in dxe.DISPLAY_MODES:
         exercise("missing ramfb", guest, "panel.dtb", memory + reservations + display, display=False)
-    if guest == "bds":
+    if guest == "loader":
+        for el2 in (False, True):
+            exercise("stale key EL2" if el2 else "stale key EL1", guest, "panel.dtb",
+                     memory + reservations + display, el2=el2, disk="retry")
+    if guest in dxe.DISK_MODES:
         for disk in bds.ERRORS:
             exercise(f"BDS {disk}", guest, "panel.dtb", memory + reservations + display, disk=disk)
     for name in ("short", "pitch", "missing"):
         exercise(name, guest, name + ".dtb", ["FDT rejected"])
     if guest != "capture":
         regions = [("code", dxe.BASE), ("data", data_start)]
-        if guest in ("fv", "platform", "bds"):
+        if guest in dxe.VOLUME_MODES:
             regions.append(("volume", dxe.FV_BASE))
-        if guest in ("platform", "bds"):
+        if guest in dxe.DISPLAY_MODES:
             regions.append(("ramfb", 0x4c000000))
-        if guest == "bds":
+        if guest in dxe.DISK_MODES:
             regions.append(("FAT", bds.ADDRESS))
+        if guest == "loader":
+            regions.append(("handoff", 0x80010000))
         for label, address in regions:
             tree = template.replace("0x53000000", hex(address))
             dtb = f"dxe-{label}.dtb"

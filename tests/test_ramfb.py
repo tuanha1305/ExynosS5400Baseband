@@ -34,6 +34,16 @@ class RamfbTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "180,1324"):
             ramfb.check_screen(self.ppm, False, application=True)
 
+    def test_post_exit_indicator(self):
+        self.pixel(180, 1324, "eaf5ff")
+        with self.assertRaisesRegex(ValueError, "927,1503"):
+            ramfb.check_screen(self.ppm, False, exited=True)
+        self.pixel(927, 1503, "61efd0")
+        ramfb.check_screen(self.ppm, False, exited=True)
+        self.pixel(927, 1504, "61efd0")
+        with self.assertRaisesRegex(ValueError, "927,1504"):
+            ramfb.check_screen(self.ppm, False, exited=True)
+
     def test_reject_truncation_and_wrong_resolution(self):
         with self.assertRaises(ValueError):
             ramfb.check_screen(self.ppm[:-1], False)

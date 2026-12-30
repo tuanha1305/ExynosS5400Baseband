@@ -49,7 +49,7 @@ static void check_dxe(VOID *context)
     if (!hob || GET_GUID_HOB_DATA_SIZE(hob) != sizeof(struct boot_fdt))
         stop("DXE missing snapshot\n");
     const struct boot_fdt *s = GET_GUID_HOB_DATA(hob);
-    if (s->count != 1 || s->memory[0].base != 0x40000000 || s->memory[0].size != 0x20000000)
+    if (s->count != 1 || s->memory[0].base != 0x40000000 || s->memory[0].size != VM_RAM_SIZE)
         stop("DXE invalid RAM\n");
     if (s->framebuffer.size) {
         if (s->framebuffer.base != 0x55000000 || s->framebuffer.size != 0xb00000 ||

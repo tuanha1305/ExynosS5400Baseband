@@ -72,6 +72,11 @@ static EFI_MEMORY_REGION_DESCRIPTOR regions[] = {
     {"FAT disk", VIRT_DISK, VIRT_DISK_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP_XN, Reserv,
      ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
 #endif
+#ifdef STALLION_QEMU_LOADER
+    // Identity-mapped data only. The VM owns this entire diagnostic window.
+    {"Handoff", VIRT_WINDOW, VIRT_WINDOW_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP, EfiLoaderData,
+     ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
+#endif
     // GCD requires tested RAM without the EXECUTION_PROTECTED resource bit
     // for its initial allocator. Keep XP in the actual translation tables.
     {"DXE Heap", HEAP_BASE, HEAP_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,

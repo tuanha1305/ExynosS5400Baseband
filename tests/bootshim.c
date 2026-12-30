@@ -310,6 +310,12 @@ static void enter_dxe(void)
     verify_page(VIRT_DISK, TRUE, FALSE);
     verify_page(VIRT_DISK + VIRT_DISK_SIZE - EFI_PAGE_SIZE, TRUE, FALSE);
     verify_xn(VIRT_DISK, TRUE);
+#ifdef STALLION_QEMU_LOADER
+    verify_page(VIRT_WINDOW, TRUE, TRUE);
+    verify_page(VIRT_WINDOW + VIRT_WINDOW_SIZE - EFI_PAGE_SIZE, TRUE, TRUE);
+    verify_xn(VIRT_WINDOW, TRUE);
+    verify_page(VIRT_WINDOW - EFI_PAGE_SIZE, FALSE, FALSE);
+#endif
 #endif
 #endif
     BuildFvHob(FV_BASE, FV_SIZE);
@@ -339,11 +345,11 @@ void StallionSecResult(EFI_STATUS status)
         CpuDeadLoop();
     verify_mmu(s);
     // Re-enter the real PEIM with a heap outside the published RAM bank.
-    if (MemoryPeim(0x60000000, LENGTH) != EFI_ACCESS_DENIED ||
+    if (MemoryPeim(STALLION_DTB_END, LENGTH) != EFI_ACCESS_DENIED ||
         stallion_range_in_ram(s, HEAP + 1, LENGTH) ||
         stallion_range_in_ram(s, HEAP, 0) ||
         stallion_range_in_ram(s, MAX_UINT64 - 4095, 4096) ||
-        stallion_range_in_ram(s, 0x60000000, LENGTH))
+        stallion_range_in_ram(s, STALLION_DTB_END, LENGTH))
         CpuDeadLoop();
     puts_uart("PEIM rejected out-of-bank heap\n");
     dump_snapshot(s);

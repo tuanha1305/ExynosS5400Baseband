@@ -22,6 +22,23 @@ class BootPolicyTest(unittest.TestCase):
         self.assertLess(trace.index("BDS FAT mounted"), trace.index("EFI application entered from FAT"))
         self.assertEqual(trace[-2:], [ramfb.READY, bds.RETURNED])
 
+    def test_loader_retries_before_handoff(self):
+        with self.assertRaises(ValueError):
+            bds.loader("retry")
+        self.assertIn("loader-retry.img", bds.loader("retry", "loader")[1])
+        trace = bds.trace("retry", True, ramfb.READY, "loader")
+        self.assertEqual(trace[-5:], ["Loader memory map verified", "Refreshing stale map key",
+                                      "ExitBootServices complete", "ARM64 boot_args and Stallion ADT verified",
+                                      bds.HANDOFF])
+        self.assertNotIn(bds.RETURNED, trace)
+        self.assertNotIn("Refreshing stale map key", bds.trace("boot", True, ramfb.READY, "loader"))
+
+    def test_failed_loader_never_exits_boot_services(self):
+        for disk in ("absent", "missing", "invalid", "driver", "boot"):
+            trace = bds.trace(disk, disk != "boot", ramfb.READY, "loader")
+            self.assertNotIn("ExitBootServices complete", trace)
+            self.assertNotIn(bds.HANDOFF, trace)
+
     def test_failed_boot_must_not_enter_app(self):
         for disk in ("absent", "missing", "invalid", "driver", "boot"):
             trace = bds.trace(disk, disk != "boot", ramfb.READY)

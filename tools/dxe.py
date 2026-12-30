@@ -30,16 +30,37 @@ STORAGE_DRIVERS = (
 )
 BDS_DRIVERS = ("Probe/Bds.inf", *PLATFORM_DRIVERS[1:], *STORAGE_DRIVERS)
 BDS_FV_SIZE = 0x30000
+DISK_MODES = ("bds", "loader")
+DISPLAY_MODES = ("platform", *DISK_MODES)
+VOLUME_MODES = ("fv", *DISPLAY_MODES)
+
+
+def ram_size(guest):
+    return 0x50000000 if guest == "loader" else 0x20000000
+
+
+def stage_handoff(probe):
+    if __package__:
+        from . import handoff
+    else:
+        import handoff
+    args, tree = handoff.prepare(handoff.VIRT, guest=True)
+    with (probe / "LoaderData.h").open("w", encoding="ascii") as out:
+        for name, data in (("loader_args", args), ("loader_tree", tree)):
+            out.write(f"static const UINT8 {name}[] = {{\n")
+            for i in range(0, len(data), 32):
+                out.write(",".join(map(str, data[i:i + 32])) + ",\n")
+            out.write("};\n")
 
 
 def heap_size(guest):
     # The FAT12 data cache alone takes 512 KiB in the pinned Mu driver.
-    return 0x180000 if guest == "bds" else 0x100000
+    return 0x180000 if guest in DISK_MODES else 0x100000
 
 
 def compile_core(core, out, guest):
-    fv = guest in ("fv", "platform", "bds")
-    devices = guest in ("platform", "bds")
+    fv = guest in VOLUME_MODES
+    devices = guest in DISPLAY_MODES
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != BASECORE:
         raise ValueError(f"DXE requires mu_basecore {BASECORE}")
     work = out / (f"workspace-{guest}" if fv else "workspace")
@@ -49,14 +70,17 @@ def compile_core(core, out, guest):
     for src in ("tests/dxe/Probe.inf", "tests/dxe/Probe.c", "boot/uefi/boot_fdt.h"):
         shutil.copy(ROOT / src, probe)
     drivers = PLATFORM_DRIVERS if devices else FV_DRIVERS
-    if guest == "bds":
+    if guest in DISK_MODES:
         drivers = BDS_DRIVERS
     if fv:
         files = (("Platform.dsc.inc", "Screen.c", "Screen.inf", "Virt.h", "Ramfb.c", "Ramfb.inf")
                  if devices else ("Provider.inf", "Provider.c", "Consumer.inf", "Consumer.c",
                                   "Driver.h", "Probe.dec"))
-        if guest == "bds":
+        if guest in DISK_MODES:
             files += ("App.c", "App.inf", "Bds.c", "Bds.inf")
+        if guest == "loader":
+            files += ("Loader.c", "Loader.inf", "LoaderMap.h")
+            stage_handoff(probe)
         for name in (*files, "Permissions.inf", "Permissions.c", "Stallion.fdf"):
             shutil.copy(ROOT / "tests/dxe" / name, probe)
         (probe / "Drivers.fdf.inc").write_text("".join(f"INF {driver}\n" for driver in drivers))
@@ -65,9 +89,10 @@ def compile_core(core, out, guest):
     extra = """
       ArmMmuLib|UefiCpuPkg/Library/ArmMmuLib/ArmMmuBaseLib.inf
       PeCoffExtraActionLib|Probe/Permissions.inf""" if fv else ""
+    loader_flag = " -DSTALLION_QEMU_LOADER" if guest == "loader" else ""
     platform += f"""
 [BuildOptions]
-  RELEASE_CLANGPDB_AARCH64_CC_FLAGS = -DVM_HEAP_LIMIT={0x44000000 + heap_size(guest):#x}
+  RELEASE_CLANGPDB_AARCH64_CC_FLAGS = -DVM_HEAP_LIMIT={0x44000000 + heap_size(guest):#x} -DVM_RAM_SIZE={ram_size(guest):#x}{loader_flag}
 
 [Components]
   MdeModulePkg/Core/Dxe/DxeMain.inf {{
@@ -81,14 +106,14 @@ def compile_core(core, out, guest):
 """
     if fv:
         platform += "".join(f"  {driver}\n" for driver in drivers)
-    if guest == "bds":
-        platform += "  Probe/App.inf\n"
+    if guest in DISK_MODES:
+        platform += "  Probe/Loader.inf\n" if guest == "loader" else "  Probe/App.inf\n"
     if devices:
         platform += "!include Probe/Platform.dsc.inc\n"
     (work / "StallionDxe.dsc").write_text(platform)
     env = dict(os.environ, WORKSPACE=str(work), PACKAGES_PATH=str(core),
                EDK_TOOLS_PATH=str(core / "BaseTools"), PYTHON_COMMAND="python3")
-    size = BDS_FV_SIZE if guest == "bds" else FV_SIZE
+    size = BDS_FV_SIZE if guest in DISK_MODES else FV_SIZE
     options = ["-f", "Probe/Stallion.fdf", "-D", f"VM_FV_SIZE={size:#x}",
                "-D", f"VM_BLOCKS={size // 4096}"] if fv else []
     with (out / f"{guest}.log").open("w") as log:
@@ -197,7 +222,7 @@ def platform_files(binaries, drivers=PLATFORM_DRIVERS):
 
 
 def build(core, out, guest="dxe"):
-    if guest not in ("dxe", "fv", "platform", "bds"):
+    if guest not in ("dxe", *VOLUME_MODES):
         raise ValueError("unknown DXE test")
     artifacts = compile_core(core, out, guest)
     binaries = artifacts / "AARCH64"
@@ -205,16 +230,18 @@ def build(core, out, guest="dxe"):
     flags = ["-DSTALLION_QEMU_DXE", f"-DDXE_BASE={BASE:#x}", f"-DDXE_SIZE={len(image):#x}",
              f"-DDXE_DATA={BASE + data:#x}", f"-DDXE_ENTRY={BASE + entry:#x}"]
     offset = OFFSET
-    if guest in ("fv", "platform", "bds"):
+    if guest in VOLUME_MODES:
         volume = (artifacts / "FV/DRIVERS.Fv").read_bytes()
-        if guest in ("platform", "bds"):
-            if guest == "bds":
+        if guest in DISPLAY_MODES:
+            if guest in DISK_MODES:
                 check_files(volume, platform_files(binaries, BDS_DRIVERS), BDS_FV_SIZE)
                 if __package__:
                     from . import bds
                 else:
                     import bds
-                bds.build_disks(binaries, out)
+                bds.build_disks(binaries, out, guest)
+                if guest == "loader":
+                    flags.append("-DSTALLION_QEMU_LOADER")
                 flags.append("-DSTALLION_QEMU_BDS")
             else:
                 check_files(volume, platform_files(binaries))
