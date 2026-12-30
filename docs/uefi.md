@@ -42,6 +42,35 @@ Android denied reads of the [block size attribute](https://docs.kernel.org/6.1/a
 
 All 47 reservation names from the pinned MP tree were visible. Four additional nodes exposed `reg` and `no-map` filenames under `/proc/device-tree/reserved-memory`, namely `abl@f8800000`, `pkvm_guest_firmware`, `sec_dram` and `sec_pt`. Their full extents remain unknown. The generated checks leave those extents and dynamic pool locations unspecified. The tool does not set a firmware memory size PCD, expose the inferred intervals as allocatable RAM or reuse the caimito display address. A bootloader-provided map is still needed to resolve these reservations and the display buffer.
 
+## Preserve the bootloader DTB through SEC
+
+The [Linux AArch64 boot protocol](https://docs.kernel.org/arch/arm64/booting.html) passes the DTB physical address in `x0`. The pinned [Mu BootShim](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/BootShim/BootShim.S) leaves that register alone while copying the payload. The [SEC assembly](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Silicium/SiliciumPkg/Sec/AArch64/ModuleEntryPoint.S) reuses it for exception level selection, stack setup and finally the address of `SecEntry`. Upstream C takes no argument.
+
+[The test builder](../tools/bootshim.py) validates the two source digests and generates a modified assembly copy under `build/bootshim`. It saves the incoming pointer in `x19` before the first call, restores it to `x0` and calls C through `x16`. Both test images use the original BootShim, S5P9875 assembly hook, SEC exception setup and Mu ArmLib helpers. A flat diagnostic payload replaces the firmware volume. A [QEMU-only C entry](../tests/bootshim.c) checks the pointer against guest RAM and prints selected fields in hexadecimal. These images are only for QEMU virt.
+
+On Linux, start with the two pinned source checkouts above. Add Clang, LLD, llvm-objcopy, QEMU AArch64 and the device tree compiler. Set `CLANG`, `LLD` and `OBJCOPY` if they have versioned names.
+
+```sh
+git -C .work/mu-stallion sparse-checkout add BootShim Silicon/Silicium/SiliciumPkg/Sec Silicon/Samsung/S5P9875Pkg/Library/PlatformSecLib
+git -C .work/mu-core sparse-checkout add MdePkg/Library/ArmLib MdePkg/Library/BaseFdtLib
+git -C .work/mu-core submodule update --init --depth 1 MdePkg/Library/BaseFdtLib/libfdt
+python3 tools/bootshim.py --mu .work/mu-stallion --edk2 .work/mu-core
+```
+
+Add `--inputs .work` with the [pinned Stallion inputs](boards.md#reproduce) and host libfdt to run a native test before QEMU rewrites the memory node. The merged tree has one 2 GiB bank and no active simple framebuffer. The test adds three synthetic high banks to an in-memory copy and checks that all 64-bit addresses survive. The original files remain unchanged.
+
+| QEMU case | Observed C input or result |
+| --- | --- |
+| Unmodified SEC | `x0` equals the C entry address |
+| Generated SEC with the default virt DTB | 512 MiB guest RAM, no simple framebuffer |
+| Synthetic panel at EL1 and EL2 | Four named exclusions, 1080 ? 2424, 4352-byte pitch |
+| Disabled framebuffer | No active framebuffer |
+| Short allocation, short 32-bit pitch or missing `no-map` on a selected reservation | Rejected |
+
+The [reader](../boot/uefi/boot_fdt.c) uses libfdt to capture up to eight memory tuples, the four named exclusions above and an optional [simple framebuffer](https://github.com/torvalds/linux/blob/v6.1/Documentation/devicetree/bindings/display/simple-framebuffer.yaml) under `/chosen`. It records observations only. It neither constructs an allocation map nor assumes that the Pixel bootloader supplies a display node. Missing ranges have zero size.
+
+The test ends before the real `Sec.c`, memory initialization, DXE and GOP. Physical integration still requires a verified DTB window that survives firmware relocation and stack clearing, a check of the actual firmware entry path, and a handoff to the platform memory code before any display access. A matching stock archive alone cannot establish the runtime changes made by the bootloader.
+
 ## Exercise the VM
 
 On Ubuntu with `qemu-system-arm` and `qemu-efi-aarch64` installed, build with `--mu` above and run `sh tests/uefi.sh`. The script stages both applications separately in a temporary read-only virtual ESP. It expects the defaults from QEMU 8.2 and Ubuntu AAVMF 2024.02. Set `AAVMF` to override the firmware path.

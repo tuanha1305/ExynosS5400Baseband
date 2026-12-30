@@ -1,0 +1,37 @@
+/dts-v1/;
+
+// Synthetic QEMU addresses only.
+/ {
+    #address-cells = <2>;
+    #size-cells = <1>;
+    compatible = "linux,dummy-virt";
+
+    memory@40000000 {
+        device_type = "memory";
+        reg = <0 0x40000000 0x20000000>;
+    };
+
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <1>;
+        ranges;
+        abl@51000000 { reg = <0 0x51000000 0x1000>; no-map; };
+        pkvm_guest_firmware { reg = <0 0x52000000 0x2000>; no-map; };
+        sec_dram { reg = <0 0x53000000 0x3000>; no-map; };
+        sec_pt { reg = <0 0x54000000 0x4000>; no-map; };
+    };
+
+    chosen {
+        #address-cells = <2>;
+        #size-cells = <1>;
+        framebuffer@55000000 {
+            compatible = "simple-framebuffer";
+            reg = <0 0x55000000 0x00b00000>;
+            width = <1080>;
+            height = <2424>;
+            stride = <4352>;
+            format = "x8r8g8b8";
+            status = "okay";
+        };
+    };
+};

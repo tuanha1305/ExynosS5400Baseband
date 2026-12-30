@@ -1,0 +1,140 @@
+#include <libfdt.h>
+#include "boot_fdt.h"
+
+static int exact(const void *dt, int node, const char *key, const char *value)
+{
+    int n;
+    const char *p = fdt_getprop(dt, node, key, &n);
+    return p && n == (int)strlen(value) + 1 && !memcmp(p, value, n);
+}
+
+static int active(const void *dt, int node)
+{
+    return !fdt_getprop(dt, node, "status", NULL) || exact(dt, node, "status", "okay") ||
+           exact(dt, node, "status", "ok");
+}
+
+static uint32_t word(const void *dt, int node, const char *name)
+{
+    int len;
+    const fdt32_t *p = fdt_getprop(dt, node, name, &len);
+    return p && len == 4 ? fdt32_ld(p) : 0;
+}
+
+static uint64_t cells(const fdt32_t *p, unsigned n)
+{
+    return n == 2 ? ((uint64_t)fdt32_ld(p) << 32) | fdt32_ld(p + 1) : fdt32_ld(p);
+}
+
+// Stallion uses two address cells and one size cell. QEMU can use two of each.
+static int ranges(const void *dt, int parent, int node, struct boot_range *dest, unsigned room)
+{
+    unsigned a = word(dt, parent, "#address-cells"), s = word(dt, parent, "#size-cells");
+    int len;
+    const fdt32_t *p = fdt_getprop(dt, node, "reg", &len);
+    if (!p || len <= 0 || a != 2 || (s != 1 && s != 2) || len % (4 * (a + s)))
+        return -1;
+    unsigned count = len / (4 * (a + s));
+    if (count > room)
+        return -1;
+    for (unsigned i = 0; i < count; ++i, p += a + s) {
+        uint64_t base = cells(p, a), size = cells(p + a, s);
+        if (!size || size > ~(uint64_t)0 - base)
+            return -1;
+        dest[i].base = base;
+        dest[i].size = size;
+    }
+    return (int)count;
+}
+
+static int read_reserved(const void *dt, struct boot_fdt *out)
+{
+    static const char *const names[] = {"abl", "pkvm_guest_firmware", "sec_dram", "sec_pt"};
+    int parent = fdt_path_offset(dt, "/reserved-memory");
+    if (parent == -FDT_ERR_NOTFOUND)
+        return 0;
+    int len;
+    if (parent < 0 || !fdt_getprop(dt, parent, "ranges", &len) || len)
+        return -1;
+    int node;
+    fdt_for_each_subnode(node, dt, parent) {
+        if (!active(dt, node))
+            continue;
+        const char *name = fdt_get_name(dt, node, &len);
+        if (!name)
+            return -1;
+        for (unsigned i = 0; i < BOOT_RESERVED_COUNT; ++i) {
+            int n = (int)strlen(names[i]);
+            if (len < n || memcmp(name, names[i], n) || (len != n && name[n] != '@'))
+                continue;
+            int flag;
+            if (out->reserved[i].size || !fdt_getprop(dt, node, "no-map", &flag) || flag ||
+                ranges(dt, parent, node, &out->reserved[i], 1) != 1)
+                return -1;
+        }
+    }
+    return node == -FDT_ERR_NOTFOUND ? 0 : -1;
+}
+
+static int read_display(const void *dt, struct boot_fdt *out)
+{
+    int chosen = fdt_path_offset(dt, "/chosen");
+    if (chosen == -FDT_ERR_NOTFOUND)
+        return 0;
+    if (chosen < 0)
+        return -1;
+    int node;
+    fdt_for_each_subnode(node, dt, chosen) {
+        if (!active(dt, node) || fdt_node_check_compatible(dt, node, "simple-framebuffer"))
+            continue;
+        int len;
+        if (fdt_getprop(dt, chosen, "ranges", &len) && len)
+            return -1;
+        int parent = (fdt_getprop(dt, chosen, "#address-cells", NULL) ||
+                      fdt_getprop(dt, chosen, "#size-cells", NULL)) ? chosen : 0;
+        if (out->framebuffer.size || ranges(dt, parent, node, &out->framebuffer, 1) != 1)
+            return -1;
+        out->width = word(dt, node, "width");
+        out->height = word(dt, node, "height");
+        out->stride = word(dt, node, "stride");
+        int n;
+        const char *fmt = fdt_getprop(dt, node, "format", &n);
+        if (!fmt || n < 2 || n > (int)sizeof(out->format) || fmt[n - 1] ||
+            !out->width || !out->height || out->stride < out->width ||
+            (uint64_t)out->stride * out->height > out->framebuffer.size)
+            return -1;
+        // For the 32-bit Mu candidate the pitch must hold a complete row.
+        if ((exact(dt, node, "format", "x8r8g8b8") || exact(dt, node, "format", "a8r8g8b8")) &&
+            out->width > out->stride / 4)
+            return -1;
+        for (int i = 0; i < n - 1; ++i) {
+            if (fmt[i] < '!' || fmt[i] > '~')
+                return -1;
+            out->format[i] = fmt[i];
+        }
+        out->format[n - 1] = 0;
+    }
+    return node == -FDT_ERR_NOTFOUND ? 0 : -1;
+}
+
+int read_boot_fdt(const void *dt, size_t available, struct boot_fdt *out)
+{
+    if (!dt || !out || ((uintptr_t)dt & 7) || available < sizeof(struct fdt_header) ||
+        fdt_totalsize(dt) > (2U << 20) || fdt_check_full(dt, available))
+        return -1;
+    for (size_t i = 0; i < sizeof(*out); ++i)
+        ((unsigned char *)out)[i] = 0;
+    int node;
+    fdt_for_each_subnode(node, dt, 0) {
+        if (!active(dt, node) || !exact(dt, node, "device_type", "memory"))
+            continue;
+        int n = ranges(dt, 0, node, &out->memory[out->count],
+                       sizeof(out->memory) / sizeof(out->memory[0]) - out->count);
+        if (n < 1)
+            return -1;
+        out->count += n;
+    }
+    if (node != -FDT_ERR_NOTFOUND || !out->count || read_reserved(dt, out))
+        return -1;
+    return read_display(dt, out);
+}
