@@ -13,7 +13,7 @@ The [Linux build](linux.md) produced a native ARM64 Mach-O executable using the 
 
 The [header patch](../unixnu/kernel/exec-public-header.patch) uses the same public entitlement declarations as UniXNU's networking patch. It changes only an include. The Linux wrapper applies the [ArmCpu patch](../unixnu/kernel/armcpu-diagnostic.patch) to a build-local copy of the pinned driver. This keeps optional platform sleep and PSCI idle callbacks disabled. The diagnostic profile has no display or GPU state providers for those callbacks. GIC and timer code remains in the driver.
 
-The [native QEMU run](xnu-virt.md) reached the kernel bootstrap thread, early IOKit and the trust cache initializer. The standalone profile starts the source corecrypto provider and uses the finalized unstripped kernel. It omits SoftwareAES because the unprelinked executable has no IOAESAccelerator superclass. The [prelinked profile](prelink.md) supplies the original Apple extensions, reaches BSD and waits for root media. The modem stays disabled. Physical boot remains untested.
+The [native QEMU run](xnu-virt.md) reached the kernel bootstrap thread, early IOKit and the trust cache initializer. The standalone profile starts the source corecrypto provider and uses the finalized unstripped kernel. It omits SoftwareAES because the unprelinked executable has no IOAESAccelerator superclass. The [prelinked profile](prelink.md) supplies the original Apple extensions and reaches BSD. With `--ramdisk` it mounts mockfs on `md0` and runs the local test process as PID 1. The modem stays disabled. Physical boot remains untested.
 
 ## Reproduce the checks
 

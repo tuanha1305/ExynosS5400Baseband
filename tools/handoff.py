@@ -41,6 +41,10 @@ PRELINK = Layout(0x80000000, 0x10000000, 0xfffffff004000000,
                  0x84800000, 0x84810000, 0x83004000, 0x84a00000)
 TRUST_ADDR = 0x84900000
 TRUST_SIZE = 61356
+RAMDISK_ADDR = 0x84910000
+RAMDISK_SIZE = 7 * PAGE
+# Three offsets instead of two, plus one test module with one entry.
+GUEST_TRUST_SIZE = TRUST_SIZE + 4 + 48
 
 
 def validate(layout, profile):
@@ -76,10 +80,12 @@ def volatile_nvram():
     return bytes(bank)
 
 
-def prepare(layout, *, guest=False):
+def prepare(layout, *, guest=False, ramdisk=False):
     """Caller must own the full range after any runtime reservations."""
     validate(layout, json.loads(stallion.MEMORY.read_text()))
     p, size, v = layout.physical, layout.size, layout.virtual
+    if ramdisk and (layout != PRELINK or not guest):
+        raise ValueError("RAMDisk requires the prelinked QEMU guest")
     base = adt.parse(stallion.build())
     chosen_props = {}
     if guest:
@@ -118,7 +124,13 @@ def prepare(layout, *, guest=False):
         if layout == PRELINK:
             if not guest:
                 raise ValueError("prelink metadata requires QEMU")
-            regions[b"TrustCache"] = struct.pack("<QQ", TRUST_ADDR, TRUST_SIZE)
+            trust_size = GUEST_TRUST_SIZE if ramdisk else TRUST_SIZE
+            regions[b"TrustCache"] = struct.pack("<QQ", TRUST_ADDR, trust_size)
+        if ramdisk:
+            if not (TRUST_ADDR + GUEST_TRUST_SIZE <= RAMDISK_ADDR
+                    and RAMDISK_ADDR + RAMDISK_SIZE <= layout.top):
+                raise ValueError("RAMDisk outside guest handoff")
+            regions[b"RAMDisk"] = struct.pack("<QQ", RAMDISK_ADDR, RAMDISK_SIZE)
         children = [adt.encode(regions)]
         if layout == PRELINK:
             children.append(adt.encode({b"name": b"manifest-properties\0"}))
@@ -157,5 +169,7 @@ def prepare(layout, *, guest=False):
     struct.pack_into("<Q", args, ARGS_SIZE - 8, size)
     if layout in (NATIVE, PRELINK):
         command = b"-v cpus=1 kt_fixed_zones=120"
+        if ramdisk:
+            command += b" rd=md0"
         args[108:108 + len(command)] = command
     return bytes(args), tree

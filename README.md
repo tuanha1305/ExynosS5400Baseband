@@ -58,7 +58,7 @@ A permission error, different sysfs layout or unavailable endpoint leaves the re
 
 ## UniXNU kernel profile
 
-The [Stallion kernel profile](docs/kernel.md) includes a 4 KiB ARM64 defconfig, an early XNU board check and a separate diagnostic archive. The [Linux build](docs/linux.md) links a native XNU 10063.141.1 kernel and verifies the call from `arm_init` in the executable. The [prelinked QEMU run](docs/prelink.md) loads Image4, AMFI and two trust caches, enters BSD and waits for root media. The [standalone kernel](docs/xnu-virt.md) remains a separate early-boot test. No root volume, user process, physical boot or modem operation has been demonstrated.
+The [Stallion kernel profile](docs/kernel.md) includes a 4 KiB ARM64 defconfig, an early XNU board check and a separate diagnostic archive. The [Linux build](docs/linux.md) links a native XNU 10063.141.1 kernel and verifies the call from `arm_init` in the executable. The [prelinked QEMU run](docs/prelink.md) loads Image4, AMFI and both original trust caches. Its [optional RAM disk](docs/prelink.md#mount-a-test-root-and-run-pid-1) mounts mockfs on `/` and adds explicit VM trust for one locally built PID 1. That ARM64 process runs at EL0 and reads a fresh test file. The [standalone kernel](docs/xnu-virt.md) remains a separate early-boot test. Physical boot and modem operation remain untested.
 
 ## ARM64 boot diagnostic
 

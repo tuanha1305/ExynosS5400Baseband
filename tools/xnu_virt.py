@@ -3,17 +3,18 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import secrets
 import struct
 import subprocess
 import tempfile
 import threading
 
 if __package__:
-    from . import prelink_inputs
-    from .handoff import NATIVE, PRELINK, TRUST_ADDR, TRUST_SIZE, prepare
+    from . import guest_init, prelink_inputs
+    from .handoff import NATIVE, PRELINK, GUEST_TRUST_SIZE, RAMDISK_ADDR, TRUST_ADDR, prepare
 else:
-    import prelink_inputs
-    from handoff import NATIVE, PRELINK, TRUST_ADDR, TRUST_SIZE, prepare
+    import guest_init, prelink_inputs
+    from handoff import NATIVE, PRELINK, GUEST_TRUST_SIZE, RAMDISK_ADDR, TRUST_ADDR, prepare
 
 OUT = Path(__file__).resolve().parents[1] / "build/xnu-virt"
 KERNEL = OUT.parent / "unixnu/stallion-native/kernel.macho"
@@ -112,6 +113,12 @@ PRELINK_STEPS = tuple(name for name in STEPS if name != "_corecrypto_kext_start"
     "_load_static_trust_cache", "_machine_lockdown", "_PE_lockdown_iokit", "_bsd_init",
     "_IOKitBSDInit", "_IOFindBSDRoot",
 )
+MOUNT_STEPS = (
+    "_mdevadd", "_vfs_mountroot", "_mockfs_mountroot", "_mdevstrategy",
+    "_IOSecureBSDRoot", "_bsd_utaskbootstrap", "_bsdinit_task", "_load_init_program",
+    "_mockfs_read", "_exec_mach_imgact", "_start", "_done",
+)
+ROOT_STEPS = PRELINK_STEPS + MOUNT_STEPS
 PANICS = ("_panic", "_panic_with_options", "_Debugger")
 RESULT = "_s5400_stallion_boot_result"
 # enum s5400_result in include/S5400.h
@@ -154,6 +161,8 @@ def trace(p, syms, mode, report, layout, steps):
     if not ask("?").startswith(("T05", "S05")):
         raise RuntimeError("unexpected QEMU initial stop")
     points = {syms[name]: name for name in (*steps, *PANICS)}
+    if steps == ROOT_STEPS:
+        points[syms["_failed"]] = "_failed"
     for addr in points:
         breakpoint("Z", addr)
     alias = layout.virtual - layout.physical
@@ -161,14 +170,18 @@ def trace(p, syms, mode, report, layout, steps):
                    "_PE_init_platform": 0, "_SecureDTInit": alias + layout.tree,
                    "_s5400_stallion_kernel_entry": alias + layout.args}
 
+    def drivers():
+        return {var: int.from_bytes(read_memory(ask, syms[var], width), "little")
+                for var, width in DRIVER_STATE.items()}
+
     def interrupt():
         p.stdin.write(b"\x03")
         p.stdin.flush()
 
     for expected in (*steps, "after checkpoint"):
         sample = layout == PRELINK and expected == "after checkpoint"
-        if sample:
-            # No disk is attached. Stop the VM to read the GIC and XNU log.
+        if sample or expected in MOUNT_STEPS:
+            # Bound root discovery and capture the XNU log.
             timer = threading.Timer(5 if mode == "diagnose" else 2, interrupt)
             timer.start()
             try:
@@ -184,8 +197,7 @@ def trace(p, syms, mode, report, layout, steps):
         report["events"].append({"name": name, "pc": hex(pc), "el": (pstate >> 2) & 3})
         if sample and reason.startswith(("T02", "S02")) and name == "unexpected stop" and (pstate >> 2) & 3 == 1:
             report["events"][-1]["name"] = "root-wait sample"
-            report["driver"] = {var: int.from_bytes(read_memory(ask, syms[var], width), "little")
-                                for var, width in DRIVER_STATE.items()}
+            report["driver"] = drivers()
             return
         if name in PANICS:
             detail = name
@@ -196,8 +208,23 @@ def trace(p, syms, mode, report, layout, steps):
                     detail = read_memory(ask, addr, 192).split(b"\0")[0].decode(errors="replace")
             report["panic"] = detail
             raise RuntimeError(f"{name} from {regs[30]:#x}: {detail}")
-        if name != expected or not reason.startswith(("T05", "S05")) or (pstate >> 2) & 3 != 1:
-            raise RuntimeError(f"expected {expected} at EL1, got {name} at {pc:#x} ({reason})")
+        target_el = 0 if expected in guest_init.USER else 1
+        if name == "_failed":
+            raise RuntimeError(f"guest syscall failed: x0={regs[0]}, x16={regs[16]}")
+        if name != expected or not reason.startswith(("T05", "S05")) or (pstate >> 2) & 3 != target_el:
+            raise RuntimeError(f"expected {expected} at EL{target_el}, got {name} at {pc:#x} ({reason})")
+        if name == "_bsd_utaskbootstrap":
+            report["root_device"] = read_memory(ask, syms["_rootdevice"], 4).rstrip(b"\0").decode()
+            report["root_vnode"] = hex(int.from_bytes(read_memory(ask, syms["_rootvnode"], 8), "little"))
+            report["driver"] = drivers()
+        if name == "_exec_mach_imgact":
+            # The guest kernel's mappings are unavailable to GDB at EL0.
+            report["kernel_log"] = messages(ask, syms)
+        if name == "_done":
+            readback = read_memory(ask, regs[31], guest_init.PROBE_SIZE)
+            report["user"] = dict(pid=regs[19], fd=regs[20], size=regs[21], close=regs[0],
+                                  sha256=hashlib.sha256(readback).hexdigest())
+            return
         if name in expected_x0 and regs[0] != expected_x0[name]:
             raise RuntimeError(f"{name} x0 mismatch: {regs[0]:#x}")
         if name in ("_s5400_stallion_kernel_entry", "_arm_vm_init"):
@@ -214,15 +241,24 @@ def trace(p, syms, mode, report, layout, steps):
     raise RuntimeError("no diagnostic stop")
 
 
-def prelink_state(log, driver):
-    return {
+def prelink_state(log, driver, root=None):
+    checks = {
         "policies_and_caches": all(text in log for text in POLICY_LOG),
-        "waiting_for_media": any("Waiting on " in line and "IOMedia" in line for line in log.splitlines()),
         "gic_and_timer": (driver.get("_armdt_platform_configured") == 1
                           and driver.get("_armdt_platform_cpu_count") == 1
                           and driver.get("_armcpu_gic_ready") == 1
                           and driver.get("_armcpu_timer_interrupts", 0) > 0),
     }
+    if root is None:
+        checks["waiting_for_media"] = any("Waiting on " in line and "IOMedia" in line for line in log.splitlines())
+    else:
+        checks.update(guest_init.evidence(log, root))
+    return checks
+
+
+def output_name(steps, mode):
+    prefix = "ramdisk-" if steps == ROOT_STEPS else "prelink-" if steps == PRELINK_STEPS else ""
+    return prefix + mode
 
 
 def guest(docker, path, syms, mode, report, layout, steps):
@@ -243,12 +279,16 @@ def guest(docker, path, syms, mode, report, layout, steps):
         finally:
             try:
                 if any(e["name"] == "_kernel_bootstrap_thread" for e in report["events"]):
-                    log = messages(lambda cmd: packet(p, cmd), syms)
-                    filename = ("prelink-" if layout == PRELINK else "") + mode
+                    log = report.pop("kernel_log", None)
+                    if report["events"][-1]["el"] == 1:
+                        log = messages(lambda cmd: packet(p, cmd), syms)
+                    log = log or ""
+                    filename = output_name(steps, mode)
                     (OUT / f"{filename}.log").write_text(log, encoding="utf-8")
                     report["provider_started"] = "corecrypto_kext_start completed successfully" in log
                     if layout == PRELINK:
-                        report["prelink"] = prelink_state(log, report.get("driver", {}))
+                        root = report if steps == ROOT_STEPS else None
+                        report["prelink"] = prelink_state(log, report.get("driver", {}), root)
                     report["post_passed"] = "all tests PASSED" in log and "FIPSPOST_KEXT" in log
             finally:
                 if p.poll() is None:
@@ -261,13 +301,17 @@ def guest(docker, path, syms, mode, report, layout, steps):
                 watchdog.cancel()
 
 
-def boot_image(data, negative, trust=None):
+def boot_image(data, negative, trust=None, program=None, probe=None):
     layout = PRELINK if trust is not None else NATIVE
     ram, entry = load_kernel(data, layout)
-    args, tree = prepare(layout, guest=True)
+    args, tree = prepare(layout, guest=True, ramdisk=program is not None)
+    if program is not None:
+        trust, disk = guest_init.fixtures(trust, program, probe)
+        start = RAMDISK_ADDR - layout.physical
+        ram[start:start + len(disk)] = disk
+    elif trust is not None and hashlib.sha256(trust).hexdigest() != prelink_inputs.TRUST_SHA:
+        raise ValueError("expected the pinned 21H461 trust cache bundle")
     if trust is not None:
-        if len(trust) != TRUST_SIZE or hashlib.sha256(trust).hexdigest() != prelink_inputs.TRUST_SHA:
-            raise ValueError("expected the pinned 21H461 trust cache bundle")
         start = TRUST_ADDR - layout.physical
         ram[start:start + len(trust)] = trust
     if negative:
@@ -285,19 +329,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kernel", type=Path)
     parser.add_argument("--prelink", action="store_true", help="run the pinned Apple extension profile")
+    parser.add_argument("--ramdisk", action="store_true", help="mount a synthetic md0 root on the prelinked VM")
     parser.add_argument("--docker", metavar="IMAGE", help="run QEMU in the specified container image")
-    parser.add_argument("--diagnose", action="store_true", help="continue to panic (native) or sample the root wait after five seconds (prelink)")
+    parser.add_argument("--diagnose", action="store_true", help="run only the positive guest with a longer prelink timeout, or continue native to panic")
     opts = parser.parse_args()
+    if opts.ramdisk and not opts.prelink:
+        parser.error("--ramdisk requires --prelink")
     layout = PRELINK if opts.prelink else NATIVE
     steps = PRELINK_STEPS if opts.prelink else STEPS
+    if opts.ramdisk:
+        steps = ROOT_STEPS
     opts.kernel = opts.kernel or (KERNEL.parent.parent / "stallion-prelink/kernel.macho" if opts.prelink else KERNEL)
-    trust = None
+    trust = program = probe = None
     try:
         data = opts.kernel.read_bytes()
         if opts.prelink:
             trust = opts.kernel.with_name("TrustCache").read_bytes()
             record = json.loads(opts.kernel.with_suffix(".json").read_bytes())
             prelink_inputs.validate(record, data, trust)
+        if opts.ramdisk:
+            program = opts.kernel.with_name("guest-init").read_bytes()
+            probe = secrets.token_bytes(guest_init.PROBE_SIZE)
     except (OSError, KeyError, TypeError, ValueError) as error:
         parser.error(str(error))
     digest = hashlib.sha256(data).hexdigest()
@@ -306,23 +358,33 @@ def main():
         row = line.split()
         if len(row) == 3:
             syms[row[2]] = int(row[0], 16)
+    if opts.ramdisk:
+        syms.update(guest_init.USER)
     missing = set((*steps[1:], *PANICS, RESULT, "_msgbuf")) - syms.keys()
     if opts.prelink:
         missing |= DRIVER_STATE.keys() - syms.keys()
+    if opts.ramdisk:
+        missing |= {"_rootdevice", "_rootvnode"} - syms.keys()
     if missing:
         parser.error(f"missing kernel symbols: {sorted(missing)}")
     OUT.mkdir(parents=True, exist_ok=True)
     print(f"Kernel SHA-256 {digest}")
     modes = ("diagnose",) if opts.diagnose else ("checkpoint", "wrong-id")
     for mode in modes:
-        filename = ("prelink-" if opts.prelink else "") + mode
+        filename = output_name(steps, mode)
         report = {"mode": mode, "sha256": digest, "events": [], "passed": False}
         if opts.prelink:
             report["extensions"] = len(record["components"])
             report["trust_sha256"] = prelink_inputs.TRUST_SHA
         (OUT / f"{filename}.log").unlink(missing_ok=True)
         try:
-            ram, syms["entry"] = boot_image(data, mode == "wrong-id", trust)
+            if opts.ramdisk:
+                report["probe_sha256"] = hashlib.sha256(probe).hexdigest()
+                report["guest_init_sha256"] = guest_init.INIT_SHA
+            ram, syms["entry"] = boot_image(data, mode == "wrong-id", trust, program, probe)
+            if opts.ramdisk:
+                start = TRUST_ADDR - layout.physical
+                report["vm_trust_sha256"] = hashlib.sha256(ram[start:start + GUEST_TRUST_SIZE]).hexdigest()
             with tempfile.TemporaryDirectory(dir=OUT) as tmp:
                 path = Path(tmp) / "ram.bin"
                 path.write_bytes(ram)
@@ -333,6 +395,8 @@ def main():
                 print("GICv3 timer interrupts:", report["driver"]["_armcpu_timer_interrupts"])
             if mode != "wrong-id" and not (report.get("provider_started") and report.get("post_passed")):
                 raise RuntimeError("missing provider startup or self-test log")
+            if opts.ramdisk and mode != "wrong-id":
+                print("Mounted md0 on / via mockfs. Verified 32 bytes read by EL0 PID 1 from /probe.bin.")
             report["passed"] = True
         except (RuntimeError, ValueError, OSError, struct.error) as err:
             report["error"] = str(err)

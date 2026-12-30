@@ -1,6 +1,6 @@
 # Stallion QEMU boot with Apple extensions
 
-The prelinked diagnostic reaches `bsd_init`, `IOKitBSDInit` and `IOFindBSDRoot` under QEMU 8.2.2. The kernel waits for an `IOMedia` object with content type `Apple_HFS`. This virtual machine has no disk. No root mount, user process, phone boot or modem activity was observed.
+The prelinked diagnostic reaches `bsd_init`, `IOKitBSDInit` and `IOFindBSDRoot` under QEMU 8.2.2. The default VM has no disk and waits for an `IOMedia` object with content type `Apple_HFS`. With `--ramdisk`, XNU mounts a temporary mockfs root and runs one local ARM64 test process as PID 1. Both configurations leave the modem disabled. Physical boot remains untested.
 
 ## Build and run
 
@@ -24,12 +24,44 @@ python tools/xnu_virt.py --docker s5400-qemu:local --prelink
 
 The [runner](../tools/xnu_virt.py) checks the staged kernel against its local prelink report and verifies the SHA-256 of the trust bundle. The emitter checks the original kernelcache hash against the profile, selects 30 extensions and checks that their executable sections match the originals. It supplies the sparse header list and the original AMFI initializer to the two XnuPrelink patches. The profile uses the prelinked corecrypto provider. The [standalone configuration](xnu-virt.md) keeps its source provider and separate output directory.
 
-## What the test checks
+## Default checks
 
 - The main run checks 25 EL1 function entries. The initial diagnostic returns `S5400_DISABLED`. A second guest with a different overlay ID must return `S5400_BOARD_MISMATCH` before VM initialization.
 - The kernel log must report successful corecrypto startup and POST, loading the Image4, AMFI and sandbox policies, and loading both original trust cache modules. The QEMU ADT declares the model `stallion-qemu`, the SHA-384 method and platform-only AMFI mode.
 - Two seconds after reaching root discovery the runner interrupts the VM to inspect its log and counters. It requires a root media wait, one CPU, an initialized GIC and at least one timer interrupt. Add `--diagnose` to sample after five seconds and omit the wrong-ID run.
 - Inspect `build/xnu-virt/prelink-checkpoint.json`, `prelink-checkpoint.log` and `prelink-wrong-id.json`. The final sample is a debugger stop, separate from the 25 function entries.
+
+## Mount a test root and run PID 1
+
+Complete the prelink build above, then run these commands from the repository root. They also refresh the two new files in a retained Linux container.
+
+```powershell
+$name = "stallion-xnu-linux"
+$target = "build/unixnu/stallion-prelink"
+docker cp boot/guest-init.S "${name}:/work/port/boot/guest-init.S"
+if ($LASTEXITCODE) { throw "Assembly copy failed" }
+docker cp unixnu/linux/guest-init.sh "${name}:/work/port/unixnu/linux/guest-init.sh"
+if ($LASTEXITCODE) { throw "Build script copy failed" }
+docker exec $name bash port/unixnu/linux/guest-init.sh
+if ($LASTEXITCODE) { throw "Guest build failed" }
+docker cp "${name}:/work/port/build/guest-init/guest-init" "$target/guest-init"
+if ($LASTEXITCODE) { throw "Guest copy failed" }
+python tools/xnu_virt.py --docker s5400-qemu:local --prelink --ramdisk
+```
+
+The [build script](../unixnu/linux/guest-init.sh) calls the Linux toolchain's ld64 ad-hoc signer. The [runner inputs](../tools/guest_init.py) pin the entire result by SHA-256. A different executable fails before QEMU starts. The runner verifies the original 21H461 trust bundle and copies its two modules byte for byte into a temporary bundle. It adds a third module for this one test binary, following the [UniXNU test profile](https://github.com/UniXNU/UniXNU/blob/8d507acef18c003e276199af3a72edecf27fa881/scripts/build-native-user-fixture.py). This is explicit trust by the VM owner. The executable has no Apple signature. The stored kernel and trust inputs remain unchanged.
+
+The loader passes `rd=md0` and a 28 KiB `/chosen/memory-map/RAMDisk` at physical `0x84910000`. UniXNU's two-file mockfs format has a 4 KiB header, five pages for [guest-init](../boot/guest-init.S) at `/sbin/launchd`, and one page for `/probe.bin`. The latter contains 32 fresh random bytes. The filesystem lives only in the guest RAM image.
+
+| Stage | Required evidence |
+| --- | --- |
+| Kernel | 35 ordered EL1 stops, including memory device registration, VFS and mockfs mount, block I/O, BSD task startup and the Mach-O loader |
+| Root | BSD selects `md0`, the root vnode is non-null at `bsd_utaskbootstrap`, and the log records the attempt to load `/sbin/launchd` |
+| User | Two EL0 stops at the test program's entry and completion. The program calls `getpid`, `open`, `read` and `close`. The host checks PID 1, the descriptor, byte count, close result and SHA-256 of the bytes on the user stack |
+
+Inspect `build/xnu-virt/ramdisk-checkpoint.json` and `ramdisk-checkpoint.log`. The runner snapshots the kernel log at `exec_mach_imgact` while kernel mappings are visible. The JSON includes the later EL0 stops. A second VM checks the wrong overlay ID. Add `--diagnose` to omit that VM and extend the timeout for each mount and user step to five seconds.
+
+The process loops at its completion marker until QEMU stops. This test covers one static executable on mockfs. It does not exercise APFS, persistent storage, Apple's launchd, an OS distribution or any Pixel hardware.
 
 ## Memory and scope
 
