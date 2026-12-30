@@ -58,7 +58,7 @@ A permission error, different sysfs layout or unavailable endpoint leaves the re
 
 ## UniXNU kernel profile
 
-The [Stallion kernel profile](docs/kernel.md) includes a 4 KiB ARM64 defconfig, an early XNU board check and a separate diagnostic archive. The [Linux build](docs/linux.md) links a native XNU 10063.141.1 kernel and verifies the call from `arm_init` in the executable. The [native QEMU trace](docs/xnu-virt.md) reaches early IOKit and corecrypto startup. Continuing into the trust cache initializer stops with `image4 interface not available`. Phone boot and modem operation remain unverified.
+The [Stallion kernel profile](docs/kernel.md) includes a 4 KiB ARM64 defconfig, an early XNU board check and a separate diagnostic archive. The [Linux build](docs/linux.md) links a native XNU 10063.141.1 kernel and verifies the call from `arm_init` in the executable. The [prelinked QEMU run](docs/prelink.md) loads Image4, AMFI and two trust caches, enters BSD and waits for root media. The [standalone kernel](docs/xnu-virt.md) remains a separate early-boot test. No root volume, user process, physical boot or modem operation has been demonstrated.
 
 ## ARM64 boot diagnostic
 

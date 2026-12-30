@@ -9,15 +9,17 @@ import tempfile
 import threading
 
 if __package__:
-    from .handoff import NATIVE as RAM, prepare
+    from . import prelink_inputs
+    from .handoff import NATIVE, PRELINK, TRUST_ADDR, TRUST_SIZE, prepare
 else:
-    from handoff import NATIVE as RAM, prepare
+    import prelink_inputs
+    from handoff import NATIVE, PRELINK, TRUST_ADDR, TRUST_SIZE, prepare
 
 OUT = Path(__file__).resolve().parents[1] / "build/xnu-virt"
 KERNEL = OUT.parent / "unixnu/stallion-native/kernel.macho"
 
 
-def load_kernel(data):
+def load_kernel(data, layout=NATIVE):
     if len(data) < 32:
         raise ValueError("truncated Mach-O header")
     magic, cpu, subtype, kind, count, size = struct.unpack_from("<6I", data)
@@ -25,7 +27,7 @@ def load_kernel(data):
         raise ValueError("truncated Mach-O commands")
     if (magic, cpu, subtype, kind) != (0xfeedfacf, 0x100000c, 0, 2):
         raise ValueError("expected an ARM64 Mach-O executable")
-    ram = bytearray(RAM.top - RAM.physical)
+    ram = bytearray(layout.top - layout.physical)
     segments = []
     entry = None
     at = 32
@@ -42,9 +44,10 @@ def load_kernel(data):
             if n > mem or off + n > len(data):
                 raise ValueError("bad file range")
             if mem:
-                start = va - RAM.virtual
+                start = va - layout.virtual
                 end = start + mem
-                if start < RAM.image - RAM.physical or end > RAM.args - RAM.physical:
+                floor = 0x4000 if layout == PRELINK else layout.image - layout.physical
+                if start < floor or end > layout.args - layout.physical:
                     raise ValueError("segment outside kernel window")
                 if any(a < end and start < b for a, b, _, _ in segments):
                     raise ValueError("overlapping segments")
@@ -53,17 +56,17 @@ def load_kernel(data):
         elif cmd == 5:
             if length != 288 or entry is not None or struct.unpack_from("<II", data, at + 8) != (6, 68):
                 raise ValueError("unexpected ARM64 thread state")
-            entry = struct.unpack_from("<Q", data, at + 272)[0] - RAM.virtual
+            entry = struct.unpack_from("<Q", data, at + 272)[0] - layout.virtual
         at += length
-    header = RAM.image - RAM.physical
+    header = layout.image - layout.physical
     if ram[header:header + 32 + size] != data[:32 + size]:
         raise ValueError("missing Mach header at XNU image base")
     if (at != 32 + size or entry is None or entry % 4 or
             not any(prot & 4 and start <= entry and entry + 4 <= start + n for start, _, n, prot in segments)):
         raise ValueError("bad kernel entry")
     # ldr x0, literal; b entry; .quad boot_args_pa
-    struct.pack_into("<IIQ", ram, 0, 0x58000040, 0x14000000 | ((entry - 4) // 4), RAM.args)
-    return ram, RAM.physical + entry
+    struct.pack_into("<IIQ", ram, 0, 0x58000040, 0x14000000 | ((entry - 4) // 4), layout.args)
+    return ram, layout.physical + entry
 
 
 def packet(p, cmd):
@@ -96,6 +99,19 @@ STEPS = (
     "_PE_init_iokit", "_OSlibkernInit", "_corecrypto_kext_start", "_lockdown_mode_init",
     "_trust_cache_runtime_init",
 )
+DRIVER_STATE = {"_armdt_platform_configured": 4, "_armdt_platform_cpu_count": 4,
+                "_armcpu_gic_ready": 4, "_armcpu_timer_interrupts": 8}
+POLICY_LOG = (
+    "Security policy loaded: AppleImage4 hooks (AppleImage4)",
+    "Security policy loaded: Apple Mobile File Integrity (AMFI)",
+    "Security policy loaded: Seatbelt sandbox policy (Sandbox)",
+    "loaded external trust cache module: 0", "loaded external trust cache module: 1",
+    "completed loading external trust cache modules",
+)
+PRELINK_STEPS = tuple(name for name in STEPS if name != "_corecrypto_kext_start") + (
+    "_load_static_trust_cache", "_machine_lockdown", "_PE_lockdown_iokit", "_bsd_init",
+    "_IOKitBSDInit", "_IOFindBSDRoot",
+)
 PANICS = ("_panic", "_panic_with_options", "_Debugger")
 RESULT = "_s5400_stallion_boot_result"
 # enum s5400_result in include/S5400.h
@@ -127,7 +143,7 @@ def messages(ask, syms):
     return data.decode("utf-8", errors="replace")
 
 
-def trace(p, syms, mode, report):
+def trace(p, syms, mode, report, layout, steps):
     def ask(cmd):
         return packet(p, cmd)
 
@@ -137,23 +153,47 @@ def trace(p, syms, mode, report):
 
     if not ask("?").startswith(("T05", "S05")):
         raise RuntimeError("unexpected QEMU initial stop")
-    points = {syms[name]: name for name in (*STEPS, *PANICS)}
+    points = {syms[name]: name for name in (*steps, *PANICS)}
     for addr in points:
         breakpoint("Z", addr)
-    alias = RAM.virtual - RAM.physical
-    expected_x0 = {"entry": RAM.args, "_arm_init": alias + RAM.args,
-                   "_PE_init_platform": 0, "_SecureDTInit": alias + RAM.tree,
-                   "_s5400_stallion_kernel_entry": alias + RAM.args}
-    for expected in (*STEPS, "after checkpoint"):
-        reason = ask("c")
+    alias = layout.virtual - layout.physical
+    expected_x0 = {"entry": layout.args, "_arm_init": alias + layout.args,
+                   "_PE_init_platform": 0, "_SecureDTInit": alias + layout.tree,
+                   "_s5400_stallion_kernel_entry": alias + layout.args}
+
+    def interrupt():
+        p.stdin.write(b"\x03")
+        p.stdin.flush()
+
+    for expected in (*steps, "after checkpoint"):
+        sample = layout == PRELINK and expected == "after checkpoint"
+        if sample:
+            # No disk is attached. Stop the VM to read the GIC and XNU log.
+            timer = threading.Timer(5 if mode == "diagnose" else 2, interrupt)
+            timer.start()
+            try:
+                reason = ask("c")
+            finally:
+                timer.cancel()
+                timer.join()
+        else:
+            reason = ask("c")
         regs = struct.unpack_from("<33QI", bytes.fromhex(ask("g")))
         pc, pstate = regs[32:]
         name = points.pop(pc, "unexpected stop")
         report["events"].append({"name": name, "pc": hex(pc), "el": (pstate >> 2) & 3})
+        if sample and reason.startswith(("T02", "S02")) and name == "unexpected stop" and (pstate >> 2) & 3 == 1:
+            report["events"][-1]["name"] = "root-wait sample"
+            report["driver"] = {var: int.from_bytes(read_memory(ask, syms[var], width), "little")
+                                for var, width in DRIVER_STATE.items()}
+            return
         if name in PANICS:
             detail = name
             if name == "_panic":
                 detail = read_memory(ask, regs[0], 128).split(b"\0")[0].decode(errors="replace")
+                if detail == "%s":
+                    addr = int.from_bytes(read_memory(ask, regs[31], 8), "little")
+                    detail = read_memory(ask, addr, 192).split(b"\0")[0].decode(errors="replace")
             report["panic"] = detail
             raise RuntimeError(f"{name} from {regs[30]:#x}: {detail}")
         if name != expected or not reason.startswith(("T05", "S05")) or (pstate >> 2) & 3 != 1:
@@ -168,33 +208,47 @@ def trace(p, syms, mode, report):
                 raise RuntimeError(f"unexpected board result {status} at {name}")
             if name == "_arm_vm_init" and mode == "wrong-id":
                 return
-        if name == STEPS[-1] and mode != "diagnose":
+        if layout == NATIVE and name == steps[-1] and mode != "diagnose":
             return
         breakpoint("z", pc)
     raise RuntimeError("no diagnostic stop")
 
 
-def guest(docker, path, syms, mode, report):
+def prelink_state(log, driver):
+    return {
+        "policies_and_caches": all(text in log for text in POLICY_LOG),
+        "waiting_for_media": any("Waiting on " in line and "IOMedia" in line for line in log.splitlines()),
+        "gic_and_timer": (driver.get("_armdt_platform_configured") == 1
+                          and driver.get("_armdt_platform_cpu_count") == 1
+                          and driver.get("_armcpu_gic_ready") == 1
+                          and driver.get("_armcpu_timer_interrupts", 0) > 0),
+    }
+
+
+def guest(docker, path, syms, mode, report, layout, steps):
     runner = []
     if docker:
         runner = ["docker", "run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop=ALL",
                   "--mount", f"type=bind,source={path},target=/ram.bin,readonly", docker,
                   "timeout", "-k", "2", "30"]
-    cmd = [*runner, "qemu-system-aarch64", "-machine", "virt,gic-version=3", "-cpu", "max",
+    cmd = [*runner, "qemu-system-aarch64", "-machine", "virt,gic-version=3", "-cpu", "max,cntfrq=24576000",
            "-m", "1280M", "-smp", "1", "-nodefaults", "-display", "none", "-monitor", "none",
            "-serial", "none", "-no-reboot", "-S", "-gdb", "stdio", "-device",
-           f"loader,file={'/ram.bin' if docker else path},addr={RAM.physical:#x},cpu-num=0,force-raw=on"]
+           f"loader,file={'/ram.bin' if docker else path},addr={layout.physical:#x},cpu-num=0,force-raw=on"]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
         watchdog = threading.Timer(35, p.kill)
         watchdog.start()
         try:
-            trace(p, syms, mode, report)
+            trace(p, syms, mode, report, layout, steps)
         finally:
             try:
                 if any(e["name"] == "_kernel_bootstrap_thread" for e in report["events"]):
                     log = messages(lambda cmd: packet(p, cmd), syms)
-                    (OUT / f"{mode}.log").write_text(log, encoding="utf-8")
+                    filename = ("prelink-" if layout == PRELINK else "") + mode
+                    (OUT / f"{filename}.log").write_text(log, encoding="utf-8")
                     report["provider_started"] = "corecrypto_kext_start completed successfully" in log
+                    if layout == PRELINK:
+                        report["prelink"] = prelink_state(log, report.get("driver", {}))
                     report["post_passed"] = "all tests PASSED" in log and "FIPSPOST_KEXT" in log
             finally:
                 if p.poll() is None:
@@ -207,55 +261,84 @@ def guest(docker, path, syms, mode, report):
                 watchdog.cancel()
 
 
-def boot_image(data, negative):
-    ram, entry = load_kernel(data)
-    args, tree = prepare(RAM, guest=True)
+def boot_image(data, negative, trust=None):
+    layout = PRELINK if trust is not None else NATIVE
+    ram, entry = load_kernel(data, layout)
+    args, tree = prepare(layout, guest=True)
+    if trust is not None:
+        if len(trust) != TRUST_SIZE or hashlib.sha256(trust).hexdigest() != prelink_inputs.TRUST_SHA:
+            raise ValueError("expected the pinned 21H461 trust cache bundle")
+        start = TRUST_ADDR - layout.physical
+        ram[start:start + len(trust)] = trust
     if negative:
         key = struct.pack("<32sII", b"loader-dtbo-id", 4, 0x61306)
         if tree.count(key) != 1:
             raise ValueError("missing or ambiguous overlay ID")
         tree = tree.replace(key, struct.pack("<32sII", b"loader-dtbo-id", 4, 0x60806))
-    for addr, raw in ((RAM.args, args), (RAM.tree, tree)):
-        off = addr - RAM.physical
+    for addr, raw in ((layout.args, args), (layout.tree, tree)):
+        off = addr - layout.physical
         ram[off:off + len(raw)] = raw
     return ram, entry
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kernel", type=Path, default=KERNEL)
+    parser.add_argument("--kernel", type=Path)
+    parser.add_argument("--prelink", action="store_true", help="run the pinned Apple extension profile")
     parser.add_argument("--docker", metavar="IMAGE", help="run QEMU in the specified container image")
-    parser.add_argument("--diagnose", action="store_true", help="continue past the checkpoint to the first panic")
+    parser.add_argument("--diagnose", action="store_true", help="continue to panic (native) or sample the root wait after five seconds (prelink)")
     opts = parser.parse_args()
-    data = opts.kernel.read_bytes()
+    layout = PRELINK if opts.prelink else NATIVE
+    steps = PRELINK_STEPS if opts.prelink else STEPS
+    opts.kernel = opts.kernel or (KERNEL.parent.parent / "stallion-prelink/kernel.macho" if opts.prelink else KERNEL)
+    trust = None
+    try:
+        data = opts.kernel.read_bytes()
+        if opts.prelink:
+            trust = opts.kernel.with_name("TrustCache").read_bytes()
+            record = json.loads(opts.kernel.with_suffix(".json").read_bytes())
+            prelink_inputs.validate(record, data, trust)
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        parser.error(str(error))
     digest = hashlib.sha256(data).hexdigest()
     syms = {}
     for line in subprocess.check_output(["llvm-nm", "--defined-only", opts.kernel], text=True).splitlines():
         row = line.split()
         if len(row) == 3:
             syms[row[2]] = int(row[0], 16)
-    missing = set((*STEPS[1:], *PANICS, RESULT, "_msgbuf")) - syms.keys()
+    missing = set((*steps[1:], *PANICS, RESULT, "_msgbuf")) - syms.keys()
+    if opts.prelink:
+        missing |= DRIVER_STATE.keys() - syms.keys()
     if missing:
         parser.error(f"missing kernel symbols: {sorted(missing)}")
     OUT.mkdir(parents=True, exist_ok=True)
     print(f"Kernel SHA-256 {digest}")
-    for mode in (("diagnose",) if opts.diagnose else ("checkpoint", "wrong-id")):
+    modes = ("diagnose",) if opts.diagnose else ("checkpoint", "wrong-id")
+    for mode in modes:
+        filename = ("prelink-" if opts.prelink else "") + mode
         report = {"mode": mode, "sha256": digest, "events": [], "passed": False}
-        (OUT / f"{mode}.log").unlink(missing_ok=True)
+        if opts.prelink:
+            report["extensions"] = len(record["components"])
+            report["trust_sha256"] = prelink_inputs.TRUST_SHA
+        (OUT / f"{filename}.log").unlink(missing_ok=True)
         try:
-            ram, syms["entry"] = boot_image(data, mode == "wrong-id")
+            ram, syms["entry"] = boot_image(data, mode == "wrong-id", trust)
             with tempfile.TemporaryDirectory(dir=OUT) as tmp:
                 path = Path(tmp) / "ram.bin"
                 path.write_bytes(ram)
-                guest(opts.docker, path, syms, mode, report)
-            if mode == "checkpoint" and not (report.get("provider_started") and report.get("post_passed")):
+                guest(opts.docker, path, syms, mode, report, layout, steps)
+            if opts.prelink and mode != "wrong-id":
+                if not report.get("prelink") or not all(report["prelink"].values()):
+                    raise RuntimeError(f"incomplete prelink evidence: {report.get('prelink')}")
+                print("GICv3 timer interrupts:", report["driver"]["_armcpu_timer_interrupts"])
+            if mode != "wrong-id" and not (report.get("provider_started") and report.get("post_passed")):
                 raise RuntimeError("missing provider startup or self-test log")
             report["passed"] = True
         except (RuntimeError, ValueError, OSError, struct.error) as err:
             report["error"] = str(err)
             raise SystemExit(f"{mode}: {err}") from err
         finally:
-            (OUT / f"{mode}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            (OUT / f"{filename}.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
             for e in report["events"]:
                 result = f" result={e['board_result']}" if "board_result" in e else ""
                 print(f"EL{e['el']} {e['pc']} {e['name']}{result}")

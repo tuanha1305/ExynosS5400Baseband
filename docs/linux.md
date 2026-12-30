@@ -2,6 +2,8 @@
 
 This builds the [diagnostic profile](kernel.md) with UniXNU in a dedicated Ubuntu 24.04 container. It needs internet access to download the pinned public sources. The native kernel excludes prelinked extensions. No phone, Apple SDK, IPSW or Android factory archive is required. The installer writes to `/opt` and `/usr/bin` inside the container. Do not run the setup script on a shared host.
 
+For the optional [prelinked QEMU profile](prelink.md), complete this setup first. That profile also reads selected components of the Apple restore archive.
+
 ## Create a workspace
 
 Use Docker in Linux container mode. These PowerShell commands run from the repository root. They use 12 CPUs and up to 12 GiB of RAM plus 2 GiB of swap. Allow at least 20 GiB of free Docker storage. Use a fresh container name for a new build.
@@ -28,7 +30,7 @@ foreach ($stage in "fetch","setup","kernel") {
 }
 ```
 
-- `fetch` selects UniXNU `8d507ace`, resolves the ArmCpu and ArmDTPlatform submodules and the kernel feeds, and checks the board configuration.
+- `fetch` selects UniXNU `8d507ace`, resolves the ArmCpu, ArmDTPlatform and XnuPrelink submodules and the kernel feeds, and checks the board configuration.
 - `setup` checks the host LLVM 20 tools and builds AArch64 Clang from LLVM `58c46bae` with UniXNU's XNU builtin patch. The compiler itself uses `-O1` and LLD to reduce build time. XNU keeps its own compiler flags. The upstream installer supplies the remaining Linux tools.
 - `kernel` runs UniXNU with `--skip-prelink` and checks the staged file against the unstripped kernel, the initial translation granules, the ARM64 objects and the direct call to the Stallion entry in `arm_init`.
 

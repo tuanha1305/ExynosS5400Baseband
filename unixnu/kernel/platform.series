@@ -28,3 +28,5 @@ arch:../../../patches/xnu/source-corecrypto14-bootstrap.patch
 arch:../../../patches/xnu/source-machine-layer.patch
 arch:../../../patches/xnu/source-pthread-bootstrap.patch
 arch:../../../patches/xnu/zzx-pmap-sync-64bit-pa.patch
+component:XnuPrelink/patches/xnu-10063.141.1-security-init.patch
+component:XnuPrelink/patches/xnu-10063.141.1-sparse-index.patch

@@ -36,6 +36,12 @@ VIRT = Layout(0x80000000, 0x10000000, 0xffffff8000000000,
 NATIVE = Layout(0x80000000, 0x10000000, 0xfffffff007000000,
                 0x81400000, 0x81410000, 0x80004000, 0x81600000)
 
+# The 21H461 prelinked extensions occupy virtual addresses below __TEXT.
+PRELINK = Layout(0x80000000, 0x10000000, 0xfffffff004000000,
+                 0x84800000, 0x84810000, 0x83004000, 0x84a00000)
+TRUST_ADDR = 0x84900000
+TRUST_SIZE = 61356
+
 
 def validate(layout, profile):
     p, n, v = layout.physical, layout.size, layout.virtual
@@ -48,7 +54,7 @@ def validate(layout, profile):
         if start < p + n and p < start + size:
             raise ValueError(f"window overlaps reserved {name}")
     a, t, image, top = layout.args, layout.tree, layout.image, layout.top
-    if layout == NATIVE:
+    if layout in (NATIVE, PRELINK):
         ordered = p <= image < a < t < top < p + n
     else:
         ordered = p <= a < t < image < top < p + n
@@ -77,7 +83,7 @@ def prepare(layout, *, guest=False):
     base = adt.parse(stallion.build())
     chosen_props = {}
     if guest:
-        if layout not in (VIRT, NATIVE):
+        if layout not in (VIRT, NATIVE, PRELINK):
             raise ValueError("synthetic loader properties are limited to QEMU")
         bank = volatile_nvram()
         chosen_props = {
@@ -89,39 +95,67 @@ def prepare(layout, *, guest=False):
             b"loader-dtbo-rev": struct.pack("<I", 0x10000),
         }
 
-        if layout == NATIVE:
+        if layout in (NATIVE, PRELINK):
             chosen_props[b"random-seed"] = secrets.token_bytes(64)
+
+        if layout == PRELINK:
+            # The guest has one vCPU. Other Stallion MPIDRs describe physical hardware.
+            cpus = base.children[b"cpus"]
+            cpus.children = {b"cpu0": cpus.children[b"cpu0"]}
+            base.props[b"model"] = b"stallion-qemu\0"
+            chosen_props[b"amfi-only-platform-code"] = struct.pack("<I", 1)
+            chosen_props[b"crypto-hash-method"] = b"sha2-384\0"
 
     def encode(entry):
         return adt.encode(entry.props, [encode(child) for child in entry.children.values()])
 
     def render(length):
-        regions = adt.encode({
+        regions = {
             b"name": b"memory-map\0",
             b"BootArgs": struct.pack("<QQ", layout.args, ARGS_SIZE),
             b"DeviceTree": struct.pack("<QQ", layout.tree, length),
-        })
+        }
+        if layout == PRELINK:
+            if not guest:
+                raise ValueError("prelink metadata requires QEMU")
+            regions[b"TrustCache"] = struct.pack("<QQ", TRUST_ADDR, TRUST_SIZE)
+        children = [adt.encode(regions)]
+        if layout == PRELINK:
+            children.append(adt.encode({b"name": b"manifest-properties\0"}))
         chosen = adt.encode({
             b"name": b"chosen\0",
             **chosen_props,
             b"dram-base": struct.pack("<Q", p),
             b"dram-size": struct.pack("<Q", size),
             b"darwinboot-memory-size": struct.pack("<Q", size),
-        }, [regions])
+        }, children)
         nodes = [chosen, *(encode(c) for c in base.children.values())]
         if guest:
             nodes.extend([adt.encode({b"name": b"defaults\0", b"sleep-disabled": struct.pack("<I", 1)}),
                           adt.encode({b"name": b"options\0"})])
+        if layout == PRELINK:
+            # QEMU virt GICv3, separate from the physical Stallion description.
+            gic = adt.encode({b"name": b"intc\0", b"compatible": b"arm,gic-v3\0",
+                              b"reg": struct.pack("<4Q", 0, 0x10000, 0xa0000, 0xf60000)})
+            nodes.append(adt.encode({b"name": b"qemu-io\0",
+                                     b"ranges": struct.pack("<3Q", 0, 0x8000000, 0x4000000)}, [gic]))
+            nodes.append(adt.encode({b"name": b"product\0", b"product-name": b"QEMU virt\0",
+                                     b"model": b"linux,dummy-virt\0"}))
         return adt.encode(base.props, nodes)
 
     tree = render(len(render(0)))
-    if layout.tree + len(tree) > (layout.top if layout == NATIVE else layout.image):
+    limit = layout.top if layout == NATIVE else layout.image
+    if layout == PRELINK:
+        if TRUST_ADDR + TRUST_SIZE > layout.top:
+            raise ValueError("trust cache outside guest handoff")
+        limit = TRUST_ADDR
+    if layout.tree + len(tree) > limit:
         raise ValueError("device tree overlaps image")
     args = bytearray(ARGS_SIZE)
     struct.pack_into("<HH4xQQQQ", args, 0, 2, 2, v, p, size, layout.top)
     struct.pack_into("<QI", args, 96, v + (layout.tree - p), len(tree))
     struct.pack_into("<Q", args, ARGS_SIZE - 8, size)
-    if layout == NATIVE:
+    if layout in (NATIVE, PRELINK):
         command = b"-v cpus=1 kt_fixed_zones=120"
         args[108:108 + len(command)] = command
     return bytes(args), tree

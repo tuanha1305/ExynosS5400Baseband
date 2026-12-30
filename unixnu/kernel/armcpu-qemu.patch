@@ -1,0 +1,11 @@
+--- a/ArmCpu.cpp
++++ b/ArmCpu.cpp
+@@ -518,6 +518,6 @@
+ bool ArmCpu::mapGic (void)
+ {
+-  IORegistryEntry *soc = IORegistryEntry::fromPath ("/arm-io", gIODTPlane);
+-  IORegistryEntry *gic = IORegistryEntry::fromPath ("/arm-io/intc", gIODTPlane);
++  IORegistryEntry *soc = IORegistryEntry::fromPath ("/qemu-io", gIODTPlane);
++  IORegistryEntry *gic = IORegistryEntry::fromPath ("/qemu-io/intc", gIODTPlane);
+   if ((soc == nullptr) || (gic == nullptr)) {
+     if (soc != nullptr) { soc->release (); }

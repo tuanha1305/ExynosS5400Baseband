@@ -2,7 +2,9 @@
 
 The [runner](../tools/xnu_virt.py) boots the native Stallion Mach-O from the [Linux build](linux.md) under QEMU. It checks 20 function entries at EL1 and reads XNU's own message buffer. The [standalone guest](handoff.md) remains a separate test of the UART, GICv3 and timer.
 
-## Observed boundary
+For the profile that loads Apple extensions and reaches BSD root discovery, see [Prelinked QEMU](prelink.md).
+
+## Standalone kernel boundary
 
 The native kernel reached `trust_cache_runtime_init` on one QEMU 8.2.2 virtual CPU. Continuing reached `panic` with `image4 interface not available` in `bsd/kern/kern_trustcache.c`. The kernel has no prelinked Image4 provider. The trust cache checks remain enabled. No BSD startup, root filesystem, user space or physical boot was observed.
 
