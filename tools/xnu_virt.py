@@ -113,6 +113,7 @@ PRELINK_STEPS = tuple(name for name in STEPS if name != "_corecrypto_kext_start"
     "_load_static_trust_cache", "_machine_lockdown", "_PE_lockdown_iokit", "_bsd_init",
     "_IOKitBSDInit", "_IOFindBSDRoot",
 )
+DISK_ROOT = PRELINK_STEPS + ("_vfs_mountroot", "mount return", "_IOSecureBSDRoot", "_bsd_utaskbootstrap")
 BSD_ROOT = PRELINK_STEPS + (
     "_mdevadd", "_vfs_mountroot", "_mockfs_mountroot", "_mdevstrategy",
     "_IOSecureBSDRoot", "_bsd_utaskbootstrap", "_bsdinit_task", "_load_init_program",
@@ -168,7 +169,7 @@ def storage_state(ask, syms):
     return state
 
 
-def trace(p, syms, mode, report, layout, steps):
+def trace(p, syms, mode, report, layout, steps, reference=None):
     def ask(cmd):
         return packet(p, cmd)
 
@@ -217,6 +218,10 @@ def trace(p, syms, mode, report, layout, steps):
             report["events"][-1]["name"] = "root-wait sample"
             report["driver"] = drivers()
             return
+        if steps == DISK_ROOT and name == "_vfs_mountroot":
+            report["driver"] = drivers()
+            report["storage"] = storage_state(ask, syms)
+            report["root_device"] = read_memory(ask, syms["_rootdevice"], 16).split(b"\0", 1)[0].decode()
         if name in PANICS:
             detail = name
             if name == "_panic":
@@ -236,19 +241,24 @@ def trace(p, syms, mode, report, layout, steps):
         if name != expected or not reason.startswith(("T05", "S05")) or (pstate >> 2) & 3 != target_el:
             raise RuntimeError(f"expected {expected} at EL{target_el}, got {name} at {pc:#x} ({reason})")
         if name == "_bsd_utaskbootstrap":
-            report["root_device"] = read_memory(ask, syms["_rootdevice"], 4).rstrip(b"\0").decode()
+            report["root_device"] = read_memory(ask, syms["_rootdevice"], 16).split(b"\0", 1)[0].decode()
             report["root_vnode"] = hex(int.from_bytes(read_memory(ask, syms["_rootvnode"], 8), "little"))
             report["driver"] = drivers()
+            if steps == DISK_ROOT:
+                return
         if name == "_discovered":
             if not 0 < regs[25] <= 16368:
                 raise RuntimeError("invalid devfs directory byte count")
             names = guest_init.entries(read_memory(ask, regs[31], regs[25]))
             report["devices"] = sorted(n for n in names if n.startswith(("disk", "rdisk")))
-        if name == "_mount" and steps in (DIRECT_STEPS, APFS_STEPS):
+        if ((name == "_mount" and steps in (DIRECT_STEPS, APFS_STEPS))
+                or (name == "_vfs_mountroot" and steps == DISK_ROOT)):
             points[regs[30]] = "mount return"
             breakpoint("Z", regs[30])
         if name == "mount return":
             report["mount_errno"] = regs[0] & 0xffffffff
+            if steps == DISK_ROOT and report["mount_errno"]:
+                raise RuntimeError(f"vfs_mountroot failed with errno {report['mount_errno']}")
             if steps == APFS_STEPS and report["mount_errno"]:
                 raise RuntimeError(f"boot data mount failed with errno {report['mount_errno']}")
         if name in ("_mount", "mount return"):
@@ -259,7 +269,14 @@ def trace(p, syms, mode, report, layout, steps):
         if steps == DISK_STEPS and name == "_mount":
             return
         if name == "_done" and steps in (DIRECT_STEPS, APFS_STEPS):
-            report["volume"] = guest_init.volume(read_memory(ask, regs[31], 4096), regs[24])
+            page = regs[26] if reference is not None else regs[31]
+            report["volume"] = guest_init.volume(read_memory(ask, page, 4096), regs[24])
+            if reference is not None:
+                if regs[27] > guest_init.FILE_SIZE:
+                    raise RuntimeError("unexpected APFS read length")
+                data = read_memory(ask, regs[31], regs[27])
+                report["apfs_file"] = guest_init.file_evidence(
+                    reference, data, regs[27], regs[28], regs[0], report["volume"]["entries"])
             return
         if name in ("_done", "_discovered"):
             readback = read_memory(ask, regs[22] if name == "_discovered" else regs[31], guest_init.PROBE_SIZE)
@@ -283,7 +300,7 @@ def trace(p, syms, mode, report, layout, steps):
     raise RuntimeError("no diagnostic stop")
 
 
-def prelink_state(log, driver, root=None):
+def prelink_state(log, driver, root=None, *, disk_root=False):
     checks = {
         "policies_and_caches": all(text in log for text in POLICY_LOG),
         "gic_and_timer": (driver.get("_armdt_platform_configured") == 1
@@ -291,14 +308,20 @@ def prelink_state(log, driver, root=None):
                           and driver.get("_armcpu_gic_ready") == 1
                           and driver.get("_armcpu_timer_interrupts", 0) > 0),
     }
-    if root is None:
+    if disk_root:
+        checks.update(guest_init.disk_root_evidence(log, root))
+    elif root is None:
         checks["waiting_for_media"] = any("Waiting on " in line and "IOMedia" in line for line in log.splitlines())
     else:
         checks.update(guest_init.evidence(log, root))
     return checks
 
 
-def output_name(steps, mode):
+def output_name(steps, mode, file_test=False):
+    if file_test:
+        return "apfs-file-" + mode
+    if steps == DISK_ROOT:
+        return "apfs-root-" + mode
     if steps == DISK_STEPS:
         return "storage-" + mode
     if steps == DIRECT_STEPS:
@@ -309,7 +332,7 @@ def output_name(steps, mode):
     return prefix + mode
 
 
-def guest(docker, path, syms, mode, report, layout, steps, disk=None):
+def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=None):
     runner = []
     mounts = []
     if disk:
@@ -330,7 +353,7 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None):
         watchdog = threading.Timer(35, p.kill)
         watchdog.start()
         try:
-            trace(p, syms, mode, report, layout, steps)
+            trace(p, syms, mode, report, layout, steps, reference)
         finally:
             try:
                 if any(e["name"] == "_kernel_bootstrap_thread" for e in report["events"]):
@@ -338,15 +361,18 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None):
                     if report["events"][-1]["el"] == 1:
                         log = messages(lambda cmd: packet(p, cmd), syms)
                     log = log or ""
-                    filename = output_name(steps, mode)
+                    filename = output_name(steps, mode, reference is not None)
                     (OUT / f"{filename}.log").write_text(log, encoding="utf-8")
                     report["provider_started"] = "corecrypto_kext_start completed successfully" in log
                     if layout == PRELINK:
-                        root = report if steps in (ROOT_STEPS, DISK_STEPS, DIRECT_STEPS, APFS_STEPS) else None
-                        report["prelink"] = prelink_state(log, report.get("driver", {}), root)
-                        if disk:
+                        root = None if steps == PRELINK_STEPS else report
+                        report["prelink"] = prelink_state(log, report.get("driver", {}), root,
+                                                          disk_root=steps == DISK_ROOT)
+                        if disk and steps != DISK_ROOT:
                             report["prelink"].update(guest_init.disk_evidence(
                                 log, report, steps == DIRECT_STEPS, boot_data=steps == APFS_STEPS))
+                            if reference is not None:
+                                report["prelink"]["apfs_file"] = report.get("apfs_file", {}).get("verified", False)
                     report["post_passed"] = "all tests PASSED" in log and "FIPSPOST_KEXT" in log
             finally:
                 if p.poll() is None:
@@ -359,12 +385,14 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None):
                 watchdog.cancel()
 
 
-def boot_image(data, negative, trust=None, program=None, probe=None, storage=False, boot_data=False):
+def boot_image(data, negative, trust=None, program=None, probe=None, storage=False, boot_data=False, file_test=False,
+               disk_root=False):
     layout = PRELINK if trust is not None else NATIVE
     ram, entry = load_kernel(data, layout)
-    args, tree = prepare(layout, guest=True, ramdisk=program is not None, storage=storage, boot_data=boot_data)
+    args, tree = prepare(layout, guest=True, ramdisk=program is not None, storage=storage, boot_data=boot_data,
+                         disk_root=disk_root)
     if program is not None:
-        trust, disk = guest_init.fixtures(trust, program, probe, storage, boot_data)
+        trust, disk = guest_init.fixtures(trust, program, probe, storage, boot_data, file_test)
         start = RAMDISK_ADDR - layout.physical
         ram[start:start + len(disk)] = disk
     elif trust is not None and hashlib.sha256(trust).hexdigest() != prelink_inputs.TRUST_SHA:
@@ -391,19 +419,29 @@ def main():
     storage = parser.add_mutually_exclusive_group()
     storage.add_argument("--storage", action="store_true", help="check APFS discovery before the mount syscall")
     storage.add_argument("--apfs", action="store_true", help="require a read-only APFS data mount")
+    storage.add_argument("--apfs-file", action="store_true", help="verify an 8193-byte APFS file and EOF")
+    storage.add_argument("--apfs-root", action="store_true", help="probe disk1s1 as root, stopping before PID 1")
     storage.add_argument("--apfs-direct", action="store_true", help="reproduce the direct userspace mount request")
     parser.add_argument("--docker", metavar="IMAGE", help="run QEMU in the specified container image")
     parser.add_argument("--diagnose", action="store_true", help="run only the positive guest with a longer prelink timeout, or continue native to panic")
     opts = parser.parse_args()
-    opts.storage = opts.storage or opts.apfs or opts.apfs_direct
+    opts.apfs = opts.apfs or opts.apfs_file
+    if opts.apfs_root and opts.ramdisk:
+        parser.error("--apfs-root excludes --ramdisk")
+    opts.storage = opts.storage or opts.apfs or opts.apfs_direct or opts.apfs_root
     if opts.storage:
-        opts.ramdisk = opts.prelink = True
+        opts.prelink = True
+        opts.ramdisk = not opts.apfs_root
         opts.kernel = opts.kernel or KERNEL.parent.parent / "stallion-storage/kernel.macho"
     if opts.ramdisk and not opts.prelink:
         parser.error("--ramdisk requires --prelink")
     layout = PRELINK if opts.prelink else NATIVE
     steps = PRELINK_STEPS if opts.prelink else STEPS
-    if opts.apfs:
+    if opts.apfs_root:
+        steps = DISK_ROOT
+    elif opts.apfs_file:
+        steps, executable, symbols = APFS_STEPS, "file-init", guest_init.FILE_USER
+    elif opts.apfs:
         steps, executable, symbols = APFS_STEPS, "volume-init", guest_init.VOLUME_USER
     elif opts.storage:
         steps = DIRECT_STEPS if opts.apfs_direct else DISK_STEPS
@@ -411,7 +449,7 @@ def main():
     elif opts.ramdisk:
         steps, executable, symbols = ROOT_STEPS, "guest-init", guest_init.USER
     opts.kernel = opts.kernel or (KERNEL.parent.parent / "stallion-prelink/kernel.macho" if opts.prelink else KERNEL)
-    trust = program = probe = disk = None
+    trust = program = probe = disk = reference = None
     try:
         data = opts.kernel.read_bytes()
         if opts.prelink:
@@ -420,10 +458,15 @@ def main():
             prelink_inputs.validate(record, data, trust)
         if opts.ramdisk:
             program = opts.kernel.with_name(executable).read_bytes()
-            if opts.storage:
-                disk = opts.kernel.with_name("data.img").resolve()
-                sector = guest_init.inspect_disk(disk)
             probe = secrets.token_bytes(guest_init.PROBE_SIZE)
+        if opts.storage:
+            disk = opts.kernel.with_name("files.img" if opts.apfs_file or opts.apfs_root else "data.img").resolve()
+            if opts.apfs_file:
+                with disk.with_name("stallion.bin").open("rb") as f:
+                    reference = f.read(guest_init.FILE_SIZE + 1)
+                if len(reference) != guest_init.FILE_SIZE:
+                    raise ValueError("expected an 8193-byte stallion.bin")
+            sector = guest_init.inspect_disk(disk)
     except (OSError, KeyError, TypeError, ValueError) as error:
         parser.error(str(error))
     digest = hashlib.sha256(data).hexdigest()
@@ -437,7 +480,7 @@ def main():
     missing = set((*steps[1:], *PANICS, RESULT, "_msgbuf")) - syms.keys()
     if opts.prelink:
         missing |= DRIVER_STATE.keys() - syms.keys()
-    if opts.ramdisk:
+    if opts.ramdisk or opts.apfs_root:
         missing |= {"_rootdevice", "_rootvnode"} - syms.keys()
     if opts.storage:
         missing.discard("mount return")
@@ -448,7 +491,7 @@ def main():
     print(f"Kernel SHA-256 {digest}")
     modes = ("diagnose",) if opts.diagnose else ("checkpoint", "wrong-id")
     for mode in modes:
-        filename = output_name(steps, mode)
+        filename = output_name(steps, mode, opts.apfs_file)
         report = {"mode": mode, "sha256": digest, "events": [], "passed": False}
         if opts.prelink:
             report["extensions"] = len(record["components"])
@@ -459,17 +502,20 @@ def main():
                 report["probe_sha256"] = hashlib.sha256(probe).hexdigest()
                 report["guest_init"] = executable
                 report["guest_init_sha256"] = hashlib.sha256(program).hexdigest()
-                if opts.storage:
-                    report["sector_sha256"] = sector
-            ram, syms["entry"] = boot_image(data, mode == "wrong-id", trust, program, probe, opts.storage, opts.apfs)
+            if opts.storage:
+                report["sector_sha256"] = sector
+            ram, syms["entry"] = boot_image(data, mode == "wrong-id", trust, program, probe, storage=opts.storage,
+                                             boot_data=opts.apfs, file_test=opts.apfs_file, disk_root=opts.apfs_root)
             if opts.ramdisk:
                 start = TRUST_ADDR - layout.physical
                 report["vm_trust_sha256"] = hashlib.sha256(ram[start:start + GUEST_TRUST_SIZE]).hexdigest()
             with tempfile.TemporaryDirectory(dir=OUT) as tmp:
                 path = Path(tmp) / "ram.bin"
                 path.write_bytes(ram)
-                guest(opts.docker, path, syms, mode, report, layout, steps, disk)
+                guest(opts.docker, path, syms, mode, report, layout, steps, disk, reference)
             if opts.prelink and mode != "wrong-id":
+                if opts.apfs_file and not report.get("apfs_file", {}).get("verified"):
+                    raise RuntimeError("APFS file verification failed, see apfs_file in the JSON report")
                 if not report.get("prelink") or not all(report["prelink"].values()):
                     raise RuntimeError(f"incomplete prelink evidence: {report.get('prelink')}")
                 print("GICv3 timer interrupts:", report["driver"]["_armcpu_timer_interrupts"])
@@ -477,9 +523,13 @@ def main():
                 raise RuntimeError("missing provider startup or self-test log")
             if opts.ramdisk and mode != "wrong-id":
                 print("Mounted md0 on / via mockfs. Verified 32 bytes read by EL0 PID 1 from /probe.bin.")
-            if opts.storage and mode != "wrong-id":
+            if opts.apfs_root and mode != "wrong-id":
+                print("Disk root accepted. Stopped at bsd_utaskbootstrap before PID 1.")
+            elif opts.storage and mode != "wrong-id":
                 print("VirtIO data disk verified. PID 1 found /dev/disk1s1.")
                 print("Read-only APFS mount verified." if opts.apfs or opts.apfs_direct else "Stopped before APFS mount.")
+            if opts.apfs_file and mode != "wrong-id":
+                print("Verified all 8193 bytes of /dev/stallion/stallion.bin and EOF.")
             report["passed"] = True
         except (RuntimeError, ValueError, OSError, struct.error) as err:
             report["error"] = str(err)

@@ -19,16 +19,24 @@ APFS_USER = {"_start": 0x100003e5c, "_discovered": 0x100003f08, "_done": 0x10000
 VOLUME_SHA = "2a978e9308b8f6eb6fc9573821e9cd894d39d472c89bde305042cf24c8519db3"
 VOLUME_CDHASH = bytes.fromhex("28b528a42ab2eb04b029aee84ff762c5ba213c62")
 VOLUME_USER = {"_start": 0x100003ecc, "_discovered": 0x100003f78, "_done": 0x100003fd8, "_failed": 0x100003fdc}
+FILE_SHA = "733cf4dff11819d414279e8c105243b3a5b0b4e27d7fbd2ff352a2aa2c952fa8"
+FILE_CDHASH = bytes.fromhex("6c066ded19d0e4bca3d833c19ada3e90a19304ff")
+FILE_USER = {"_start": 0x100003e44, "_discovered": 0x100003ef0, "_done": 0x100003fbc, "_failed": 0x100003fc0}
+FILE_SIZE = 2 * handoff.PAGE + 1
 PROBE_SIZE = 32
 
 
-def fixtures(trust, program, probe, storage=False, boot_data=False):
+def fixtures(trust, program, probe, storage=False, boot_data=False, file_test=False):
     """Keep both original modules intact. Only the VM gets a third test module."""
     if hashlib.sha256(trust).hexdigest() != prelink_inputs.TRUST_SHA:
         raise ValueError("wrong 21H461 trust bundle")
     if boot_data and not storage:
         raise ValueError("volume-init requires storage")
-    if boot_data:
+    if file_test and not boot_data:
+        raise ValueError("file-init requires the APFS boot mount")
+    if file_test:
+        expected, cdhash = FILE_SHA, FILE_CDHASH
+    elif boot_data:
         expected, cdhash = VOLUME_SHA, VOLUME_CDHASH
     elif storage:
         expected, cdhash = APFS_SHA, APFS_CDHASH
@@ -98,9 +106,25 @@ def volume(page, count):
             "blocks": struct.unpack_from("<Q", page, 8)[0], "entries": names}
 
 
-def disk_evidence(log, report, require_mount, *, boot_data=False):
+def file_evidence(reference, actual, count, eof, close, names):
+    """Compare the EL0 buffer with the independent source, never the md0 probe."""
+    if len(reference) != FILE_SIZE:
+        raise ValueError("wrong APFS reference length")
+    return {
+        "name": "stallion.bin",
+        "bytes": count,
+        "eof_read": eof,
+        "close": close,
+        "expected_sha256": hashlib.sha256(reference).hexdigest(),
+        "actual_sha256": hashlib.sha256(actual).hexdigest(),
+        "verified": (names.count("stallion.bin") == 1 and count == FILE_SIZE
+                     and eof == 0 and close == 0 and actual == reference),
+    }
+
+
+def transport_evidence(log, report):
     state = report.get("storage", {})
-    checks = {
+    return {
         "storage_abi": state.get("class_layout") is True,
         "virtio": (state.get("_native_virtio_ready") == 1
                    and state.get("_native_virtio_mmio_physical") == 0x0a000000
@@ -111,8 +135,22 @@ def disk_evidence(log, report, require_mount, *, boot_data=False):
                    and state.get("sector_sha256") == report["sector_sha256"]),
         "apfs_container": ("disk0 stable checkpoint indices:" in log
                            and "Container corruption detected" not in log),
-        "devfs": {"disk0", "disk1", "disk1s1"} <= set(report.get("devices", [])),
     }
+
+
+def disk_root_evidence(log, report):
+    checks = transport_evidence(log, report)
+    checks["root_selected"] = (report.get("root_device") == "disk1s1" and "BSD root: disk1s1," in log)
+    checks["apfs_root_mount"] = (checks["root_selected"] and report.get("mount_errno") == 0
+                                 and "disk1s1 mount-complete volume Stallion" in log)
+    checks["root_ready"] = (checks["apfs_root_mount"] and not report.get("panic")
+                            and int(report.get("root_vnode", "0"), 16) != 0)
+    return checks
+
+
+def disk_evidence(log, report, require_mount, *, boot_data=False):
+    checks = transport_evidence(log, report)
+    checks["devfs"] = {"disk0", "disk1", "disk1s1"} <= set(report.get("devices", []))
     if require_mount or boot_data:
         fs = report.get("volume", {})
         checks["apfs_mount"] = (report.get("mount_errno") == 0 and fs.get("type") == "apfs"

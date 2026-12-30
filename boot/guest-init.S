@@ -106,6 +106,36 @@ _discovered:
     mov x16, #6
     svc #0x80
     b.cs _failed
+#ifdef STALLION_APFS_FILE
+    // Keep the statfs and directory page above a three-page read buffer.
+    mov x26, sp
+    sub sp, sp, #3, lsl #12
+    adr x0, Lfile
+    mov x1, #0
+    mov x2, #0
+    mov x16, #5
+    svc #0x80
+    b.cs _failed
+    mov x23, x0
+    mov x1, sp
+    mov x2, #8193
+    mov x16, #3
+    svc #0x80
+    b.cs _failed
+    mov x27, x0
+    mov x0, x23
+    add x1, sp, #2, lsl #12
+    add x1, x1, #1
+    mov x2, #1                    // expect EOF
+    mov x16, #3
+    svc #0x80
+    b.cs _failed
+    mov x28, x0
+    mov x0, x23
+    mov x16, #6
+    svc #0x80
+    b.cs _failed
+#endif
 #endif
 _done:
     b _done
@@ -124,4 +154,8 @@ Ldevice:
 #endif
 Lmountpoint:
     .asciz "/dev/stallion"
+#ifdef STALLION_APFS_FILE
+Lfile:
+    .asciz "/dev/stallion/stallion.bin"
+#endif
 #endif

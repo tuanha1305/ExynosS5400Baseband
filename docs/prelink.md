@@ -63,7 +63,7 @@ Inspect `build/xnu-virt/ramdisk-checkpoint.json` and `ramdisk-checkpoint.log`. T
 
 The process loops at its completion marker until QEMU stops. This test covers one static executable on mockfs. It does not exercise APFS, persistent storage, Apple's launchd, an OS distribution or any Pixel hardware.
 
-The separate [storage profile](storage.md) attaches a read-only VirtIO data disk and checks APFS discovery, the read-only boot mount and directory access from PID 1.
+The separate [storage profile](storage.md) attaches a read-only VirtIO data disk and checks APFS discovery, the read-only boot mount and a file read from PID 1. The separate APFS root probe stops at root authentication.
 
 ## Memory and scope
 

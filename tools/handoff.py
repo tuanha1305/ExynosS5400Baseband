@@ -80,13 +80,15 @@ def volatile_nvram():
     return bytes(bank)
 
 
-def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=False):
+def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=False, disk_root=False):
     """Caller must own the full range after any runtime reservations."""
     validate(layout, json.loads(stallion.MEMORY.read_text()))
     p, size, v = layout.physical, layout.size, layout.virtual
     if boot_data and not storage:
         raise ValueError("boot data requires VirtIO storage")
-    if storage and not ramdisk:
+    if disk_root and (not storage or ramdisk or boot_data or layout != PRELINK or not guest):
+        raise ValueError("disk root requires only the prelinked QEMU storage guest")
+    if storage and not (ramdisk or disk_root):
         raise ValueError("VirtIO storage requires the md0 test root")
     if ramdisk and (layout != PRELINK or not guest):
         raise ValueError("RAMDisk requires the prelinked QEMU guest")
@@ -117,7 +119,7 @@ def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=Fals
             chosen_props[b"crypto-hash-method"] = b"sha2-384\0"
 
         if storage:
-            chosen_props[b"osenvironment"] = b"ramdisk\0"
+            chosen_props[b"osenvironment"] = b"main\0" if disk_root else b"ramdisk\0"
 
     def encode(entry):
         return adt.encode(entry.props, [encode(child) for child in entry.children.values()])
@@ -186,6 +188,8 @@ def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=Fals
         command = b"-v cpus=1 kt_fixed_zones=120"
         if ramdisk:
             command += b" rd=md0"
+        if disk_root:
+            command += b" rd=disk1s1"
         if boot_data:
             command += b" stallion-data=1"
         args[108:108 + len(command)] = command

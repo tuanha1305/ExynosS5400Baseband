@@ -57,6 +57,53 @@ class StorageTest(unittest.TestCase):
         for line in log.splitlines():
             self.assertFalse(recorded(0x1d, line))
 
+    def test_apfs_file_evidence(self):
+        data = bytes(range(256)) * 32 + b"!"
+        args = dict(reference=data, actual=data, count=8193, eof=0, close=0, names=[".", "..", "stallion.bin"])
+        result = guest_init.file_evidence(**args)
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["actual_sha256"], hashlib.sha256(data).hexdigest())
+        for change in (dict(actual=data[:-1]), dict(actual=data + b"!"), dict(actual=data[:-1] + b"?"),
+                       dict(count=8192), dict(eof=1), dict(close=1), dict(names=[".", ".."]),
+                       dict(names=["stallion.bin"] * 2)):
+            with self.subTest(field=next(iter(change))):
+                self.assertFalse(guest_init.file_evidence(**(args | change))["verified"])
+        for reference in (data[:-1], data + b"!"):
+            with self.assertRaisesRegex(ValueError, "reference length"):
+                guest_init.file_evidence(**(args | dict(reference=reference)))
+
+    def test_disk_root_handoff(self):
+        opts = dict(guest=True, storage=True, disk_root=True)
+        args, tree = handoff.prepare(handoff.PRELINK, **opts)
+        command = args[108:].split(b"\0", 1)[0].split()
+        self.assertIn(b"rd=disk1s1", command)
+        self.assertNotIn(b"rd=md0", command)
+        self.assertNotIn(b"stallion-data=1", command)
+        chosen = adt.parse(tree).children[b"chosen"]
+        self.assertEqual(chosen.props[b"osenvironment"], b"main\0")
+        regions = chosen.children[b"memory-map"].props
+        self.assertNotIn(b"RAMDisk", regions)
+        self.assertEqual(struct.unpack("<QQ", regions[b"TrustCache"]), (handoff.TRUST_ADDR, handoff.TRUST_SIZE))
+        for conflict in (dict(guest=False), dict(storage=False), dict(ramdisk=True), dict(boot_data=True)):
+            with self.assertRaisesRegex(ValueError, "disk root"):
+                handoff.prepare(handoff.PRELINK, **(opts | conflict))
+
+    def test_disk_root_mount_is_not_boot(self):
+        log = "BSD root: disk1s1, major 1, minor 2\ndisk1s1 mount-complete volume Stallion"
+        report = dict(root_device="disk1s1", mount_errno=0, panic="rootvp not authenticated after mounting")
+        checks = xnu_virt.prelink_state(log, {}, report, disk_root=True)
+        self.assertTrue(checks["apfs_root_mount"])
+        self.assertFalse(checks["root_ready"])
+        for key in ("devfs", "waiting_for_media", "md0_root", "pid_one"):
+            self.assertNotIn(key, checks)
+        report.pop("panic")
+        self.assertFalse(guest_init.disk_root_evidence(log, report)["root_ready"])
+        report["root_vnode"] = "0x1234"
+        self.assertTrue(guest_init.disk_root_evidence(log, report)["root_ready"])
+        for change in (dict(mount_errno=1), dict(root_device="md0"), dict(root_vnode="0x0")):
+            self.assertFalse(guest_init.disk_root_evidence(log, report | change)["root_ready"])
+        self.assertFalse(guest_init.disk_root_evidence(log.splitlines()[0], report)["root_ready"])
+
     def test_fixture_geometry(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "data.img"

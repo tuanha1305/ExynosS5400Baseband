@@ -1,6 +1,6 @@
 # Read-only APFS data disk on QEMU
 
-The Stallion storage profile boots the [mockfs guest](prelink.md#mount-a-test-root-and-run-pid-1) on `md0` and attaches an empty 128 MiB APFS container via VirtIO. With `--apfs`, XNU mounts `/dev/disk1s1` on `/dev/stallion` read-only during boot. The local test program runs as PID 1, lists devfs and reads the mounted root directory. The mounted APFS volume is empty. The boot root remains mockfs.
+The Stallion storage profile boots the [mockfs guest](prelink.md#mount-a-test-root-and-run-pid-1) on `md0` and attaches a 128 MiB APFS container via VirtIO. With `--apfs`, XNU mounts `/dev/disk1s1` on `/dev/stallion` read-only during boot. The local test program runs as PID 1, lists devfs and reads the mounted root directory. The `--apfs-file` variant also verifies a file on the volume. Both use mockfs as the boot root. The separate `--apfs-root` diagnostic reaches root authentication and stops before PID 1.
 
 ## Reproduce
 
@@ -42,10 +42,48 @@ python tools/xnu_virt.py --docker s5400-qemu:local --apfs-direct
 Get-Content build/xnu-virt/direct-checkpoint.log -Tail 10
 ```
 
-The boot mount follows the lifecycle of UniXNU's [data volume initialization](https://github.com/UniXNU/UniXNU/blob/8d507acef18c003e276199af3a72edecf27fa881/patches/xnu/offline-owner-systemos-mount.patch). Only the storage development kernel compiles this code, and only `--apfs` sets `stallion-data=1`. The [static test program](../boot/guest-init.S) for this mode only inspects the mounted directory. It has no raw disk operation. Each VM trusts the pinned build of its own test program in addition to the two original trust modules. The runner requires the Image4, AMFI and sandbox policy logs. The 32-byte file read still occurs on mockfs. Reading file contents from APFS remains untested.
+The boot mount follows the lifecycle of UniXNU's [data volume initialization](https://github.com/UniXNU/UniXNU/blob/8d507acef18c003e276199af3a72edecf27fa881/patches/xnu/offline-owner-systemos-mount.patch). Only the storage development kernel compiles this code, and both `--apfs` and `--apfs-file` set `stallion-data=1`. The [static test program](../boot/guest-init.S) uses filesystem calls. Each mockfs VM trusts the pinned build of its own test program in addition to the two original trust modules. The runner requires the Image4, AMFI and sandbox policy logs. The separate 32-byte read from `/probe.bin` checks mockfs.
+
+## Verify a file across three APFS blocks
+
+After building the storage kernel above, install the optional writer dependencies in the x86-64 Ubuntu 24.04 build container. The extra kernel image and modules are extracted for QEMU only. This step needs access to the Ubuntu package archive and GitHub.
+
+```powershell
+docker exec $name apt-get update -qq
+if ($LASTEXITCODE) { throw "Package index failed" }
+docker exec $name apt-get install -y --no-install-recommends qemu-system-x86 busybox-static zstd kmod linux-headers-6.8.0-31-generic gcc-13
+if ($LASTEXITCODE) { throw "Writer prerequisites failed" }
+docker exec $name bash port/unixnu/linux/apfs.sh --files
+if ($LASTEXITCODE) { throw "APFS writer failed" }
+foreach ($file in "files.img","stallion.bin","file-init") {
+    docker cp "${name}:/work/port/build/guest-init/$file" "$target/$file"
+    if ($LASTEXITCODE) { throw "Copy failed for $file" }
+}
+$before = (Get-FileHash "$target/files.img").Hash
+python tools/xnu_virt.py --docker s5400-qemu:local --apfs-file
+if ($LASTEXITCODE) { throw "File test failed" }
+if ((Get-FileHash "$target/files.img").Hash -ne $before) { throw "APFS image changed" }
+$report = Get-Content build/xnu-virt/apfs-file-checkpoint.json -Raw | ConvertFrom-Json
+$report.apfs_file
+```
+
+The [writer](../unixnu/linux/apfs-writer.sh) builds [linux-apfs-rw at 84d02be](https://github.com/linux-apfs/linux-apfs-rw/tree/84d02be3d0d9cbbd38cbd1b71866dd275c1427a4) and loads it only in a temporary Linux QEMU VM with no network. Its only writable disk is a copy of a freshly formatted image. It creates an empty `/dev` directory and a random 8193-byte `/stallion.bin`, unmounts, remounts read-only and compares the bytes. The builder runs `apfsck` offline before publishing the pair. Keep `files.img` and its reference `stallion.bin` from the same run. The empty `data.img` stays separate.
+
+The ARM64 XNU VM receives only the read-only disk and its normal boot inputs. PID 1 opens `/dev/stallion/stallion.bin`, reads two 4096-byte blocks plus one byte, requests a further byte at EOF and closes the descriptor. The runner compares the EL0 buffer byte for byte with the host reference and records both SHA-256 values. It also requires a single directory entry for the file, the exact read length and zero returns for the EOF read and close. Changing one bit in the last byte of a **copy** of the reference made the test fail as expected.
+
+## Probe the boot root separately
+
+```powershell
+# Expected to exit nonzero with the generated data volume
+python tools/xnu_virt.py --docker s5400-qemu:local --apfs-root
+Get-Content build/xnu-virt/apfs-root-checkpoint.json -Raw | ConvertFrom-Json | Select-Object root_device,mount_errno,panic,prelink
+Get-Content build/xnu-virt/apfs-root-checkpoint.log -Tail 16
+```
+
+This diagnostic selects `rd=disk1s1` with the two original trust modules and no RAM disk, test executable or boot data mount. XNU selects the volume and `vfs_mountroot` returns 0. The APFS log confirms the mount and reports that root hash authentication is required. The generated data volume lacks an authenticated system snapshot. XNU panics with `rootvp not authenticated after mounting` before PID 1. The report distinguishes `root_selected`, `apfs_root_mount` and `root_ready`. Only the first two are true. The diagnostic retains the normal authentication checks and would stop at `bsd_utaskbootstrap` on success.
 
 ## Scope of the bindings
 
 The [storage configuration](../unixnu/configs/stallion_storage_defconfig) links SoftwareAES and VirtioMmioBlock against the original extensions. A build-local [platform patch](../unixnu/kernel/armdt-qemu.patch) publishes devices below `/qemu-io` while the board check still reads the Pixel `/arm-io` data. QEMU 8.2.2 bus 0 uses the 512-byte MMIO window at `0x0a000000`.
 
-The [storage symbols](../unixnu/scripts/storage-bindings.S) apply only to 21H461 with the pinned prelink slide. They were measured against the diskless Stallion prelink using the static class and dispatch checks in [UniXNU's storage audit](https://github.com/UniXNU/UniXNU/blob/8d507acef18c003e276199af3a72edecf27fa881/scripts/audit-storage-interface.py) with LLVM DWARF tools and IOStorageFamily `e45fbe30`. The runner checks the live superclass link and class sizes (0x90 and 0x88). Requalify these addresses before changing OS builds. The guest has no Pixel UFS controller, persistent data, APFS root or modem operation.
+The [storage symbols](../unixnu/scripts/storage-bindings.S) apply only to 21H461 with the pinned prelink slide. They were measured against the diskless Stallion prelink using the static class and dispatch checks in [UniXNU's storage audit](https://github.com/UniXNU/UniXNU/blob/8d507acef18c003e276199af3a72edecf27fa881/scripts/audit-storage-interface.py) with LLVM DWARF tools and IOStorageFamily `e45fbe30`. The runner checks the live superclass link and class sizes (0x90 and 0x88). Requalify these addresses before changing OS builds. Pixel UFS, writable persistent storage under XNU, a fully booted APFS root and modem operation remain untested.
