@@ -77,6 +77,19 @@ For a lower RAM requirement, include `OS` before `SystemVolume` in the fetch com
 
 The [input checker](../tools/system_root.py) uses the OS and SystemVolume SHA-384 digests shared by the Erase and Update j120ap identities in the 21H461 BuildManifest. It expands the original UDIF with UniXNU's reader. On every run it checks the entire raw disk against a separate SHA-256 pin before using any build-specific offset. All modes attach the disk read-only. The direct probes supply no RAM disk or test program. The data mode adds the same VM-only trust entry for its pinned local executable as the [mockfs tests](prelink.md). Neither the restore members nor their expanded contents belong in Git.
 
+## How this compares with UniXNU
+
+UniXNU reports several distinct milestones. A passing upstream test can mean that the expected rejection occurred.
+
+| Reference | What the evidence establishes |
+| --- | --- |
+| [Pixel 9 Pro XL (Komodo)](https://unixnu.com/devices/komodo) | Firmware and kernel entry probes ran on hardware. The device record still lists root integration as pending. |
+| [Original 21H461 QEMU test](https://github.com/UniXNU/UniXNU/blob/8d507acef18c003e276199af3a72edecf27fa881/scripts/check-original-apfs-root-checkpoints.py) | The unsealed restore volume mounts after 167 reads. The test expects the kernel to reject that root before userspace. This matches Stallion. |
+| [UniXNU VerifiedRoot](https://unixnu.com/drivers/verified-root) | A separate trust model checks a policy signed by the owner. A successful owner-policy check leaves Apple authentication of the original restore disk unproven. |
+| [Xiaomi Pad 6S Pro (Sheng)](https://unixnu.com/devices/sheng#storage) | The device record lists its own storage and root integration. This evidence applies to Sheng. |
+
+Stallion's [storage profile](../unixnu/configs/stallion_storage_defconfig) uses VirtIO on QEMU. The direct probes measure XNU's root authentication result. The RAM-root test establishes read access to the restore volume only.
+
 ## Findings
 
 All three traces show a GPT partition at `disk0s1`, the selected APFS checkpoint at transaction 418 and a completed mount of `DawnUpdate21H461.J120J121J207J208OS`. The disk has 11,870,275 sectors. The guest recorded 167 VirtIO reads and zero read failures in each run.
