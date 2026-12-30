@@ -45,7 +45,9 @@ def phone_index(read, build, radio):
     return int(index)
 
 
-def inspect(path, libfdt=None, read=None):
+def inspect(path, libfdt=None, read=None, *, boot=False):
+    if boot and not libfdt:
+        raise ValueError("boot layout verification requires --libfdt")
     if read and not libfdt:
         raise ValueError("device comparison needs --libfdt")
     with path.open("rb") as stream:
@@ -72,7 +74,7 @@ def inspect(path, libfdt=None, read=None):
                       "signature_verified": False}
             if libfdt:
                 index = phone_index(read, build, version) if read else None
-                result.update(stock.check_images(archive, libfdt, BOARD, build, version, index, digest))
+                result.update(stock.check_images(archive, libfdt, BOARD, build, version, index, digest, boot=boot))
                 if index is not None:
                     result["device_dtbo_index"] = index
             return result
@@ -83,8 +85,9 @@ if __name__ == "__main__":
     cli.add_argument("archive", type=Path)
     cli.add_argument("--libfdt", help="verify stock board resources using this libfdt library")
     cli.add_argument("--device", action="store_true", help="also compare selected ADB phone properties")
+    cli.add_argument("--boot-layout", action="store_true", help="inspect the pinned Android 17 boot partitions")
     args = cli.parse_args()
     try:
-        print(json.dumps(inspect(args.archive, args.libfdt, adb if args.device else None), indent=2))
+        print(json.dumps(inspect(args.archive, args.libfdt, adb if args.device else None, boot=args.boot_layout), indent=2))
     except (OSError, ValueError, zipfile.BadZipFile, subprocess.TimeoutExpired) as exc:
         sys.exit(str(exc))

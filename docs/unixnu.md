@@ -79,6 +79,26 @@ The Android 17 ZIP (4,475,372,209 bytes) matched SHA-256 `d1d2550268de9fd4bfdd4f
 
 All four packaged base trees with overlay ID `0x61306`, revision `0x10000`, matched the board profile. The overlay digest differs from Android 16. A separate check found the Stallion panel and touch geometry on every merged tree. Each tree describes one 2 GiB bank and has no `simple-framebuffer` node. The [runtime memory checks](uefi.md#check-stallion-ram) remain necessary.
 
+### Inspect Android 17 boot partitions
+
+Install Python lz4 for this optional step. With the local CP3A.261005.005 factory ZIP and libfdt, run the following.
+
+```sh
+python3 tools/firmware.py /path/to/stallion-cp3a.261005.005-factory-d1d25502.zip --libfdt libfdt.so.1 --boot-layout
+```
+
+The [layout reader](../tools/boot_layout.py) checks the pinned factory digest before opening nested images through the firmware checker. It reports SHA-256 and lengths, parses the [v4 boot header](https://source.android.com/docs/core/architecture/bootloader/boot-image-header), checks the [AVB footer](https://android.googlesource.com/platform/external/avb/+/refs/heads/main/libavb/avb_footer.h) and vbmeta extents, and decodes legacy LZ4. It also checks the bootloader requirement, overlay index and panel geometry on all four trees. Structural checks leave signature verification explicitly false.
+
+| Partition | CP3A.261005.005 observation |
+| --- | --- |
+| boot | 64 MiB, 4096-byte pages, 1584-byte header, 16637222-byte kernel, empty ramdisk |
+| init_boot | 8 MiB, no kernel, 2690142-byte compressed ramdisk |
+| vendor_boot | 64 MiB, 2048-byte pages, two fragments, no DTB |
+| vendor_kernel_boot | 64 MiB, one fragment, 1547478 bytes of concatenated DTBs |
+| dtbo | 16 MiB, overlay table length 1153841 bytes |
+
+The decompressed ARM64 kernel starts with a PE header and declares a zero text offset and 36306944 bytes of memory. Its Linux Image flags are 10. The boot header declares zero signature bytes, yet the stock boot image includes a separate 16384-byte region beginning with AVB metadata after the kernel and before the outer vbmeta. Never infer that a custom unsigned image will be accepted from that header field.
+
 ### Observed CP1A.260505.005 results
 
 The original Google ZIP passed. The Pixel 10a reported MP1.0, matching build and radio version `g5400i-251201-260127-B-14784805`, and DTBO index 8. All four base trees matched. The phone did not report a base DTB index. This compares the packaged descriptions with the driver profile and does not read the live kernel tree.

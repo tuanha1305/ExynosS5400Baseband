@@ -69,13 +69,23 @@ def compare(dtbo, vendor, libfdt, board, index):
             "matched_bases": len(bases), "base_sha256": bases}
 
 
-def check_images(outer, libfdt, board, build, radio, index, digest):
+def check_images(outer, libfdt, board, build, radio, index, digest, *, boot=False):
     prefix = f"{board}-{build.lower()}"
     package = unique(outer, f"{prefix}/image-{prefix}.zip", 6 * 1024**3)
     if package.compress_type != zipfile.ZIP_STORED:
         raise ValueError("expected stored image archive")
     limits = {"android-info.txt": 65536, "dtbo.img": 32 << 20,
               "vendor_kernel_boot.img": 128 << 20, "modem.img": 1024**3}
+    layout = {}
+    if boot:
+        if __package__:
+            from . import boot_layout, uefi
+        else:
+            import boot_layout
+            import uefi
+        if build != boot_layout.BUILD:
+            raise ValueError("boot layout check requires the pinned Android 17 build")
+        limits.update({"boot.img": 64 << 20, "init_boot.img": 8 << 20, "vendor_boot.img": 64 << 20})
     data = {}
     with outer.open(package) as stream, zipfile.ZipFile(stream) as inner:
         entries = [unique(inner, name, size) for name, size in limits.items()]
@@ -84,11 +94,28 @@ def check_images(outer, libfdt, board, build, radio, index, digest):
                 with inner.open(entry) as modem:
                     data[entry.filename] = {"bytes": entry.file_size, "sha256": digest(modem)}
             else:
-                data[entry.filename] = inner.read(entry)
+                raw = inner.read(entry)
+                if boot and entry.filename.endswith(".img"):
+                    layout[entry.filename] = boot_layout.inspect(entry.filename, raw)
+                if entry.filename not in ("boot.img", "init_boot.img", "vendor_boot.img"):
+                    data[entry.filename] = raw
     lines = data["android-info.txt"].decode("ascii").splitlines()
     for name, value in (("board", board), ("version-baseband", radio)):
         key = f"require {name}="
         if [line for line in lines if line.startswith(key)] != [key + value]:
             raise ValueError(f"unexpected {name} requirement in android-info.txt")
     result = compare(data["dtbo.img"], data["vendor_kernel_boot.img"], libfdt, board, index)
-    return {"stock_tree": result, "modem_image": data["modem.img"]}
+    report = {"stock_tree": result, "modem_image": data["modem.img"]}
+    if boot:
+        if [s for s in lines if s.startswith("require version-bootloader=")] != [
+                "require version-bootloader=" + boot_layout.BOOTLOADER]:
+            raise ValueError("unexpected bootloader requirement")
+        size = uefi.display_profile()
+        table = data["dtbo.img"]
+        overlay = select_overlay(table[:struct.unpack_from(">I", table, 4)[0]], 0x61306, expected_index=8)
+        for base in dtbs(data["vendor_kernel_boot.img"]):
+            uefi.check_tree(Tree(libfdt, base, overlay), size)
+        if result["matched_bases"] != 4:
+            raise ValueError("expected four Android 17 base trees")
+        report.update(boot_layout=layout, bootloader=boot_layout.BOOTLOADER, overlay_index=8)
+    return report
