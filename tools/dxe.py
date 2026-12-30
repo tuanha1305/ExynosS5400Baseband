@@ -30,13 +30,14 @@ STORAGE_DRIVERS = (
 )
 BDS_DRIVERS = ("Probe/Bds.inf", *PLATFORM_DRIVERS[1:], *STORAGE_DRIVERS)
 BDS_FV_SIZE = 0x30000
-DISK_MODES = ("bds", "loader")
+LOADER_MODES = ("loader", "payload")
+DISK_MODES = ("bds", *LOADER_MODES)
 DISPLAY_MODES = ("platform", *DISK_MODES)
 VOLUME_MODES = ("fv", *DISPLAY_MODES)
 
 
 def ram_size(guest):
-    return 0x50000000 if guest == "loader" else 0x20000000
+    return 0x50000000 if guest in LOADER_MODES else 0x20000000
 
 
 def stage_handoff(probe):
@@ -73,13 +74,13 @@ def compile_core(core, out, guest):
     if guest in DISK_MODES:
         drivers = BDS_DRIVERS
     if fv:
-        files = (("Platform.dsc.inc", "Screen.c", "Screen.inf", "Virt.h", "Ramfb.c", "Ramfb.inf")
+        files = (("Platform.dsc.inc", "Screen.c", "Screen.inf", "Pixels.h", "Virt.h", "Ramfb.c", "Ramfb.inf")
                  if devices else ("Provider.inf", "Provider.c", "Consumer.inf", "Consumer.c",
                                   "Driver.h", "Probe.dec"))
         if guest in DISK_MODES:
             files += ("App.c", "App.inf", "Bds.c", "Bds.inf")
-        if guest == "loader":
-            files += ("Loader.c", "Loader.inf", "LoaderMap.h")
+        if guest in LOADER_MODES:
+            files += ("Loader.c", "Loader.inf", "LoaderMap.h", "Payload.h")
             stage_handoff(probe)
         for name in (*files, "Permissions.inf", "Permissions.c", "Stallion.fdf"):
             shutil.copy(ROOT / "tests/dxe" / name, probe)
@@ -89,7 +90,9 @@ def compile_core(core, out, guest):
     extra = """
       ArmMmuLib|UefiCpuPkg/Library/ArmMmuLib/ArmMmuBaseLib.inf
       PeCoffExtraActionLib|Probe/Permissions.inf""" if fv else ""
-    loader_flag = " -DSTALLION_QEMU_LOADER" if guest == "loader" else ""
+    loader_flag = " -DSTALLION_QEMU_LOADER" if guest in LOADER_MODES else ""
+    if guest == "payload":
+        loader_flag += " -DSTALLION_QEMU_PAYLOAD"
     platform += f"""
 [BuildOptions]
   RELEASE_CLANGPDB_AARCH64_CC_FLAGS = -DVM_HEAP_LIMIT={0x44000000 + heap_size(guest):#x} -DVM_RAM_SIZE={ram_size(guest):#x}{loader_flag}
@@ -107,7 +110,7 @@ def compile_core(core, out, guest):
     if fv:
         platform += "".join(f"  {driver}\n" for driver in drivers)
     if guest in DISK_MODES:
-        platform += "  Probe/Loader.inf\n" if guest == "loader" else "  Probe/App.inf\n"
+        platform += "  Probe/Loader.inf\n" if guest in LOADER_MODES else "  Probe/App.inf\n"
     if devices:
         platform += "!include Probe/Platform.dsc.inc\n"
     (work / "StallionDxe.dsc").write_text(platform)
@@ -240,7 +243,7 @@ def build(core, out, guest="dxe"):
                 else:
                     import bds
                 bds.build_disks(binaries, out, guest)
-                if guest == "loader":
+                if guest in LOADER_MODES:
                     flags.append("-DSTALLION_QEMU_LOADER")
                 flags.append("-DSTALLION_QEMU_BDS")
             else:

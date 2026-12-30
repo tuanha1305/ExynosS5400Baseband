@@ -11,15 +11,20 @@
   Loader.c
   LoaderData.h
   LoaderMap.h
+  Pixels.h
+  Payload.h
   Virt.h
 
 [Packages]
   MdePkg/MdePkg.dec
+  UefiCpuPkg/UefiCpuPkg.dec
 
 [LibraryClasses]
   UefiApplicationEntryPoint
   BaseLib
   BaseMemoryLib
+  ArmMmuLib
+  CacheMaintenanceLib
 
 [Protocols]
   gEfiBdsArchProtocolGuid

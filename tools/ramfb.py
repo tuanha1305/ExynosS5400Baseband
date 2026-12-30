@@ -8,7 +8,7 @@ import time
 READY = "GOP 1080x2424 pitch 4352 verified"
 
 
-def check_screen(ppm, el2, application=False, exited=False):
+def check_screen(ppm, el2, application=False, exited=False, payload=False):
     header = b"P6\n1080 2424\n255\n"
     if not ppm.startswith(header) or len(ppm) != len(header) + 1080 * 2424 * 3:
         raise ValueError("unexpected QEMU screen dimensions or format")
@@ -20,7 +20,12 @@ def check_screen(ppm, el2, application=False, exited=False):
             raise ValueError(f"unexpected scanout pixel at {x},{y}")
 
     check(88, 120, "61efd0")       # header
-    if exited:
+    if payload:
+        check(190, 1336, "eaf5ff")  # second row of the M in MACH-O VM
+        check(540, 1368, "eaf5ff")  # hyphen
+        check(322, 1482, "61efd0")  # A in ARM64 RUNNING
+        check(927, 1503, "09131f")
+    elif exited:
         check(180, 1324, "eaf5ff")  # UEFI EXIT written after ExitBootServices
         check(927, 1503, "61efd0")  # end of the direct scanout indicator
         check(927, 1504, "09131f")
@@ -64,7 +69,7 @@ def capture(cmd, out, el2, *, ready=READY, guest="platform"):
         if vm.returncode or sum("return" in reply for reply in replies) != len(commands):
             raise RuntimeError(f"QMP capture failed: {replies}")
         check_screen((Path(folder) / "screen.ppm").read_bytes(), el2,
-                     application=guest == "bds", exited=guest == "loader")
+                     application=guest == "bds", exited=guest == "loader", payload=guest == "payload")
         name = f"{guest}-el{2 if el2 else 1}.png"
         (Path(folder) / "screen.png").replace(out / name)
         return serial.read_bytes()

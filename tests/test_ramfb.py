@@ -34,6 +34,17 @@ class RamfbTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "180,1324"):
             ramfb.check_screen(self.ppm, False, application=True)
 
+    def test_payload_screen(self):
+        with self.assertRaisesRegex(ValueError, "190,1336"):
+            ramfb.check_screen(self.ppm, False, payload=True)
+        self.pixel(190, 1336, "eaf5ff")
+        self.pixel(540, 1368, "eaf5ff")
+        self.pixel(322, 1482, "61efd0")
+        ramfb.check_screen(self.ppm, False, payload=True)
+        self.pixel(927, 1503, "61efd0")
+        with self.assertRaisesRegex(ValueError, "927,1503"):
+            ramfb.check_screen(self.ppm, False, payload=True)
+
     def test_post_exit_indicator(self):
         self.pixel(180, 1324, "eaf5ff")
         with self.assertRaisesRegex(ValueError, "927,1503"):

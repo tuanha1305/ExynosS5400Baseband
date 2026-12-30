@@ -112,7 +112,7 @@ def build(mu, core, guest="capture"):
     check_map_config(coff, memory_map)
     # Normally supplied by EDK II AutoGen for the MMU library constructor.
     (OUT / "MmuAutoGen.h").write_text("extern EFI_GUID gArmMmuReplaceLiveTranslationEntryFuncGuid;\n")
-    if guest == "loader":
+    if guest in dxe.LOADER_MODES:
         run(CC, "-std=c11", "-fshort-wchar", "-I", inc, "-I", inc / "X64",
             ROOT / "tests/loader_map.c", "-o", "check-map")
         run("./check-map")
@@ -202,7 +202,8 @@ def exercise(name, image, dtb, expected, el2=False, display=True, disk="boot"):
     if devices and display:
         cmd += ["-device", "ramfb"]
     if devices and display and dtb == "panel.dtb" and disk == "boot":
-        ready = {"bds": bds.RETURNED, "loader": bds.HANDOFF}.get(image, ramfb.READY)
+        ready = {"bds": bds.RETURNED, "loader": bds.HANDOFF,
+                 "payload": bds.verified(el2)}.get(image, ramfb.READY)
         output = ramfb.capture(cmd, OUT, el2, ready=ready, guest=image)
     else:
         # The diagnostic spins at its last checkpoint. Bound every VM invocation.
@@ -222,7 +223,7 @@ def exercise(name, image, dtb, expected, el2=False, display=True, disk="boot"):
             if image == "fv":
                 expected += ["FV provider installed", f"FV consumer {panel}", "DXE dispatch verified"]
             elif image in dxe.DISK_MODES:
-                expected += bds.trace(disk, display, ramfb.READY, image)
+                expected += bds.trace(disk, display, ramfb.READY, image, el2)
             elif image == "platform":
                 if display:
                     expected += ["Platform driver ready", "CPU interrupts enabled",
@@ -261,6 +262,7 @@ def main():
     parser.add_argument("--platform", action="store_true", help="run the ARM CPU, GIC, timer and QEMU ramfb GOP")
     parser.add_argument("--bds", action="store_true", help="boot a separate BOOTAA64.EFI from a QEMU FAT disk")
     parser.add_argument("--loader", action="store_true", help="exit Boot Services and verify the ARM64 handoff")
+    parser.add_argument("--payload", action="store_true", help="load and enter a separate ARM64 Mach-O diagnostic")
     args = parser.parse_args()
     guest = "capture"
     if args.dxe:
@@ -273,6 +275,8 @@ def main():
         guest = "bds"
     if args.loader:
         guest = "loader"
+    if args.payload:
+        guest = "payload"
     OUT.mkdir(parents=True, exist_ok=True)
     if args.inputs:
         check_reference(args.edk2.resolve(), args.inputs, args.libfdt)
@@ -304,10 +308,13 @@ def main():
     exercise("disabled display", guest, "disabled.dtb", memory + reservations + absent)
     if guest in dxe.DISPLAY_MODES:
         exercise("missing ramfb", guest, "panel.dtb", memory + reservations + display, display=False)
-    if guest == "loader":
+    if guest in dxe.LOADER_MODES:
         for el2 in (False, True):
             exercise("stale key EL2" if el2 else "stale key EL1", guest, "panel.dtb",
                      memory + reservations + display, el2=el2, disk="retry")
+    if guest == "payload":
+        for disk in (*bds.PAYLOAD_ERRORS, "bad-data"):
+            exercise(disk, guest, "panel.dtb", memory + reservations + display, disk=disk)
     if guest in dxe.DISK_MODES:
         for disk in bds.ERRORS:
             exercise(f"BDS {disk}", guest, "panel.dtb", memory + reservations + display, disk=disk)
@@ -321,7 +328,7 @@ def main():
             regions.append(("ramfb", 0x4c000000))
         if guest in dxe.DISK_MODES:
             regions.append(("FAT", bds.ADDRESS))
-        if guest == "loader":
+        if guest in dxe.LOADER_MODES:
             regions.append(("handoff", 0x80010000))
         for label, address in regions:
             tree = template.replace("0x53000000", hex(address))

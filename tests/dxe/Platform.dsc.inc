@@ -7,6 +7,11 @@
   CpuExceptionHandlerLib|UefiCpuPkg/Library/CpuExceptionHandlerLib/DxeCpuExceptionHandlerLib.inf
   FrameBufferBltLib|MdeModulePkg/Library/FrameBufferBltLib/FrameBufferBltLib.inf
 
+[LibraryClasses.common.UEFI_APPLICATION]
+  ArmLib|MdePkg/Library/ArmLib/ArmBaseLib.inf
+  ArmMmuLib|UefiCpuPkg/Library/ArmMmuLib/ArmMmuBaseLib.inf
+  CacheMaintenanceLib|ArmPkg/Library/ArmCacheMaintenanceLib/ArmCacheMaintenanceLib.inf
+
 [PcdsFixedAtBuild]
   gArmTokenSpaceGuid.PcdGicDistributorBase|0x08000000
   gArmTokenSpaceGuid.PcdGicInterruptInterfaceBase|0x08010000

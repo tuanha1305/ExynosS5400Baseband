@@ -8,6 +8,7 @@
 [Sources]
   App.c
   Screen.c
+  Pixels.h
   Virt.h
 
 [Packages]

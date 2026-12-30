@@ -244,6 +244,32 @@ qemu-system-aarch64 -machine virt,gic-version=2 -cpu cortex-a72 -m 1280M \
 
 Replace `loader-boot.img` with `loader-retry.img` to see `Refreshing stale map key` before exit. Add `,virtualization=on` to the machine options for EL2.
 
+## Run a standalone ARM64 Mach-O in QEMU
+
+Use the same host tools and checkouts as the EFI loader test. Run this mode on its own.
+
+```sh
+python3 tools/bootshim.py --mu .work/mu-stallion --edk2 .work/mu-core --payload
+```
+
+The [builder](../tools/payload.py) compiles [a freestanding program](../tests/dxe/Payload.c) with Clang and LLD. It wraps the code in a minimal ARM64 Mach-O executable with two segment commands and an `LC_UNIXTHREAD` entry point. The build copies `STALLION.MAC` to the root of the FAT12 disk and compares the bytes read back with the original. The program lives outside both the EFI application and the firmware volume.
+
+The [EFI reader](../tests/dxe/Payload.h) accepts only this fixed layout on a trusted, locally generated VM disk. It checks the file length, header, segment ranges, permissions and thread entry before installing anything. It does not authenticate the image contents. Do not use this test with untrusted disks or on a phone.
+
+| QEMU physical address | Contents | Access after loading |
+| --- | --- | --- |
+| `0x80200000` | Mach-O header and load commands | Read and execute |
+| `0x80201000` | ARM64 entry and constants | Read and execute |
+| `0x80202000` | Eight initialized bytes and 4088 zero-filled bytes | Read and write |
+
+After verifying ownership, the loader copies the segments, synchronizes caches and updates the identity mapping. It obtains a new memory map before exiting Boot Services. The post-exit probe validates the ADT and branches to the physical entry with x0 pointing to `boot_args`, x1 through x3 cleared, SP reset to `0x80400000` and interrupts masked. The machine stays at the incoming exception level.
+
+The program checks its actual PC, registers, stack, code write protection, initialized data, zero fill, writable data and the root ADT compatibility string. It draws **MACH-O VM** and **ARM64 RUNNING** through the framebuffer and prints `Stallion payload verified at EL1` or `Stallion payload verified at EL2`. QMP checks the resulting screen. This exercises a diagnostic entry point. Booting XNU through this EFI path still requires support for its segment layout and CPU entry requirements.
+
+The harness also retries stale map keys at both levels. Eight negative disks cover a missing image, truncation, excess bytes, wrong CPU, malformed command, overlapping segments, writable code and an invalid entry. All must stop before exit. A ninth disk changes the data sentinel and must reach the program's own `Payload data mismatch` check.
+
+Inspect `build/bootshim/payload-el1.png`, `payload-el2.png`, `payload.log`, `payload/BOOTAA64.EFI` and `stallion.macho`. To replay the test, use the interactive loader command above with `payload.Image` and `payload-boot.img` in place of `loader.Image` and `loader-boot.img`.
+
 ## Exercise the VM
 
 On Ubuntu with `qemu-system-arm` and `qemu-efi-aarch64` installed, build with `--mu` above and run `sh tests/uefi.sh`. The script stages both applications separately in a temporary read-only virtual ESP. It expects the defaults from QEMU 8.2 and Ubuntu AAVMF 2024.02. Set `AAVMF` to override the firmware path.

@@ -13,6 +13,10 @@
 _Static_assert(sizeof(loader_args) == 0x480, "wrong boot_args ABI");
 _Static_assert(sizeof(loader_tree) <= 0x200000 - 0x20000, "tree overlaps image slot");
 
+#ifdef STALLION_QEMU_PAYLOAD
+#include "Payload.h"
+#endif
+
 static HANDOFF state;
 void ShowHandoff(void);
 
@@ -51,8 +55,13 @@ static _Noreturn void probe(const volatile UINT8 *args, const HANDOFF *h)
     for (UINTN i = 0; i < sizeof(loader_tree); ++i)
         if (tree[i] != loader_tree[i]) stop("Invalid Stallion ADT\n");
     serial("ARM64 boot_args and Stallion ADT verified\n");
+#ifdef STALLION_QEMU_PAYLOAD
+    serial("Entering Mach-O payload\n");
+    enter_payload();
+#else
     ShowHandoff();
     stop("Post-exit handoff verified\n");
+#endif
 }
 
 static _Noreturn void transfer(void)
@@ -86,6 +95,10 @@ EFI_STATUS RunLoader(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st, EFI_SIMPLE_FILE_SY
     BOOLEAN retry;
     EFI_STATUS status = retry_fixture(fs, &retry);
     if (EFI_ERROR(status)) return status;
+#ifdef STALLION_QEMU_PAYLOAD
+    if (!read_payload(fs)) stop("Mach-O payload rejected\n");
+    serial("ARM64 Mach-O read from FAT\n");
+#endif
     EFI_EVENT event;
     status = bs->CreateEvent(EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_NOTIFY, on_exit, NULL, &event);
     if (EFI_ERROR(status)) return status;
@@ -100,12 +113,24 @@ EFI_STATUS RunLoader(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st, EFI_SIMPLE_FILE_SY
     if (EFI_ERROR(status)) stop("Loader map allocation failed\n");
     state.map = (VOID *)(UINTN)address;
 
-    for (UINTN attempt = 0; attempt < 3; ++attempt) {
+#ifdef STALLION_QEMU_PAYLOAD
+    BOOLEAN installed = FALSE;
+#endif
+    UINTN attempt = 0;
+    while (attempt < 3) {
         state.size = EFI_PAGES_TO_SIZE(pages);
         status = bs->GetMemoryMap(&state.size, state.map, &state.key, &state.stride, &state.version);
         if (EFI_ERROR(status) || state.size > EFI_PAGES_TO_SIZE(pages) || !valid_map(&state))
             stop("Loader map rejected\n");
-        if (attempt == 0) {
+#ifdef STALLION_QEMU_PAYLOAD
+        if (!installed) {
+            if (!install_payload()) stop("Mach-O mapping failed\n");
+            installed = TRUE;
+            serial("Mach-O segments installed\n");
+            continue;
+        }
+#endif
+        if (attempt++ == 0) {
             CopyMem((VOID *)(UINTN)ARGS_PA, loader_args, sizeof(loader_args));
             CopyMem((VOID *)(UINTN)TREE_PA, loader_tree, sizeof(loader_tree));
             serial("Loader memory map verified\n");
