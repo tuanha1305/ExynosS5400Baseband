@@ -1,0 +1,12 @@
+[Defines]
+  DEC_SPECIFICATION = 0x0001001B
+  PACKAGE_NAME      = StallionPkg
+  PACKAGE_GUID      = f7e45383-dd92-4cbd-90ff-9222b327aa72
+  PACKAGE_VERSION   = 0.1
+
+[Guids]
+  gStallionTokenSpaceGuid = { 0xce066872, 0x6a61, 0x485d, {0xa7, 0x1b, 0x37, 0x15, 0xcd, 0x1f, 0xc3, 0xf8} }
+
+[PcdsFixedAtBuild]
+  gStallionTokenSpaceGuid.PcdStallionHeapBase|0|UINT64|0x00000001
+  gStallionTokenSpaceGuid.PcdStallionHeapSize|0|UINT32|0x00000002

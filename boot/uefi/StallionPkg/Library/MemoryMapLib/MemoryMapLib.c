@@ -1,0 +1,47 @@
+// Minimal SEC map. Never turn the Android RAM inventory into free memory.
+#include <Library/MemoryMapLib.h>
+#include <Library/PcdLib.h>
+
+#define FD_BASE FixedPcdGet64(PcdFdBaseAddress)
+#define FD_SIZE FixedPcdGet32(PcdFdSize)
+#define STACK_BASE FixedPcdGet64(PcdCPUCoresStackBase)
+#define STACK_SIZE FixedPcdGet32(PcdCPUCorePrimaryStackSize)
+#define HEAP_BASE FixedPcdGet64(PcdStallionHeapBase)
+#define HEAP_SIZE FixedPcdGet32(PcdStallionHeapSize)
+#define UART_BASE FixedPcdGet64(PcdSerialRegisterBase)
+
+#define REGION(base, size) \
+    _Static_assert((base) && (size) && !(((base) | (size)) & EFI_PAGE_MASK) && \
+                   (UINT64)(base) <= MAX_UINT64 - (size), "invalid " #base)
+#define DISJOINT(a, an, b, bn) \
+    _Static_assert((UINT64)(a) + (an) <= (b) || (UINT64)(b) + (bn) <= (a), \
+                   #a " overlaps " #b)
+
+REGION(FD_BASE, FD_SIZE);
+REGION(STACK_BASE, STACK_SIZE);
+REGION(HEAP_BASE, HEAP_SIZE);
+REGION(UART_BASE, EFI_PAGE_SIZE);
+DISJOINT(FD_BASE, FD_SIZE, STACK_BASE, STACK_SIZE);
+DISJOINT(FD_BASE, FD_SIZE, HEAP_BASE, HEAP_SIZE);
+DISJOINT(STACK_BASE, STACK_SIZE, HEAP_BASE, HEAP_SIZE);
+DISJOINT(UART_BASE, EFI_PAGE_SIZE, FD_BASE, FD_SIZE);
+DISJOINT(UART_BASE, EFI_PAGE_SIZE, STACK_BASE, STACK_SIZE);
+DISJOINT(UART_BASE, EFI_PAGE_SIZE, HEAP_BASE, HEAP_SIZE);
+
+// MemoryPeim sorts the array in place. SEC emits the stack allocation HOB.
+// Use the actual XP enum: the Silicium WRITE_BACK_XN alias expands to plain WB.
+static EFI_MEMORY_REGION_DESCRIPTOR regions[] = {
+    {"UART", UART_BASE, EFI_PAGE_SIZE, AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
+    {"UEFI FD", FD_BASE, FD_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP | EFI_RESOURCE_ATTRIBUTE_READ_ONLY_PROTECTED, BsCode,
+     ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_RO},
+    {"UEFI Stack", STACK_BASE, STACK_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP_XN, BsData,
+     ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
+    {"DXE Heap", HEAP_BASE, HEAP_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP_XN, Conv,
+     ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP}
+};
+
+VOID GetMemoryMap(EFI_MEMORY_REGION_DESCRIPTOR **map, UINT8 *count)
+{
+    *map = regions;
+    *count = ARRAY_SIZE(regions);
+}

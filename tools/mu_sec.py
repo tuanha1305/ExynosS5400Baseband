@@ -70,7 +70,15 @@ VOID StallionSecResult (EFI_STATUS Status);
 def memory_source(text):
     text = replace(text, "#include <Library/HobLib.h>", '''#include <Library/HobLib.h>
 #include "sec_fdt.h"''')
-    return replace(text, "  // Get Memory Map", """  if (!stallion_heap_in_ram (stallion_snapshot (), UefiMemoryBase, UefiMemorySize)) {
+    # SEC builds its own stack allocation HOB. The heap's page allocator
+    # publishes the actual allocated pages, not one allocation for all RAM.
+    text = replace(text, "  // Build Memory Allocation HOB", """  if (MemoryRegion.MemoryType == EfiConventionalMemory ||
+      MemoryRegion.Address == FixedPcdGet64 (PcdCPUCoresStackBase)) {
+    return;
+  }
+
+  // Build Memory Allocation HOB""")
+    return replace(text, "  // Get Memory Map", """  if (!stallion_range_in_ram (stallion_snapshot (), UefiMemoryBase, UefiMemorySize)) {
     return EFI_ACCESS_DENIED;
   }
 

@@ -78,8 +78,7 @@ void SecEntry(UINTN address)
 #include <Library/HobLib.h>
 #include <Library/ArmMmuLib.h>
 #include <Library/MemoryMapHelperLib.h>
-#include <Library/SortLib.h>
-#include <Library/CacheMaintenanceLib.h>
+#include <Library/MemoryAllocationLib.h>
 #include <Guid/MemoryAllocationHob.h>
 
 static void report(const char *name, struct boot_range r)
@@ -116,27 +115,10 @@ static void dump_snapshot(const struct boot_fdt *s)
 #define LENGTH 0x100000
 EFI_GUID gEfiHobMemoryAllocStackGuid = EFI_HOB_MEMORY_ALLOC_STACK_GUID;
 
-void GetMemoryMap(EFI_MEMORY_REGION_DESCRIPTOR **map, UINT8 *count)
-{
-    static EFI_MEMORY_REGION_DESCRIPTOR heap = {
-        "DXE Heap", HEAP, LENGTH, AddMem, SYS_MEM, SYS_MEM_CAP, EfiConventionalMemory,
-        ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK
-    };
-    *map = &heap;
-    *count = 1;
-}
-
-// Only one region, with an exact name. No ordering or case folding is needed.
 INTN EFIAPI AsciiStriCmp(const CHAR8 *a, const CHAR8 *b)
 {
     while (*a && *a == *b) { ++a; ++b; }
     return *a - *b;
-}
-
-void EFIAPI PerformQuickSort(void *p, UINTN count, UINTN size, SORT_COMPARE cmp)
-{
-    (void)p; (void)size; (void)cmp;
-    if (count != 1) CpuDeadLoop();
 }
 
 GUID *EFIAPI CopyGuid(GUID *dest, const GUID *src)
@@ -176,34 +158,97 @@ void EFIAPI CpuDeadLoop(void)
 
 __attribute__((aligned(2048))) void SecVectorTable(void) { CpuDeadLoop(); }
 
-void *EFIAPI InvalidateDataCacheRange(void *address, UINTN size)
+// Ask the CPU about an address without dereferencing forbidden mappings.
+static UINT64 translate(UINTN address, BOOLEAN write)
 {
-    (void)size;
-    return address;
+    UINT64 el, par;
+    __asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
+    if (el == 8) {
+        if (write) __asm__ volatile("at s1e2w, %0" :: "r"(address) : "memory");
+        else __asm__ volatile("at s1e2r, %0" :: "r"(address) : "memory");
+    } else {
+        if (write) __asm__ volatile("at s1e1w, %0" :: "r"(address) : "memory");
+        else __asm__ volatile("at s1e1r, %0" :: "r"(address) : "memory");
+    }
+    __asm__ volatile("isb; mrs %0, par_el1" : "=r"(par) :: "memory");
+    return par;
 }
 
-// End of the VM path through MemoryPeim. Inspect its work without enabling
-// an MMU configured with only a single synthetic region.
-EFI_STATUS EFIAPI ArmConfigureMmu(ARM_MEMORY_REGION_DESCRIPTOR *table, void **base, UINTN *size)
+static void verify_page(UINTN address, BOOLEAN readable, BOOLEAN writable)
 {
-    (void)base; (void)size;
-    const EFI_HOB_RESOURCE_DESCRIPTOR *resource = GetFirstHob(EFI_HOB_TYPE_RESOURCE_DESCRIPTOR);
-    if (!resource || resource->PhysicalStart != HEAP || resource->ResourceLength != LENGTH ||
-        resource->ResourceType != SYS_MEM || table[0].PhysicalBase != HEAP ||
-        table[0].VirtualBase != HEAP || table[0].Length != LENGTH || table[1].Length)
-        return EFI_DEVICE_ERROR;
-    puts_uart("PEIM resource and translation table OK\n");
-    return EFI_SUCCESS;
+    UINT64 read = translate(address, FALSE), write = translate(address, TRUE);
+    const UINT64 mask = 0x0000fffffffff000ULL;
+    if ((!(read & 1)) != readable || (!(write & 1)) != writable ||
+        (readable && (read & mask) != (address & mask)) ||
+        (writable && (write & mask) != (address & mask))) {
+        puts_uart("mapping mismatch "); hex(address);
+        puts_uart(" read="); hex(read); puts_uart(" write="); hex(write); puts_uart("\n");
+        CpuDeadLoop();
+    }
+}
+
+static void verify_mmu(const struct boot_fdt *s)
+{
+    UINTN root = (UINTN)ArmGetTTBR0BaseAddress();
+    if (!ArmMmuEnabled() || root < HEAP || root >= HEAP + LENGTH || (root & EFI_PAGE_MASK))
+        CpuDeadLoop();
+    EFI_HOB_RESOURCE_DESCRIPTOR *r = GetFirstHob(EFI_HOB_TYPE_RESOURCE_DESCRIPTOR);
+    while (r && r->PhysicalStart != HEAP)
+        r = GetNextHob(EFI_HOB_TYPE_RESOURCE_DESCRIPTOR, GET_NEXT_HOB(r));
+    if (!r || r->ResourceType != SYS_MEM || r->ResourceLength != LENGTH)
+        CpuDeadLoop();
+
+    unsigned stacks = 0, roots = 0;
+    EFI_HOB_MEMORY_ALLOCATION *a = GetFirstHob(EFI_HOB_TYPE_MEMORY_ALLOCATION);
+    while (a) {
+        const EFI_HOB_MEMORY_ALLOCATION_HEADER *d = &a->AllocDescriptor;
+        if (d->MemoryBaseAddress == 0x43000000) {
+            if (!CompareGuid(&d->Name, &gEfiHobMemoryAllocStackGuid) || d->MemoryLength != 0x10000)
+                CpuDeadLoop();
+            ++stacks;
+        }
+        if (d->MemoryBaseAddress == HEAP && d->MemoryLength == LENGTH)
+            CpuDeadLoop();
+        if (d->MemoryBaseAddress == root && d->MemoryLength == EFI_PAGE_SIZE)
+            ++roots;
+        a = GetNextHob(EFI_HOB_TYPE_MEMORY_ALLOCATION, GET_NEXT_HOB(a));
+    }
+    if (stacks != 1 || roots != 1)
+        CpuDeadLoop();
+    verify_page(0x09000000, TRUE, TRUE); // PL011
+    verify_page(0x42000000, TRUE, FALSE); // firmware
+    verify_page(0x4300f000, TRUE, TRUE); // stack
+    verify_page(HEAP, TRUE, TRUE);
+    verify_page(root, TRUE, TRUE);
+    verify_page(HEAP - EFI_PAGE_SIZE, FALSE, FALSE);
+    verify_page(HEAP + LENGTH, FALSE, FALSE);
+    if (s->framebuffer.size)
+        verify_page(s->framebuffer.base, FALSE, FALSE);
+    for (unsigned i = 0; i < BOOT_RESERVED_COUNT; ++i)
+        if (s->reserved[i].size)
+            verify_page(s->reserved[i].base, FALSE, FALSE);
+
+    volatile UINT64 *page = AllocatePages(1);
+    UINTN p = (UINTN)page;
+    if (p < HEAP || p >= HEAP + LENGTH || (p & EFI_PAGE_MASK) || p == root)
+        CpuDeadLoop();
+    verify_page(p, TRUE, TRUE);
+    for (UINTN i = 0; i < EFI_PAGE_SIZE / sizeof(*page); ++i)
+        page[i] = 0xa55a000000000000ULL ^ (p + i);
+    for (UINTN i = 0; i < EFI_PAGE_SIZE / sizeof(*page); ++i)
+        if (page[i] != (0xa55a000000000000ULL ^ (p + i))) CpuDeadLoop();
+    puts_uart("MMU active, mappings and RAM verified\n");
 }
 
 void StallionSecResult(EFI_STATUS status)
 {
     print_level();
     if (EFI_ERROR(status)) {
+        if (ArmMmuEnabled()) CpuDeadLoop();
         if (*(volatile UINT16 *)HEAP == EFI_HOB_TYPE_HANDOFF)
             puts_uart("failed after heap write\n");
         if (status == EFI_ACCESS_DENIED)
-            puts_uart("heap rejected\n");
+            puts_uart("map rejected\n");
         else if (status == EFI_COMPROMISED_DATA)
             puts_uart("FDT rejected\n");
         else
@@ -213,12 +258,13 @@ void StallionSecResult(EFI_STATUS status)
     const struct boot_fdt *s = stallion_snapshot();
     if ((UINTN)GetHobList() != HEAP || (UINTN)s < HEAP || (UINTN)s > HEAP + LENGTH - sizeof(*s))
         CpuDeadLoop();
+    verify_mmu(s);
     // Re-enter the real PEIM with a heap outside the published RAM bank.
     if (MemoryPeim(0x60000000, LENGTH) != EFI_ACCESS_DENIED ||
-        stallion_heap_in_ram(s, HEAP + 1, LENGTH) ||
-        stallion_heap_in_ram(s, HEAP, 0) ||
-        stallion_heap_in_ram(s, MAX_UINT64 - 4095, 4096) ||
-        stallion_heap_in_ram(s, 0x60000000, LENGTH))
+        stallion_range_in_ram(s, HEAP + 1, LENGTH) ||
+        stallion_range_in_ram(s, HEAP, 0) ||
+        stallion_range_in_ram(s, MAX_UINT64 - 4095, 4096) ||
+        stallion_range_in_ram(s, 0x60000000, LENGTH))
         CpuDeadLoop();
     puts_uart("PEIM rejected out-of-bank heap\n");
     dump_snapshot(s);

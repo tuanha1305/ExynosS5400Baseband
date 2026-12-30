@@ -1,0 +1,27 @@
+[Defines]
+  INF_VERSION    = 0x0001001B
+  BASE_NAME      = StallionMemoryMapLib
+  FILE_GUID      = e2c82975-38e0-40d5-ae92-abc1a3dc2a15
+  MODULE_TYPE    = BASE
+  VERSION_STRING = 0.1
+  LIBRARY_CLASS  = MemoryMapLib
+
+[Sources]
+  MemoryMapLib.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  ArmPlatformPkg/ArmPlatformPkg.dec
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+  StallionPkg/StallionPkg.dec
+
+[FixedPcd]
+  gArmTokenSpaceGuid.PcdFdBaseAddress
+  gArmTokenSpaceGuid.PcdFdSize
+  gArmPlatformTokenSpaceGuid.PcdCPUCoresStackBase
+  gArmPlatformTokenSpaceGuid.PcdCPUCorePrimaryStackSize
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSerialRegisterBase
+  gStallionTokenSpaceGuid.PcdStallionHeapBase
+  gStallionTokenSpaceGuid.PcdStallionHeapSize

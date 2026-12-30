@@ -44,6 +44,23 @@ def run(*args):
     subprocess.run(args, check=True, cwd=OUT)
 
 
+def check_map_config(flags, source):
+    # Cross-compile a synthetic >4 GiB heap and ensure invalid placements
+    # fail in MemoryMapLib itself, before the VM starts.
+    token = "_PCD_VALUE_PcdStallionHeapBase"
+    for base, expected in (("0x100200000ULL", None), ("0", "invalid HEAP_BASE"),
+                           ("0x44000001", "invalid HEAP_BASE"),
+                           ("0x43000000", "STACK_BASE overlaps HEAP_BASE"),
+                           ("0xfffffffffffff000ULL", "invalid HEAP_BASE")):
+        check = subprocess.run([*flags, "-U" + token, f"-D{token}={base}", "-fsyntax-only", source],
+                               cwd=OUT, capture_output=True, text=True)
+        if expected is None:
+            check.check_returncode()
+        elif not check.returncode or expected not in check.stderr:
+            raise ValueError(f"unexpected heap check for {base}: {check.stderr}")
+    print("MemoryMapLib: high address and four invalid heap placements checked")
+
+
 def build(mu, core):
     shim = mu / "BootShim/BootShim.S"
     sec = mu / "Silicon/Silicium/SiliciumPkg/Sec/AArch64"
@@ -57,6 +74,8 @@ def build(mu, core):
     arm = lib / "ArmLib/AArch64"
     fdt = lib / "BaseFdtLib"
     dtc = fdt / "libfdt/libfdt"
+    mmu = core / "UefiCpuPkg/Library/ArmMmuLib"
+    memory_map = ROOT / "boot/uefi/StallionPkg/Library/MemoryMapLib/MemoryMapLib.c"
     target = [CC, "--target=aarch64-none-elf", "-I", inc, "-I", inc / "AArch64"]
     stack = ["-D_PCD_VALUE_PcdCPUCoresStackBase=0x43000000",
              "-D_PCD_VALUE_PcdCPUCorePrimaryStackSize=0x10000"]
@@ -69,11 +88,13 @@ def build(mu, core):
     (OUT / "Sec.c").write_text(mu_sec.sec_source(checked(sec.parent / "Sec.c", mu_sec.SEC_SHA)))
     (OUT / "MemoryInitPei.c").write_text(mu_sec.memory_source(checked(mem, mu_sec.MEMORY_SHA)))
     c += [*stack, "-include", "PiPei.h", "-DMDEPKG_NDEBUG", "-I", sec.parent, "-I", pkg / "Include",
+          "-I", mmu, "-D_PCD_VALUE_PcdSerialRegisterBase=0x09000000",
+          "-D_PCD_VALUE_PcdStallionHeapBase=0x44000000", "-D_PCD_VALUE_PcdStallionHeapSize=0x100000",
           "-DSTALLION_DTB_START=0x40000000", "-DSTALLION_DTB_END=0x60000000",
           "-D_PCD_VALUE_PcdFdBaseAddress=0x42000000", "-D_PCD_VALUE_PcdFdSize=0x100000",
           "-D_PCD_VALUE_PcdSystemMemoryBase=0x40000000", "-D_PCD_GET_MODE_8_PcdPrePiCpuIoSize=16",
           "-D_PCD_GET_MODE_BOOL_PcdPrePiProduceMemoryTypeInformationHob=0"]
-    for package in ("EmbeddedPkg", "ArmPlatformPkg", "MdeModulePkg", "UefiCpuPkg"):
+    for package in ("ArmPkg", "EmbeddedPkg", "ArmPlatformPkg", "MdeModulePkg", "UefiCpuPkg"):
         c += ["-I", core / package / "Include"]
     for pool in ("ACPIReclaimMemory", "ACPIMemoryNVS", "ReservedMemoryType",
                  "RuntimeServicesData", "RuntimeServicesCode"):
@@ -81,18 +102,29 @@ def build(mu, core):
     # Also compile the integration as ARM64 COFF without the QEMU stop hook.
     # These objects use test PCDs and are never packaged as firmware.
     coff = [CC, "--target=aarch64-pc-windows-msvc", *c[2:]]
-    for src in (OUT / "Sec.c", OUT / "MemoryInitPei.c", ROOT / "boot/uefi/boot_fdt.c",
+    for src in (memory_map, OUT / "Sec.c", OUT / "MemoryInitPei.c", ROOT / "boot/uefi/boot_fdt.c",
                 ROOT / "boot/uefi/sec_fdt.c"):
         run(*coff, "-c", src, "-o", src.stem + ".obj")
+    check_map_config(coff, memory_map)
+    # Normally supplied by EDK II AutoGen for the MMU library constructor.
+    (OUT / "MmuAutoGen.h").write_text("extern EFI_GUID gArmMmuReplaceLiveTranslationEntryFuncGuid;\n")
     objects = []
     for src in (sec / "Helper.S", platform / "PlatformHelper.S", arm / "ArmLibSupport.S",
-                arm / "AArch64Support.S", fdt / "LibFdtWrapper.c",
+                arm / "AArch64Support.S", arm / "AArch64Lib.c", lib / "ArmLib/ArmLib.c",
+                core / "ArmPkg/Library/ArmCacheMaintenanceLib/ArmCacheMaintenanceLib.c",
+                core / "EmbeddedPkg/Library/PrePiMemoryAllocationLib/MemoryAllocationLib.c",
+                core / "MdeModulePkg/Library/BaseSortLib/BaseSortLib.c", lib / "BaseLib/QuickSort.c",
+                lib / "BaseLib/LShiftU64.c", lib / "BaseLib/Math64.c",
+                mmu / "AArch64/ArmMmuLibCore.c", mmu / "AArch64/ArmMmuLibReplaceEntry.S",
+                memory_map, fdt / "LibFdtWrapper.c",
                 dtc / "fdt.c", dtc / "fdt_check.c", dtc / "fdt_ro.c",
                 ROOT / "boot/uefi/boot_fdt.c", ROOT / "boot/uefi/sec_fdt.c",
                 core / "EmbeddedPkg/Library/PrePiHobLib/Hob.c",
                 core / "ArmPlatformPkg/Library/PrePiHobListPointerLib/PrePiHobListPointer.c",
                 pkg / "Library/MemoryMapHelperLib/MemoryMapHelper.c", OUT / "MemoryInitPei.c"):
         flags = asm if src.suffix == ".S" else c
+        if src.name == "ArmMmuLibCore.c":
+            flags = [*flags, "-include", "MmuAutoGen.h"]
         if ROOT / "tests" in src.parents or ROOT / "boot" in src.parents:
             flags = [*flags, "-Wall", "-Wextra", "-Werror"]
         obj = src.stem + ".o"
@@ -150,7 +182,7 @@ def exercise(name, image, dtb, expected, el2=False):
     lines = output.decode("ascii", "replace").splitlines()
     expected = ["EL2" if el2 else "EL1", *expected]
     if expected[-1] == "FDT HOB captured":
-        expected.insert(0, "PEIM resource and translation table OK")
+        expected.insert(1, "MMU active, mappings and RAM verified")
         expected.insert(2, "PEIM rejected out-of-bank heap")
     if lines != expected:
         raise ValueError(f"{name}: unexpected serial output {lines!r}")
@@ -189,6 +221,8 @@ def main():
                        ("short", template.replace("0x00b00000", "0x1000")),
                        ("pitch", template.replace("<4352>", "<1080>")),
                        ("missing", template.replace(" no-map;", "")),
+                       ("stack", template.replace("0x53000000", "0x43000000")),
+                       ("firmware", template.replace("0x54000000", "0x42000000")),
                        ("heap-fb", template.replace("55000000", "44000000")),
                        ("heap-nomap", template.replace("0x53000000", "0x440ff000")),
                        ("heap-other", template.replace("ranges;", """ranges;
@@ -209,8 +243,8 @@ def main():
     exercise("disabled display", "capture", "disabled.dtb", memory + reservations + absent)
     for name in ("short", "pitch", "missing"):
         exercise(name, "capture", name + ".dtb", ["FDT rejected"])
-    for name in ("heap-fb", "heap-nomap", "heap-other", "heap-header"):
-        exercise(name, "capture", name + ".dtb", ["heap rejected"])
+    for name in ("heap-fb", "heap-nomap", "heap-other", "heap-header", "stack", "firmware"):
+        exercise(name, "capture", name + ".dtb", ["map rejected"])
 
 
 if __name__ == "__main__":

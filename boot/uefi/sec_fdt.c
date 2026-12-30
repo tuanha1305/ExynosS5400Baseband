@@ -2,6 +2,7 @@
 #include "sec_fdt.h"
 #include <Library/HobLib.h>
 #include <Library/PcdLib.h>
+#include <Library/MemoryMapLib.h>
 
 // Private ABI v1. The HOB contains a copy, never the address of a temporary DTB.
 static const EFI_GUID snapshot_guid = {
@@ -9,32 +10,32 @@ static const EFI_GUID snapshot_guid = {
 };
 _Static_assert(sizeof(struct boot_fdt) == 256, "change the HOB GUID when changing layout");
 
-static BOOLEAN overlaps(UINT64 heap, UINT64 end, UINT64 start, UINT64 bytes)
+static BOOLEAN overlaps(UINT64 start_addr, UINT64 end, UINT64 start, UINT64 bytes)
 {
-    return bytes && (bytes > MAX_UINT64 - start || (start < end && heap < start + bytes));
+    return bytes && (bytes > MAX_UINT64 - start || (start < end && start_addr < start + bytes));
 }
 
-BOOLEAN stallion_heap_in_ram(const struct boot_fdt *s, UINT64 heap, UINT64 length)
+BOOLEAN stallion_range_in_ram(const struct boot_fdt *s, UINT64 start_addr, UINT64 length)
 {
-    if (!s || !heap || length < EFI_PAGE_SIZE || ((heap | length) & EFI_PAGE_MASK) ||
-        length > MAX_UINT64 - heap || s->count > ARRAY_SIZE(s->memory))
+    if (!s || !start_addr || length < EFI_PAGE_SIZE || ((start_addr | length) & EFI_PAGE_MASK) ||
+        length > MAX_UINT64 - start_addr || s->count > ARRAY_SIZE(s->memory))
         return FALSE;
-    UINT64 end = heap + length;
+    UINT64 end = start_addr + length;
     unsigned hits = 0;
     for (unsigned i = 0; i < s->count; ++i) {
         const struct boot_range *r = &s->memory[i];
         if (!r->size || r->size > MAX_UINT64 - r->base)
             return FALSE;
-        if (overlaps(heap, end, r->base, r->size)) {
-            if (r->base > heap || r->base + r->size < end)
+        if (overlaps(start_addr, end, r->base, r->size)) {
+            if (r->base > start_addr || r->base + r->size < end)
                 return FALSE;
             ++hits;
         }
     }
-    if (hits != 1 || overlaps(heap, end, s->framebuffer.base, s->framebuffer.size))
+    if (hits != 1 || overlaps(start_addr, end, s->framebuffer.base, s->framebuffer.size))
         return FALSE;
     for (unsigned i = 0; i < BOOT_RESERVED_COUNT; ++i)
-        if (overlaps(heap, end, s->reserved[i].base, s->reserved[i].size))
+        if (overlaps(start_addr, end, s->reserved[i].base, s->reserved[i].size))
             return FALSE;
     return TRUE;
 }
@@ -46,14 +47,26 @@ EFI_STATUS stallion_prepare(UINTN address, UINT64 heap, UINT64 length, struct bo
     if (address < STALLION_DTB_START || address >= STALLION_DTB_END ||
         read_boot_fdt(dt, STALLION_DTB_END - address, s))
         return EFI_COMPROMISED_DATA;
-    if (!stallion_heap_in_ram(s, heap, length))
+    EFI_MEMORY_REGION_DESCRIPTOR *map;
+    UINT8 count;
+    GetMemoryMap(&map, &count);
+    if (heap != FixedPcdGet64(PcdStallionHeapBase) || length != FixedPcdGet32(PcdStallionHeapSize))
         return EFI_ACCESS_DENIED;
-    UINT64 end = heap + length;
-    if (overlaps(heap, end, address, fdt_totalsize(dt)) ||
-        overlaps(heap, end, FixedPcdGet64(PcdFdBaseAddress), FixedPcdGet32(PcdFdSize)) ||
-        overlaps(heap, end, FixedPcdGet64(PcdCPUCoresStackBase), FixedPcdGet32(PcdCPUCorePrimaryStackSize)) ||
-        boot_fdt_reserved(dt, heap, end))
-        return EFI_ACCESS_DENIED;
+    for (UINT8 i = 0; i < count; ++i) {
+        UINT64 start = map[i].Address, bytes = map[i].Length;
+        if (!bytes || bytes > MAX_UINT64 - start)
+            return EFI_ACCESS_DENIED;
+        UINT64 end = start + bytes;
+        if (map[i].ResourceType == MMAP_IO) {
+            for (unsigned j = 0; j < s->count; ++j)
+                if (overlaps(start, end, s->memory[j].base, s->memory[j].size))
+                    return EFI_ACCESS_DENIED;
+            continue;
+        }
+        if (map[i].ResourceType != SYS_MEM || !stallion_range_in_ram(s, start, bytes) ||
+            overlaps(start, end, address, fdt_totalsize(dt)) || boot_fdt_reserved(dt, start, end))
+            return EFI_ACCESS_DENIED;
+    }
     return EFI_SUCCESS;
 }
 
