@@ -1,5 +1,6 @@
 import hashlib
 from pathlib import Path
+import plistlib
 from types import SimpleNamespace
 import struct
 import tempfile
@@ -49,6 +50,37 @@ class SystemRootTest(unittest.TestCase):
                 handoff.prepare(handoff.PRELINK, **opts, system_blob=blob)
         with self.assertRaisesRegex(ValueError, "SystemVolume"):
             handoff.prepare(handoff.PRELINK, guest=True, ramdisk=True, system_blob=bytes(208))
+
+    def test_uuid_root_has_no_bsd_override(self):
+        opts = dict(guest=True, storage=True, disk_root=True, system_blob=bytes(208))
+        args, tree = handoff.prepare(handoff.PRELINK, root_uuid=root.VOLUME_UUID.lower(), **opts)
+        self.assertNotIn(b"rd=", args[108:].split(b"\0", 1)[0])
+        chosen = adt.parse(tree).children[b"chosen"]
+        selector = chosen.props[b"root-matching"]
+        self.assertTrue(selector.endswith(b"\0"))
+        self.assertEqual(plistlib.loads(b'<plist version="1.0">' + selector[:-1] + b"</plist>"),
+                         {"IOProviderClass": "IOMedia", "IOPropertyMatch": {"UUID": root.VOLUME_UUID}})
+        self.assertEqual(chosen.props[b"system-volume-auth-blob"], bytes(208))
+        self.assertNotIn(b"RAMDisk", chosen.children[b"memory-map"].props)
+        with self.assertRaises(ValueError):
+            handoff.prepare(handoff.PRELINK, root_uuid="invalid", **opts)
+        with self.assertRaisesRegex(ValueError, "disk root"):
+            handoff.prepare(handoff.PRELINK, guest=True, ramdisk=True, root_uuid=root.VOLUME_UUID)
+
+    def test_uuid_root_matching_and_authentication(self):
+        report = dict(system_profile="system-uuid", root_uuid=root.VOLUME_UUID, disk_sha256=root.RAW_SHA,
+                      root_device="disk3s1", mount_errno=0, rootauth_errno=80)
+        log = (f"Waiting on IOPropertyMatch {root.VOLUME_UUID}\nBSD root: disk3s1, major 1\n"
+               f"disk3s1 vol-uuid: {root.VOLUME_UUID} block size: 4096\nbest xid {root.XID} @ 3\n"
+               f"disk3s1 mount-complete volume {root.VOLUME}")
+        checks = guest_init.disk_root_evidence(log, report)
+        self.assertTrue(checks["root_selected"] and checks["apfs_root_mount"])
+        self.assertFalse(checks["root_authenticated"] or checks["root_ready"])
+        for bad in (log.split("\n", 1)[1], log.replace("disk3s1 vol-uuid", "disk2s1 vol-uuid"),
+                    log.replace(root.VOLUME_UUID, "wrong", 1)):
+            self.assertFalse(guest_init.disk_root_evidence(bad, report)["root_selected"])
+        for change in (dict(root_uuid="other"), dict(root_device="disk1s1"), dict(system_profile="system-root")):
+            self.assertFalse(guest_init.disk_root_evidence(log, report | change)["root_selected"])
 
     def test_volume_snapshot_metadata(self):
         block = bytearray(superblock())
@@ -119,5 +151,5 @@ class SystemRootTest(unittest.TestCase):
         self.assertFalse(guest_init.disk_root_evidence(log.replace(root.VOLUME_UUID, ""), report)["system_volume"])
         self.assertFalse(guest_init.disk_root_evidence(log.replace(root.VOLUME, "Stallion"), report)["apfs_root_mount"])
         names = {xnu_virt.output_name(xnu_virt.DISK_ROOT, "checkpoint", system=mode)
-                 for mode in (None, "system-media", "system-root")}
-        self.assertEqual(len(names), 3)
+                 for mode in (None, "system-media", "system-root", "system-uuid")}
+        self.assertEqual(len(names), 4)

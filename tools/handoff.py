@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import json
 import secrets
 import struct
+import uuid
 import zlib
 
 if __package__:
@@ -81,7 +82,7 @@ def volatile_nvram():
 
 
 def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=False, disk_root=False,
-            system_blob=None):
+            system_blob=None, root_uuid=None):
     """Caller must own the full range after any runtime reservations."""
     validate(layout, json.loads(stallion.MEMORY.read_text()))
     p, size, v = layout.physical, layout.size, layout.virtual
@@ -89,6 +90,8 @@ def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=Fals
         raise ValueError("boot data requires VirtIO storage")
     if disk_root and (not storage or ramdisk or boot_data or layout != PRELINK or not guest):
         raise ValueError("disk root requires only the prelinked QEMU storage guest")
+    if root_uuid is not None and not disk_root:
+        raise ValueError("root UUID requires a disk root")
     if system_blob is not None and (not disk_root or len(system_blob) != 208):
         raise ValueError("SystemVolume payload requires a disk root and 208 bytes")
     if storage and not (ramdisk or disk_root):
@@ -123,6 +126,13 @@ def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=Fals
 
         if storage:
             chosen_props[b"osenvironment"] = b"main\0" if disk_root else b"ramdisk\0"
+
+        if root_uuid is not None:
+            volume = str(uuid.UUID(root_uuid)).upper()
+            chosen_props[b"root-matching"] = (
+                "<dict><key>IOProviderClass</key><string>IOMedia</string>"
+                "<key>IOPropertyMatch</key><dict><key>UUID</key>"
+                f"<string>{volume}</string></dict></dict>\0").encode("ascii")
 
         if system_blob is not None:
             chosen_props[b"system-volume-auth-blob"] = system_blob
@@ -194,7 +204,7 @@ def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=Fals
         command = b"-v cpus=1 kt_fixed_zones=120"
         if ramdisk:
             command += b" rd=md0"
-        if disk_root:
+        if disk_root and root_uuid is None:
             command += b" rd=disk1s1"
         if boot_data:
             command += b" stallion-data=1"

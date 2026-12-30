@@ -99,6 +99,10 @@ class StorageTest(unittest.TestCase):
         report.pop("panic")
         self.assertFalse(guest_init.disk_root_evidence(log, report)["root_ready"])
         report["root_vnode"] = "0x1234"
+        self.assertFalse(guest_init.disk_root_evidence(log, report)["root_ready"])
+        report["rootauth_errno"] = 80
+        self.assertFalse(guest_init.disk_root_evidence(log, report)["root_ready"])
+        report["rootauth_errno"] = 0
         self.assertTrue(guest_init.disk_root_evidence(log, report)["root_ready"])
         for change in (dict(mount_errno=1), dict(root_device="md0"), dict(root_vnode="0x0")):
             self.assertFalse(guest_init.disk_root_evidence(log, report | change)["root_ready"])

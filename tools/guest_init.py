@@ -1,5 +1,6 @@
 """An isolated QEMU root with a single pinned, locally built ARM64 test process."""
 import hashlib
+import re
 import struct
 import uuid
 
@@ -145,14 +146,22 @@ def disk_root_evidence(log, report):
     original = "system_profile" in report
     volume = system_root.VOLUME if original else "Stallion"
     checks = transport_evidence(log, report, original=original)
+    device = report.get("root_device", "")
+    by_uuid = report.get("system_profile") == "system-uuid"
+    selected = bool(re.fullmatch(r"disk[0-9]+s[0-9]+", device)) if by_uuid else device == "disk1s1"
     if original:
         checks["system_volume"] = (report.get("disk_sha256") == system_root.RAW_SHA
-                                   and f"disk1s1 vol-uuid: {system_root.VOLUME_UUID} " in log
+                                   and f"{device} vol-uuid: {system_root.VOLUME_UUID} " in log
                                    and f"best xid {system_root.XID} @" in log)
-    checks["root_selected"] = (report.get("root_device") == "disk1s1" and "BSD root: disk1s1," in log)
+    if by_uuid:
+        selected = (selected and checks["system_volume"] and report.get("root_uuid") == system_root.VOLUME_UUID
+                    and any("Waiting on " in line and "IOPropertyMatch" in line and system_root.VOLUME_UUID in line
+                            for line in log.splitlines()))
+    checks["root_selected"] = selected and f"BSD root: {device}," in log
     checks["apfs_root_mount"] = (checks["root_selected"] and report.get("mount_errno") == 0
-                                 and f"disk1s1 mount-complete volume {volume}" in log)
-    checks["root_ready"] = (checks["apfs_root_mount"] and not report.get("panic")
+                                 and f"{device} mount-complete volume {volume}" in log)
+    checks["root_authenticated"] = report.get("rootauth_errno") == 0
+    checks["root_ready"] = (checks["apfs_root_mount"] and checks["root_authenticated"] and not report.get("panic")
                             and int(report.get("root_vnode", "0"), 16) != 0)
     return checks
 

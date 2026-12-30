@@ -113,7 +113,10 @@ PRELINK_STEPS = tuple(name for name in STEPS if name != "_corecrypto_kext_start"
     "_load_static_trust_cache", "_machine_lockdown", "_PE_lockdown_iokit", "_bsd_init",
     "_IOKitBSDInit", "_IOFindBSDRoot",
 )
-DISK_ROOT = PRELINK_STEPS + ("_vfs_mountroot", "mount return", "_IOSecureBSDRoot", "_bsd_utaskbootstrap")
+# bsd/sys/fsctl.h: _IOW('h', 51, uint32_t)
+ROOTAUTH = 0x80046833
+DISK_ROOT = PRELINK_STEPS + ("_vfs_mountroot", "mount return", "_IOSecureBSDRoot",
+                             "_VNOP_IOCTL", "rootauth return", "_bsd_utaskbootstrap")
 BSD_ROOT = PRELINK_STEPS + (
     "_mdevadd", "_vfs_mountroot", "_mockfs_mountroot", "_mdevstrategy",
     "_IOSecureBSDRoot", "_bsd_utaskbootstrap", "_bsdinit_task", "_load_init_program",
@@ -179,7 +182,8 @@ def trace(p, syms, mode, report, layout, steps, reference=None):
 
     if not ask("?").startswith(("T05", "S05")):
         raise RuntimeError("unexpected QEMU initial stop")
-    points = {syms[name]: name for name in (*steps, *PANICS) if name != "mount return"}
+    deferred = {"mount return", "rootauth return", "_VNOP_IOCTL"}
+    points = {syms[name]: name for name in (*steps, *PANICS) if name not in deferred}
     if steps in (ROOT_STEPS, DISK_STEPS, DIRECT_STEPS, APFS_STEPS):
         points[syms["_failed"]] = "_failed"
     for addr in points:
@@ -197,9 +201,10 @@ def trace(p, syms, mode, report, layout, steps, reference=None):
         p.stdin.write(b"\x03")
         p.stdin.flush()
 
+    auth_sp = None
     for expected in (*steps, "after checkpoint"):
         sample = layout == PRELINK and expected == "after checkpoint"
-        if sample or expected in APFS_STEPS[len(PRELINK_STEPS):]:
+        if sample or expected in APFS_STEPS[len(PRELINK_STEPS):] or expected in ("_VNOP_IOCTL", "rootauth return"):
             # Bound root discovery and capture the XNU log.
             timer = threading.Timer(5 if mode == "diagnose" else 2, interrupt)
             timer.start()
@@ -240,6 +245,22 @@ def trace(p, syms, mode, report, layout, steps, reference=None):
             raise RuntimeError(f"guest syscall failed: x0={regs[0]}, x16={regs[16]}")
         if name != expected or not reason.startswith(("T05", "S05")) or (pstate >> 2) & 3 != target_el:
             raise RuntimeError(f"expected {expected} at EL{target_el}, got {name} at {pc:#x} ({reason})")
+        if steps == DISK_ROOT and name == "_IOSecureBSDRoot":
+            # Only trace the root ioctl after mount. Earlier I/O calls are unrelated.
+            points[syms["_VNOP_IOCTL"]] = "_VNOP_IOCTL"
+            breakpoint("Z", syms["_VNOP_IOCTL"])
+        if name == "_VNOP_IOCTL":
+            vnode = int.from_bytes(read_memory(ask, syms["_rootvnode"], 8), "little")
+            if not vnode or regs[0] != vnode or regs[1] != ROOTAUTH:
+                raise RuntimeError(f"unexpected ioctl before root authentication: {regs[1]:#x}")
+            report["rootauth_command"] = hex(regs[1])
+            auth_sp = regs[31]
+            points[regs[30]] = "rootauth return"
+            breakpoint("Z", regs[30])
+        if name == "rootauth return":
+            if regs[31] != auth_sp:
+                raise RuntimeError("root authentication returned on a different stack")
+            report["rootauth_errno"] = regs[0] & 0xffffffff
         if name == "_bsd_utaskbootstrap":
             report["root_device"] = read_memory(ask, syms["_rootdevice"], 16).split(b"\0", 1)[0].decode()
             report["root_vnode"] = hex(int.from_bytes(read_memory(ask, syms["_rootvnode"], 8), "little"))
@@ -390,11 +411,11 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=
 
 
 def boot_image(data, negative, trust=None, program=None, probe=None, storage=False, boot_data=False, file_test=False,
-               disk_root=False, system_blob=None):
+               disk_root=False, system_blob=None, root_uuid=None):
     layout = PRELINK if trust is not None else NATIVE
     ram, entry = load_kernel(data, layout)
     args, tree = prepare(layout, guest=True, ramdisk=program is not None, storage=storage, boot_data=boot_data,
-                         disk_root=disk_root, system_blob=system_blob)
+                         disk_root=disk_root, system_blob=system_blob, root_uuid=root_uuid)
     if program is not None:
         trust, disk = guest_init.fixtures(trust, program, probe, storage, boot_data, file_test)
         start = RAMDISK_ADDR - layout.physical
@@ -426,13 +447,14 @@ def main():
     storage.add_argument("--apfs-file", action="store_true", help="verify an 8193-byte APFS file and EOF")
     storage.add_argument("--apfs-root", action="store_true", help="probe disk1s1 as root, stopping before PID 1")
     storage.add_argument("--system-root", type=Path, metavar="DIR", help="probe the 21H461 disk and SystemVolume payload")
+    storage.add_argument("--system-uuid", type=Path, metavar="DIR", help="match the 21H461 APFS volume by UUID")
     storage.add_argument("--system-media", type=Path, metavar="DIR", help="control with the same original disk alone")
     storage.add_argument("--apfs-direct", action="store_true", help="reproduce the direct userspace mount request")
     parser.add_argument("--docker", metavar="IMAGE", help="run QEMU in the specified container image")
     parser.add_argument("--diagnose", action="store_true", help="run only the positive guest with a longer prelink timeout, or continue native to panic")
     opts = parser.parse_args()
     opts.apfs = opts.apfs or opts.apfs_file
-    system_dir = opts.system_root or opts.system_media
+    system_dir = opts.system_root or opts.system_media or opts.system_uuid
     opts.apfs_root = opts.apfs_root or system_dir is not None
     if opts.apfs_root and opts.ramdisk:
         parser.error("disk root modes exclude --ramdisk")
@@ -457,7 +479,7 @@ def main():
     elif opts.ramdisk:
         steps, executable, symbols = ROOT_STEPS, "guest-init", guest_init.USER
     opts.kernel = opts.kernel or (KERNEL.parent.parent / "stallion-prelink/kernel.macho" if opts.prelink else KERNEL)
-    trust = program = probe = disk = reference = system_blob = profile = None
+    trust = program = probe = disk = reference = system_blob = profile = root_uuid = None
     try:
         data = opts.kernel.read_bytes()
         if opts.prelink:
@@ -468,9 +490,12 @@ def main():
             program = opts.kernel.with_name(executable).read_bytes()
             probe = secrets.token_bytes(guest_init.PROBE_SIZE)
         if system_dir:
-            profile = "system-root" if opts.system_root else "system-media"
+            profile = "system-media" if opts.system_media else "system-root"
             disk, sector, system_volume = system_root.inspect_disk(system_dir)
-            if opts.system_root:
+            if opts.system_uuid:
+                profile = "system-uuid"
+                root_uuid = system_volume["uuid"]
+            if not opts.system_media:
                 system_blob = system_root.payload(system_dir)
         elif opts.storage:
             disk = opts.kernel.with_name("files.img" if opts.apfs_file or opts.apfs_root else "data.img").resolve()
@@ -496,7 +521,7 @@ def main():
     if opts.ramdisk or opts.apfs_root:
         missing |= {"_rootdevice", "_rootvnode"} - syms.keys()
     if opts.storage:
-        missing.discard("mount return")
+        missing.difference_update(("mount return", "rootauth return"))
         missing |= (set(STORAGE_STATE) | {"_native_virtio_first_sector_sha256", BLOCK_META, SERVICE_META}) - syms.keys()
     if missing:
         parser.error(f"missing kernel symbols: {sorted(missing)}")
@@ -507,7 +532,7 @@ def main():
         filename = output_name(steps, mode, opts.apfs_file, profile)
         report = {"mode": mode, "sha256": digest, "events": [], "passed": False}
         if profile:
-            report.update(system_profile=profile, disk_sha256=system_root.RAW_SHA,
+            report.update(system_profile=profile, disk_sha256=system_root.RAW_SHA, root_uuid=root_uuid,
                           system_blob_bytes=len(system_blob or b""), system_volume=system_volume)
         if opts.prelink:
             report["extensions"] = len(record["components"])
@@ -522,7 +547,8 @@ def main():
                 report["sector_sha256"] = sector
             ram, syms["entry"] = boot_image(data, mode == "wrong-id", trust, program, probe, storage=opts.storage,
                                              boot_data=opts.apfs, file_test=opts.apfs_file,
-                                             disk_root=opts.apfs_root, system_blob=system_blob)
+                                             disk_root=opts.apfs_root, system_blob=system_blob,
+                                             root_uuid=root_uuid)
             if opts.ramdisk:
                 start = TRUST_ADDR - layout.physical
                 report["vm_trust_sha256"] = hashlib.sha256(ram[start:start + GUEST_TRUST_SIZE]).hexdigest()

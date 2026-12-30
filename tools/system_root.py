@@ -75,14 +75,14 @@ def inspect_disk(folder):
     return disk, sector, volume
 
 
-def prepare(folder):
+def prepare(folder, *, source=None):
     """Expand the verified UDIF with the existing pinned UniXNU Linux tools."""
     payload(folder)
     dest = folder / "OS.raw"
     if not dest.exists():
         from unixnu.udif import Image
 
-        source = folder / OS
+        source = source or folder / OS
         with source.open("rb") as stream:
             if digest(stream, "sha384") != OS_DIGEST:
                 raise ValueError("21H461 OS member checksum mismatch")
@@ -99,10 +99,39 @@ def prepare(folder):
     return inspect_disk(folder)
 
 
+def prepare_from_profile(folder, profile):
+    """Keep the compressed OS member in an anonymous Linux file during expansion."""
+    import os
+    import shutil
+    import tomllib
+    import zipfile
+    from unixnu.ipsw import RangeFile
+
+    payload(folder)
+    if (folder / "OS.raw").exists():
+        return inspect_disk(folder)
+    with profile.open("rb") as stream:
+        spec = tomllib.load(stream)["ipsw"]
+    if spec["build"] != "21H461" or spec["device_class"] != "j120ap":
+        raise ValueError("expected the pinned j120ap restore profile")
+    with os.fdopen(os.memfd_create("stallion-udif"), "wb") as staging:
+        with RangeFile(spec["url"]) as remote, zipfile.ZipFile(remote) as archive:
+            member = archive.getinfo(OS)
+            if member.file_size != 5157406069 or member.compress_type != zipfile.ZIP_STORED:
+                raise ValueError("unexpected 21H461 OS archive entry")
+            with archive.open(member) as src, remote.prefetch(remote.tell(), member.compress_size, workers=12):
+                shutil.copyfileobj(src, staging, length=8 << 20)
+        staging.flush()
+        return prepare(folder, source=Path(f"/proc/self/fd/{staging.fileno()}"))
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
-    disk, _, info = prepare(parser.parse_args().folder)
+    parser.add_argument("--ram-source", type=Path, metavar="PROFILE",
+                        help="Linux only, stage the OS member in RAM from the pinned IPSW profile")
+    opts = parser.parse_args()
+    disk, _, info = prepare_from_profile(opts.folder, opts.ram_source) if opts.ram_source else prepare(opts.folder)
     print(info)
     print(f"Verified {disk} and the 21H461 SystemVolume member")
