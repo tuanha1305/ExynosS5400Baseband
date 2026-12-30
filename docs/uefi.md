@@ -29,6 +29,22 @@ Two independent optional checks run before compilation.
 - `--inputs .work` verifies the [pinned Stallion DTB and overlay](boards.md#reproduce) with libfdt. It checks the panel compatible string, touch controller and packed display dimensions. Use `--libfdt PATH` for a local shared library.
 - `--device` runs the [read-only ADB checks](boards.md#check-android-peripheral-bindings) and compares the physical dimensions and [RAM topology](#check-stallion-ram). This passed on MP1.0 running Android 17 CP3A.261005.005. The [matching factory archive](unixnu.md#observed-cp3a261005005-results) also passed the offline comparison. This flag never transfers an EFI file to the phone.
 
+## Build the Stallion review volume
+
+The standalone [Stallion DSC](../boot/uefi/StallionPkg/Stallion.dsc) and [FDF](../boot/uefi/StallionPkg/Stallion.fdf) build one AArch64 UEFI application in a relocatable firmware volume. It needs an existing UEFI environment. It has no FD address, SEC stack, DXE heap, storage drivers, physical interrupt-controller initialization or automatic boot path. The caimito addresses and QEMU mappings are excluded.
+
+Use the same pinned Linux Mu Basecore environment as the [DXE build](#enter-mu-dxe-core-in-qemu). The optional inputs are the pinned local DTB and DTBO from the inventory test.
+
+```sh
+python3 tools/review_fv.py --edk2 .work/mu-core --inputs .work
+```
+
+The builder checks the embedded application against `build/uefi/StallionReview.efi`. The volume is `build/uefi/STALLION_REVIEW.Fv`. With the GOP fixtures built, `sh tests/uefi.sh` also checks that QEMU's generic EFI host cannot pass as a Stallion.
+
+[Review.c](../boot/uefi/StallionPkg/Review.c) checks the production model, UART layout, GICv3 topology, timer PPIs, RAM banks, four bootloader reservations and the 1080 x 2424 display description. The EFI app additionally compares the active GOP with the DTB and requires a reserved EFI descriptor. It never programs a device register or draws into a physical framebuffer. A match only confirms consistent descriptions. Dynamic pools, actual ownership and visible scanout still need separate evidence.
+
+The pinned production DTB passed the peripheral checks and reported incomplete RAM, missing bootloader reservations and missing scanout. The native test also rejects a Komodo model, a truncated DTB, a changed UART access width, incorrect timer frequency or interrupts and a changed GIC parent.
+
 ## Check Stallion RAM
 
 Run `python3 tools/ram.py` with an authorized MP1.0 device. The script only reads properties, page counts and directory listings. On the tested Android 17 build, `ro.boot.ddr_size` reported 8 GiB. The Normal zone contained 2,097,152 present pages of 4 KiB each. Its first PFN was 524,288, and its span was 9,961,472 pages. The [Linux zone definitions](https://github.com/torvalds/linux/blob/v6.1/include/linux/mmzone.h#L703-L718) distinguish physical pages from the span including holes and the subset managed by the allocator.

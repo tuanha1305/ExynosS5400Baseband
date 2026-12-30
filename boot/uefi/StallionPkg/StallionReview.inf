@@ -1,0 +1,32 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME = StallionReview
+  FILE_GUID = f64183ad-efe7-4c64-a911-16fea764cca7
+  MODULE_TYPE = UEFI_APPLICATION
+  ENTRY_POINT = StallionReview
+
+[Sources]
+  Review.c
+  Review.h
+  ReviewApp.c
+  boot_fdt.c
+  boot_fdt.h
+  gop.h
+  ranges.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  BaseMemoryLib
+  FdtLib
+
+[Guids]
+  gFdtTableGuid
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid
+
+[BuildOptions]
+  RELEASE_CLANGPDB_AARCH64_CC_FLAGS = -I$(FDT_HEADERS) -I$(FDT_HEADERS)/libfdt/libfdt -include Uefi.h

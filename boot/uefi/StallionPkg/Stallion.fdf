@@ -1,0 +1,13 @@
+# Relocatable diagnostic volume for an existing UEFI host. No flash mapping.
+[FV.STALLION_REVIEW]
+FvAlignment = 4K
+FvForceRebase = FALSE
+ERASE_POLARITY = 1
+READ_ENABLED_CAP = TRUE
+READ_STATUS = TRUE
+INF StallionPkg/StallionReview.inf
+
+[Rule.Common.UEFI_APPLICATION]
+  FILE APPLICATION = $(NAMED_GUID) {
+    PE32 PE32 $(INF_OUTPUT)/$(MODULE_NAME).efi
+  }
