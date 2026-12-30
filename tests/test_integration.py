@@ -93,7 +93,9 @@ class IntegrationTest(unittest.TestCase):
     def test_factory_zip(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "test.zip"
-            name = "stallion-cp1a.260505.005/radio-stallion-" + firmware.RADIO + ".img"
+            profile = ("CP1A.260505.005", "g5400i-251201-260127-B-14784805")
+            self.assertIn(profile, firmware.FACTORIES.values())
+            name = "stallion-cp1a.260505.005/radio-stallion-" + profile[1] + ".img"
             for filenames in ((name,), (name, name.lower()), ("wrong.img",),
                               (name.replace("g5400i", "other"),)):
                 with zipfile.ZipFile(path, "w") as archive:
@@ -102,7 +104,7 @@ class IntegrationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     firmware.inspect(path)
                 checksum = hashlib.sha256(path.read_bytes()).hexdigest()
-                with patch.object(firmware, "FACTORY_SHA256", checksum):
+                with patch.dict(firmware.FACTORIES, {checksum: profile}):
                     if filenames == (name,):
                         info = firmware.inspect(path)
                         self.assertEqual(info["radio_sha256"], hashlib.sha256(b"fixture").hexdigest())

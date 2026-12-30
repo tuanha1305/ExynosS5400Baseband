@@ -33,11 +33,15 @@ class PeripheralTest(unittest.TestCase):
 
     def test_live_links_do_not_imply_firmware_match(self):
         report = self.collect()
-        self.assertFalse(report["matches_reference_build_id"])
+        self.assertTrue(report["matches_reference_build_id"])
         self.assertEqual(report["display_pixels"], [1080, 2424])
         self.assertEqual(report["bindings"]["touch"]["driver"], "focal_ts")
         self.assertEqual(report["bindings"]["panel"]["driver"], "panel-gs-staea")
         self.assertEqual(report["dtbo_index"], 8)
+
+    def test_unknown_build_is_reported(self):
+        self.reads["getprop", "ro.build.id"] = "CP3A.261005.005.A1"
+        self.assertFalse(self.collect()["matches_reference_build_id"])
 
     def test_mismatch_or_missing_evidence(self):
         for key, value in (

@@ -71,7 +71,7 @@ def collect(read):
     return {
         "board": "stallion", "revision": "MP1.0", "build": build, "dtbo_index": int(index),
         "source": "Android sysfs links and public properties",
-        "matches_reference_build_id": build == firmware.BUILD,
+        "matches_reference_build_id": any(build == key for key, _ in firmware.FACTORIES.values()),
         "display_pixels": [int(n) for n in size.groups()],
         "bindings": result, "suppliers": SUPPLIERS,
         "unverified": ["factory image", "DTBO identity", "register contents", "XNU hardware support"],

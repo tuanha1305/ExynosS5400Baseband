@@ -6,7 +6,7 @@ The [early handoff test](handoff.md) adds memory metadata for a QEMU-owned windo
 
 ## Reproduce the board description
 
-Use a local Google factory ZIP for CP1A.260505.005 and the [factory checker](unixnu.md#factory-archive) to verify provenance. The ADT generator uses checked-in constants so development and testing can run offline without the ZIP. The checker compares those constants and the [modem inventory](../boards/mp.json) against every merged base tree. The optional device check also verifies the Android build, radio, board revision and selected overlay index.
+Use a local Google factory ZIP for CP1A.260505.005 or CP3A.261005.005 and the [factory checker](unixnu.md#factory-archive) to verify provenance. The ADT generator uses checked-in constants so development and testing can run offline without the ZIP. The checker compares those constants and the [modem inventory](../boards/mp.json) against every merged base tree. The optional device check also verifies the Android build, radio, board revision and selected overlay index.
 
 ```sh
 python tools/firmware.py /path/to/stallion-factory.zip --libfdt libfdt.so.1

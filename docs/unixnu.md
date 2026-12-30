@@ -59,7 +59,7 @@ The optional link tests use clang++, Darwin LLD and the iOS 17 deployment target
 
 ## Factory archive
 
-For the stock Pixel 10a Android 16 build CP1A.260505.005, [Google's factory image listing](https://developers.google.com/android/images#stallion) provides the archive checksum. The local checker expects the observed radio version `g5400i-251201-260127-B-14784805`. Keep the original ZIP outside the repository.
+The checker selects a Pixel 10a build and its expected radio version from the whole-file SHA-256 published in [Google's factory image listing](https://developers.google.com/android/images#stallion). Supported builds are Android 16 CP1A.260505.005 and Android 17 CP3A.261005.005. Keep the original ZIP outside version control.
 
 ```sh
 python tools/firmware.py /path/to/stallion-factory.zip
@@ -73,9 +73,15 @@ python tools/firmware.py /path/to/stallion-factory.zip --libfdt libfdt.so.1 --de
 
 The extended check matches the board and baseband requirements in android-info.txt. It uses the [Android DT table](https://source.android.com/docs/core/architecture/dto/partitions) and [vendor boot v4 layout](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) in vendor_kernel_boot.img. Each concatenated base tree receives the MP overlay. Every field collected by tools/inventory.py must agree with boards/mp.json. The phone's reported overlay index must point at that exact ID and revision.
 
+### Observed CP3A.261005.005 results
+
+The Android 17 ZIP (4,475,372,209 bytes) matched SHA-256 `d1d2550268de9fd4bfdd4ff0910cc4471fec6ba361506278c25f34f312106675`. The attached Stallion MP1.0 reported the same build, radio `g5400i-260604-260807-B-16035863` and DTBO index 8. A separate read of `ro.bootloader` matched the archive requirement `stallion-17.0-15819938`.
+
+All four packaged base trees with overlay ID `0x61306`, revision `0x10000`, matched the board profile. The overlay digest differs from Android 16. A separate check found the Stallion panel and touch geometry on every merged tree. Each tree describes one 2 GiB bank and has no `simple-framebuffer` node. The [runtime memory checks](uefi.md#check-stallion-ram) remain necessary.
+
 ### Observed CP1A.260505.005 results
 
-The original Google ZIP passed. The Pixel 10a reported MP1.0, matching build and radio versions, and DTBO index 8. All four base trees matched. The phone did not report a base DTB index. This compares the packaged descriptions with the driver profile and does not read the live kernel tree.
+The original Google ZIP passed. The Pixel 10a reported MP1.0, matching build and radio version `g5400i-251201-260127-B-14784805`, and DTBO index 8. All four base trees matched. The phone did not report a base DTB index. This compares the packaged descriptions with the driver profile and does not read the live kernel tree.
 
 | Object | Bytes | SHA-256 |
 | --- | ---: | --- |

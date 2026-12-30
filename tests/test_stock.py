@@ -10,6 +10,9 @@ import zipfile
 
 from tools import firmware, stock
 
+BUILD = "CP3A.261005.005"
+RADIO = "g5400i-260604-260807-B-16035863"
+
 
 def vendor(trees):
     header = bytearray(4096)
@@ -21,20 +24,30 @@ def vendor(trees):
 
 def phone(key, name):
     assert key == "getprop"
-    return {"ro.product.device": "stallion", "ro.build.id": firmware.BUILD,
+    return {"ro.product.device": "stallion", "ro.build.id": BUILD,
             "ro.boot.hardware.revision": "MP1.0", "ro.board.platform": "zumapro",
-            "gsm.version.baseband": firmware.RADIO + "," + firmware.RADIO,
+            "gsm.version.baseband": RADIO + "," + RADIO,
             "ro.boot.dtbo_idx": "8"}[name]
 
 
 class StockTest(unittest.TestCase):
     def test_phone(self):
-        self.assertEqual(firmware.phone_index(phone), 8)
-        for name, bad in (("ro.product.device", "komodo"), ("ro.build.id", firmware.BUILD + ".A1"),
-                          ("gsm.version.baseband", firmware.RADIO + ",other"),
+        self.assertEqual(firmware.phone_index(phone, BUILD, RADIO), 8)
+        for name, bad in (("ro.product.device", "komodo"), ("ro.build.id", BUILD + ".A1"),
+                          ("gsm.version.baseband", RADIO + ",other"),
                           ("ro.boot.dtbo_idx", ""), ("ro.boot.dtbo_idx", "8,1")):
             with self.subTest(name=name), self.assertRaises(ValueError):
-                firmware.phone_index(lambda k, n: bad if n == name else phone(k, n))
+                firmware.phone_index(lambda k, n: bad if n == name else phone(k, n), BUILD, RADIO)
+
+    def test_archive_selects_phone_profile(self):
+        sha = "d1d2550268de9fd4bfdd4ff0910cc4471fec6ba361506278c25f34f312106675"
+        self.assertEqual(firmware.FACTORIES[sha], (BUILD, RADIO))
+        for build, radio in firmware.FACTORIES.values():
+            if build != BUILD:
+                with self.assertRaisesRegex(ValueError, "ro.build.id"):
+                    firmware.phone_index(phone, build, radio)
+                with self.assertRaisesRegex(ValueError, "baseband"):
+                    firmware.phone_index(phone, BUILD, radio)
 
     def test_vendor_bounds(self):
         base = struct.pack(">II", 0xd00dfeed, 40) + bytes(32)
@@ -50,19 +63,19 @@ class StockTest(unittest.TestCase):
         table += bytes(8 * 32) + struct.pack(">8I", len(base), 320, 0x61306, 0x10000, 0, 0, 0, 0)
         inner = io.BytesIO()
         with zipfile.ZipFile(inner, "w") as z:
-            z.writestr("android-info.txt", "require board=stallion\nrequire version-baseband=" + firmware.RADIO)
+            z.writestr("android-info.txt", "require board=stallion\nrequire version-baseband=" + RADIO)
             z.writestr("dtbo.img", table + base + bytes(256))
             z.writestr("vendor_kernel_boot.img", vendor(base * 4))
             z.writestr("modem.img", b"synthetic modem")
-        prefix = "stallion-cp1a.260505.005"
+        prefix = "stallion-" + BUILD.lower()
         expected = json.loads((stock.ROOT / "boards/mp.json").read_text())["stallion"]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "fixture.zip"
             with zipfile.ZipFile(path, "w") as z:
-                z.writestr(f"{prefix}/radio-stallion-{firmware.RADIO.lower()}.img", b"synthetic radio")
+                z.writestr(f"{prefix}/radio-stallion-{RADIO.lower()}.img", b"synthetic radio")
                 z.writestr(f"{prefix}/image-{prefix}.zip", inner.getvalue())
             sha = hashlib.sha256(path.read_bytes()).hexdigest()
-            with patch.object(firmware, "FACTORY_SHA256", sha), patch.object(stock, "Tree"), \
+            with patch.dict(firmware.FACTORIES, {sha: (BUILD, RADIO)}), patch.object(stock, "Tree"), \
                     patch.object(stock.stallion, "validate") as validate, \
                     patch.object(stock, "inventory", return_value=expected) as inventory:
                 report = firmware.inspect(path, "fixture", phone)

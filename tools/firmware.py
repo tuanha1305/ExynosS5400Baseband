@@ -16,9 +16,13 @@ else:
 
 # https://developers.google.com/android/images#stallion
 BOARD = "stallion"
-BUILD = "CP1A.260505.005"
-RADIO = "g5400i-251201-260127-B-14784805"
-FACTORY_SHA256 = "bbf7096a916e34a53e226a90f10a37d84936e89ae7dd1d023a41b262f619a97f"
+# Select by the digest of the entire file, never its name or a device property.
+FACTORIES = {
+    "bbf7096a916e34a53e226a90f10a37d84936e89ae7dd1d023a41b262f619a97f":
+        ("CP1A.260505.005", "g5400i-251201-260127-B-14784805"),
+    "d1d2550268de9fd4bfdd4ff0910cc4471fec6ba361506278c25f34f312106675":
+        ("CP3A.261005.005", "g5400i-260604-260807-B-16035863"),
+}
 
 
 def digest(stream):
@@ -28,12 +32,12 @@ def digest(stream):
     return h.hexdigest()
 
 
-def phone_index(read):
-    for key, value in (("ro.product.device", BOARD), ("ro.build.id", BUILD),
+def phone_index(read, build, radio):
+    for key, value in (("ro.product.device", BOARD), ("ro.build.id", build),
                        ("ro.boot.hardware.revision", "MP1.0"), ("ro.board.platform", "zumapro")):
         if read("getprop", key) != value:
             raise ValueError("unexpected phone property " + key)
-    if set(read("getprop", "gsm.version.baseband").split(",")) != {RADIO}:
+    if set(read("getprop", "gsm.version.baseband").split(",")) != {radio}:
         raise ValueError("unexpected baseband version")
     index = read("getprop", "ro.boot.dtbo_idx")
     if not index.isascii() or not index.isdecimal():
@@ -45,15 +49,17 @@ def inspect(path, libfdt=None, read=None):
     if read and not libfdt:
         raise ValueError("device comparison needs --libfdt")
     with path.open("rb") as stream:
-        if digest(stream) != FACTORY_SHA256:
-            raise ValueError(f"expected Google {BOARD} {BUILD} factory ZIP checksum")
+        sha = digest(stream)
+        if sha not in FACTORIES:
+            raise ValueError(f"unknown Google {BOARD} factory ZIP checksum")
+        build, version = FACTORIES[sha]
         stream.seek(0)
         with zipfile.ZipFile(stream) as archive:
-            prefix = f"{BOARD}-{BUILD.lower()}/"
+            prefix = f"{BOARD}-{build.lower()}/"
             candidates = [entry for entry in archive.infolist()
                           if entry.filename.lower().startswith(prefix + "radio-")
                           and entry.filename.lower().endswith(".img")]
-            expected = f"{prefix}radio-{BOARD}-{RADIO}.img"
+            expected = f"{prefix}radio-{BOARD}-{version}.img"
             if len(candidates) != 1 or candidates[0].filename.lower() != expected.lower():
                 raise ValueError("missing, ambiguous or mismatched radio version")
             image = candidates[0]
@@ -61,12 +67,12 @@ def inspect(path, libfdt=None, read=None):
                 raise ValueError("unexpected radio image size")
             with archive.open(image) as radio:
                 checksum = digest(radio)
-            result = {"board": BOARD, "build": BUILD, "factory_sha256": FACTORY_SHA256,
-                      "radio": RADIO, "bytes": image.file_size, "radio_sha256": checksum,
+            result = {"board": BOARD, "build": build, "factory_sha256": sha,
+                      "radio": version, "bytes": image.file_size, "radio_sha256": checksum,
                       "signature_verified": False}
             if libfdt:
-                index = phone_index(read) if read else None
-                result.update(stock.check_images(archive, libfdt, BOARD, BUILD, RADIO, index, digest))
+                index = phone_index(read, build, version) if read else None
+                result.update(stock.check_images(archive, libfdt, BOARD, build, version, index, digest))
                 if index is not None:
                     result["device_dtbo_index"] = index
             return result

@@ -27,7 +27,7 @@ After a mode match, the [probe](../boot/uefi/probe.c) checks the entire GOP allo
 Two independent optional checks run before compilation.
 
 - `--inputs .work` verifies the [pinned Stallion DTB and overlay](boards.md#reproduce) with libfdt. It checks the panel compatible string, touch controller and packed display dimensions. Use `--libfdt PATH` for a local shared library.
-- `--device` runs the [read-only ADB checks](boards.md#check-android-peripheral-bindings) and compares the physical dimensions and [RAM topology](#check-stallion-ram). This passed on MP1.0 running Android 17 CP3A.261005.005. The matching factory archive has not been checked. This flag never transfers an EFI file to the phone.
+- `--device` runs the [read-only ADB checks](boards.md#check-android-peripheral-bindings) and compares the physical dimensions and [RAM topology](#check-stallion-ram). This passed on MP1.0 running Android 17 CP3A.261005.005. The [matching factory archive](unixnu.md#observed-cp3a261005005-results) also passed the offline comparison. This flag never transfers an EFI file to the phone.
 
 ## Check Stallion RAM
 
