@@ -20,12 +20,27 @@ python3 tools/uefi.py --edk2 .work/mu-core --mu .work/mu-stallion
 
 The default build with just `--edk2` produces `build/uefi/probe.efi`. It reads the active [GOP mode](https://uefi.org/sites/default/files/resources/UEFI_Spec_2_8_C_Jan_2021.pdf#page=560) on the console or a single separate GOP handle. It prints dimensions, pixel stride, format, base and size through the firmware text console. It never sets a graphics mode, accesses framebuffer memory directly or starts XNU.
 
-A match requires BGRX8 as reported by [Mu SimpleFb](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Silicium/SiliciumPkg/Drivers/SimpleFbDxe/SimpleFb.c) at 32 bits, an aligned nonzero base and a non-wrapping range covering every scanline including padding. This checks what firmware advertises. SimpleFb itself assumes stride equals width, so a match cannot prove the display controller is reading that layout.
+A mode match requires BGRX8 as reported by [Mu SimpleFb](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Silicium/SiliciumPkg/Drivers/SimpleFbDxe/SimpleFb.c) at 32 bits, an aligned nonzero base and a non-wrapping range covering every scanline including padding. This checks what firmware advertises. SimpleFb itself assumes stride equals width, so a match cannot prove the display controller is reading that layout.
+
+After a mode match, the [probe](../boot/uefi/probe.c) checks the entire GOP allocation against the inferred Stallion address ranges and the fixed exclusions in the [reference tree](../boards/stallion-memory.json). It calls `GetMemoryMap` and requires one `EfiReservedMemoryType` descriptor covering the allocation, with no overlapping descriptor. This matches the reservation type expected by the Mu port. A reserved descriptor alone cannot identify the owner. The probe never authorizes a write.
 
 Two independent optional checks run before compilation.
 
 - `--inputs .work` verifies the [pinned Stallion DTB and overlay](boards.md#reproduce) with libfdt. It checks the panel compatible string, touch controller and packed display dimensions. Use `--libfdt PATH` for a local shared library.
-- `--device` runs the [read-only ADB checks](boards.md#check-android-peripheral-bindings) and compares the physical dimensions. This passed on MP1.0 running Android 17 CP3A.261005.005. The matching factory archive has not been checked. This flag never transfers an EFI file to the phone.
+- `--device` runs the [read-only ADB checks](boards.md#check-android-peripheral-bindings) and compares the physical dimensions and [RAM topology](#check-stallion-ram). This passed on MP1.0 running Android 17 CP3A.261005.005. The matching factory archive has not been checked. This flag never transfers an EFI file to the phone.
+
+## Check Stallion RAM
+
+Run `python3 tools/ram.py` with an authorized MP1.0 device. The script only reads properties, page counts and directory listings. On the tested Android 17 build, `ro.boot.ddr_size` reported 8 GiB. The Normal zone contained 2,097,152 present pages of 4 KiB each. Its first PFN was 524,288, and its span was 9,961,472 pages. The [Linux zone definitions](https://github.com/torvalds/linux/blob/v6.1/include/linux/mmzone.h#L703-L718) distinguish physical pages from the span including holes and the subset managed by the allocator.
+
+| Live DT unit addresses | Linux memory block IDs | Inferred address range, end exclusive |
+| --- | --- | --- |
+| `80000000` | 16?31 | `[0x80000000, 0x100000000)` (2 GiB) |
+| `880000000`, `900000000`, `980000000` | 272?319 | `[0x880000000, 0xa00000000)` (6 GiB) |
+
+Android denied reads of the [block size attribute](https://docs.kernel.org/6.1/admin-guide/mm/memory-hotplug.html#sysfs-files-of-system-memory) and DT `reg` values. The first and last block IDs and zone endpoints imply 128 MiB per block. The tool checks all 64 IDs and the total present bytes. The 30 GiB gap agrees with the [Samsung RamManagerLib](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Samsung/SamsungPkg/Library/RamManagerLib/RamManager.c) logic. With that logic the caimito memory size PCD would put the end at `0xbe0000000`, beyond Stallion RAM.
+
+All 47 reservation names from the pinned MP tree were visible. Four additional nodes exposed `reg` and `no-map` filenames under `/proc/device-tree/reserved-memory`, namely `abl@f8800000`, `pkvm_guest_firmware`, `sec_dram` and `sec_pt`. Their full extents remain unknown. The generated checks leave those extents and dynamic pool locations unspecified. The tool does not set a firmware memory size PCD, expose the inferred intervals as allocatable RAM or reuse the caimito display address. A bootloader-provided map is still needed to resolve these reservations and the display buffer.
 
 ## Exercise the VM
 
@@ -36,5 +51,7 @@ On Ubuntu with `qemu-system-arm` and `qemu-efi-aarch64` installed, build with `-
 | `fixture.efi` | The test supplies the DSC values and a VM allocation to Mu's actual `GetFrameBufferInfos` and `SetFrameBufferModeDetails`. The validator accepts tight and padded rows, rejects a short range, overflow, bad base, incompatible formats, incomplete mode and Komodo geometry. |
 | `probe.efi` with ramfb | Reports 800 × 600, stride 800 and format 1, then rejects this geometry. |
 | `probe.efi` without GPU | Reports no suitable GOP. |
+
+The fixture also verifies that a live QEMU loader allocation fails the EFI reservation check. Synthetic descriptors exercise full coverage, truncation, missing entries and overlaps. Separate address tests cover the DRAM hole, the upper boundary and CP exclusions.
 
 The fixture substitutes the memory lookup and does not register the driver or drive a panel. The next physical milestone needs independent evidence for the bootloader's display reservation, pixel layout, DRAM banks and firmware carveouts. Android screen dimensions alone cannot supply them.

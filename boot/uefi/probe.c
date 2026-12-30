@@ -1,4 +1,5 @@
 #include "gop.h"
+#include "ranges.h"
 
 static EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
 
@@ -65,7 +66,16 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     number(out, mode->FrameBufferBase, 16);
     out->OutputString(out, L" bytes=");
     number(out, mode->FrameBufferSize, 10);
-    out->OutputString(out, status == EFI_SUCCESS ? L" MATCH\r\n" :
+    out->OutputString(out, status == EFI_SUCCESS ? L" MODE MATCH\r\n" :
                            status == EFI_UNSUPPORTED ? L" UNSUPPORTED\r\n" : L" INVALID RANGE\r\n");
+    if (status != EFI_SUCCESS)
+        return status;
+    if (!plausible_display_range(mode->FrameBufferBase, mode->FrameBufferSize)) {
+        out->OutputString(out, L"Outside Stallion DRAM or overlaps a fixed reservation\r\n");
+        return EFI_ACCESS_DENIED;
+    }
+    status = inspect_map(st->BootServices, mode->FrameBufferBase, mode->FrameBufferSize);
+    out->OutputString(out, status == EFI_SUCCESS ? L"UEFI reserved, scanout unverified\r\n" :
+                                                  L"No confirmed UEFI reservation\r\n");
     return status;
 }

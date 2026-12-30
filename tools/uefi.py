@@ -8,9 +8,9 @@ import shutil
 import subprocess
 
 if __package__:
-    from . import android, inventory, peripherals, stallion
+    from . import android, inventory, peripherals, ram, stallion
 else:
-    import android, inventory, peripherals, stallion
+    import android, inventory, peripherals, ram, stallion
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "boot/uefi"
@@ -60,7 +60,9 @@ def check_device(read, size):
     report = peripherals.collect(read)
     if tuple(report["display_pixels"]) != size[:2]:
         raise ValueError("physical display differs from the Stallion profile")
-    print(f"Android {report['build']}, physical size and peripheral bindings match")
+    if ram.collect(read)["build"] != report["build"]:
+        raise ValueError("device changed between display and memory checks")
+    print(f"Android {report['build']}, physical size, peripheral bindings and RAM topology match")
 
 
 def build(core, size, mu=None):
@@ -84,6 +86,8 @@ def build(core, size, mu=None):
                   f"-D_PCD_VALUE_PcdFrameBufferHeight={height}",
                   f"-D_PCD_VALUE_PcdFrameBufferColorDepth={depth}"]
     OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "stallion_ranges.inc").write_text(ram.header(), encoding="ascii")
+    flags += ["-I", OUT]
     obj, app = OUT / (name + ".obj"), OUT / (name + ".efi")
     subprocess.run([os.environ.get("CLANG", "clang"), *flags, "-c", src, "-o", obj], check=True)
     subprocess.run([os.environ.get("LLD", shutil.which("ld.lld") or "ld.lld"), "-flavor", "link", "/nodefaultlib",

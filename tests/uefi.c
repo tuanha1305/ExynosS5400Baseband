@@ -1,5 +1,6 @@
 // VM fixture. Exercise the pinned Mu driver without starting it or installing a GOP.
 #include "gop.h"
+#include "ranges.h"
 // Internal linkage lets Clang discard the unused DXE entry and service calls.
 static __typeof__(*(EFI_GRAPHICS_OUTPUT_PROTOCOL_QUERY_MODE)0) FrameBufferQueryMode;
 static __typeof__(*(EFI_GRAPHICS_OUTPUT_PROTOCOL_SET_MODE)0) FrameBufferSetMode;
@@ -19,6 +20,43 @@ EFI_STATUS EFIAPI LocateMemoryRegionByName(CHAR8 *name, EFI_MEMORY_REGION_DESCRI
     (void)name;
     region->Address = test_base;
     return EFI_SUCCESS;
+}
+
+static EFI_STATUS exercise_ranges(EFI_BOOT_SERVICES *bs, UINTN pages)
+{
+    // The VM allocated ordinary loader pages. They must never count as reserved.
+    if (inspect_map(bs, test_base, pages * EFI_PAGE_SIZE) != EFI_ACCESS_DENIED)
+        return EFI_DEVICE_ERROR;
+    if (!plausible_display_range(0x80000000, EFI_PAGE_SIZE) ||
+        !plausible_display_range(0x880000000ULL, EFI_PAGE_SIZE) ||
+        !plausible_display_range(0x9fffff000ULL, EFI_PAGE_SIZE) ||
+        plausible_display_range(0x9fffff000ULL, EFI_PAGE_SIZE + 1) ||
+        plausible_display_range(0xfffff000, EFI_PAGE_SIZE + 1) ||
+        plausible_display_range(0x100000000ULL, EFI_PAGE_SIZE) ||
+        plausible_display_range(0xea3ff000, EFI_PAGE_SIZE + 1) ||
+        plausible_display_range(0xf6200000, EFI_PAGE_SIZE) ||
+        plausible_display_range(MAX_UINT64 - 3, 4))
+        return EFI_DEVICE_ERROR;
+
+    // UEFI descriptors can have a larger stride than the fields we consume.
+    struct entry { EFI_MEMORY_DESCRIPTOR desc; UINT64 pad; };
+    static struct entry table[2];
+    table[0].desc.Type = EfiConventionalMemory;
+    table[0].desc.PhysicalStart = test_base - EFI_PAGE_SIZE;
+    table[0].desc.NumberOfPages = 1;
+    table[1].desc.Type = EfiReservedMemoryType;
+    table[1].desc.PhysicalStart = test_base;
+    table[1].desc.NumberOfPages = pages;
+    UINTN bytes = pages * EFI_PAGE_SIZE;
+    if (check_reserved(table, sizeof(table), sizeof(*table), test_base, bytes) != EFI_SUCCESS ||
+        check_reserved(table, sizeof(table), sizeof(*table), test_base, bytes + 1) != EFI_ACCESS_DENIED ||
+        check_reserved(table, sizeof(table) - 1, sizeof(*table), test_base, bytes) != EFI_INVALID_PARAMETER ||
+        check_reserved(table, sizeof(table), 0, test_base, bytes) != EFI_INVALID_PARAMETER ||
+        check_reserved(table, sizeof(*table), sizeof(*table), test_base, bytes) != EFI_NOT_FOUND)
+        return EFI_DEVICE_ERROR;
+    table[0].desc.NumberOfPages++;
+    return check_reserved(table, sizeof(table), sizeof(*table), test_base, bytes) == EFI_ACCESS_DENIED
+           ? EFI_SUCCESS : EFI_DEVICE_ERROR;
 }
 
 static EFI_STATUS exercise(void)
@@ -78,10 +116,12 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     UINTN pages = EFI_SIZE_TO_PAGES(1088 * 2424 * 4);
     EFI_STATUS status = st->BootServices->AllocatePages(AllocateAnyPages, EfiLoaderData, pages, &test_base);
     if (!EFI_ERROR(status)) {
-        status = exercise();
+        status = exercise_ranges(st->BootServices, pages);
+        if (status == EFI_SUCCESS)
+            status = exercise();
         st->BootServices->FreePages(test_base, pages);
     }
     st->ConOut->OutputString(st->ConOut, EFI_ERROR(status) ? L"Stallion fixture FAIL\r\n" :
-                            L"Stallion fixture PASS: Mu SimpleFb 1080x2424, stride and bounds\r\n");
+                            L"Stallion fixture PASS: Mu SimpleFb 1080x2424, stride, DRAM and EFI reservations\r\n");
     return status;
 }
