@@ -6,8 +6,9 @@ from pathlib import Path
 import subprocess
 
 if __package__:
-    from . import mu_sec
+    from . import dxe, mu_sec
 else:
+    import dxe
     import mu_sec
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,7 +62,7 @@ def check_map_config(flags, source):
     print("MemoryMapLib: high address and four invalid heap placements checked")
 
 
-def build(mu, core):
+def build(mu, core, with_dxe=False):
     shim = mu / "BootShim/BootShim.S"
     sec = mu / "Silicon/Silicium/SiliciumPkg/Sec/AArch64"
     platform = mu / "Silicon/Samsung/S5P9875Pkg/Library/PlatformSecLib/AArch64"
@@ -108,6 +109,9 @@ def build(mu, core):
     check_map_config(coff, memory_map)
     # Normally supplied by EDK II AutoGen for the MMU library constructor.
     (OUT / "MmuAutoGen.h").write_text("extern EFI_GUID gArmMmuReplaceLiveTranslationEntryFuncGuid;\n")
+    if with_dxe:
+        payload, defines, data_start = dxe.build(core, OUT)
+        c.extend(defines)
     objects = []
     for src in (sec / "Helper.S", platform / "PlatformHelper.S", arm / "ArmLibSupport.S",
                 arm / "AArch64Support.S", arm / "AArch64Lib.c", lib / "ArmLib/ArmLib.c",
@@ -157,6 +161,11 @@ SECTIONS {
             *objects, "-o", name + ".elf")
         run(COPY, "-O", "binary", name + ".elf", name + ".bin")
         data = (OUT / (name + ".bin")).read_bytes()
+        if with_dxe and name == "capture":
+            if len(data) > dxe.OFFSET:
+                raise ValueError("SEC overlaps DXE Core")
+            data = data.ljust(dxe.OFFSET, b"\0") + payload
+            name = "dxe"
         data += bytes(-len(data) % 16)
         if not 0 < len(data) <= 0x100000:
             raise ValueError("unexpected VM payload size")
@@ -164,6 +173,7 @@ SECTIONS {
             f"-DFD_SIZE={len(data)}", "-c", shim, "-o", "shim.o")
         run(COPY, "-O", "binary", "shim.o", "shim.bin")
         (OUT / (name + ".Image")).write_bytes((OUT / "shim.bin").read_bytes() + data)
+    return data_start if with_dxe else None
 
 
 def exercise(name, image, dtb, expected, el2=False):
@@ -184,6 +194,9 @@ def exercise(name, image, dtb, expected, el2=False):
     if expected[-1] == "FDT HOB captured":
         expected.insert(1, "MMU active, mappings and RAM verified")
         expected.insert(2, "PEIM rejected out-of-bank heap")
+        if image == "dxe":
+            panel = "no panel" if "no simple-framebuffer" in expected else "panel"
+            expected += ["DXE Core late init", f"DXE HOB {panel}", "DXE Boot Services verified"]
     if lines != expected:
         raise ValueError(f"{name}: unexpected serial output {lines!r}")
     print(f"{name}: {lines[-1]}")
@@ -211,11 +224,13 @@ def main():
     parser.add_argument("--edk2", type=Path, required=True)
     parser.add_argument("--inputs", type=Path, help="also test the pinned Stallion MP DTB and overlay")
     parser.add_argument("--libfdt", default="libfdt.so.1")
+    parser.add_argument("--dxe", action="store_true", help="enter the Mu DXE Core in QEMU")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     if args.inputs:
         check_reference(args.edk2.resolve(), args.inputs, args.libfdt)
-    build(args.mu.resolve(), args.edk2.resolve())
+    data_start = build(args.mu.resolve(), args.edk2.resolve(), args.dxe)
+    guest = "dxe" if args.dxe else "capture"
     template = (ROOT / "tests/bootshim.dts").read_text()
     for name, text in (("panel", template), ("disabled", template.replace('"okay"', '"disabled"')),
                        ("short", template.replace("0x00b00000", "0x1000")),
@@ -237,14 +252,21 @@ def main():
     display = ["fb 55000000+b00000", "x8r8g8b8 width=438 height=978 stride=1100", "FDT HOB captured"]
     absent = ["no simple-framebuffer", "FDT HOB captured"]
     exercise("original SEC", "control", "panel.dtb", ["CONTROL: x0 is SecEntry"])
-    exercise("QEMU default tree", "capture", None, memory + absent)
-    exercise("EL1", "capture", "panel.dtb", memory + reservations + display)
-    exercise("EL2", "capture", "panel.dtb", memory + reservations + display, el2=True)
-    exercise("disabled display", "capture", "disabled.dtb", memory + reservations + absent)
+    exercise("QEMU default tree", guest, None, memory + absent)
+    exercise("EL1", guest, "panel.dtb", memory + reservations + display)
+    exercise("EL2", guest, "panel.dtb", memory + reservations + display, el2=True)
+    exercise("disabled display", guest, "disabled.dtb", memory + reservations + absent)
     for name in ("short", "pitch", "missing"):
-        exercise(name, "capture", name + ".dtb", ["FDT rejected"])
+        exercise(name, guest, name + ".dtb", ["FDT rejected"])
+    if args.dxe:
+        for label, address in (("code", dxe.BASE), ("data", data_start)):
+            tree = template.replace("0x53000000", hex(address))
+            dtb = f"dxe-{label}.dtb"
+            (OUT / "reserved.dts").write_text(tree)
+            run("dtc", "-q", "-I", "dts", "-O", "dtb", "-o", dtb, "reserved.dts")
+            exercise(f"reserved DXE {label}", guest, dtb, ["map rejected"])
     for name in ("heap-fb", "heap-nomap", "heap-other", "heap-header", "stack", "firmware"):
-        exercise(name, "capture", name + ".dtb", ["map rejected"])
+        exercise(name, guest, name + ".dtb", ["map rejected"])
 
 
 if __name__ == "__main__":

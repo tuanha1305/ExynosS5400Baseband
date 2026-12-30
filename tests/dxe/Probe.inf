@@ -1,0 +1,26 @@
+[Defines]
+  INF_VERSION    = 0x0001001B
+  BASE_NAME      = StallionDxeProbe
+  FILE_GUID      = f200f617-77eb-4271-9aad-3803efd927bf
+  MODULE_TYPE    = DXE_CORE
+  LIBRARY_CLASS  = DebugAgentLib|DXE_CORE
+
+[Sources]
+  Probe.c
+  boot_fdt.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+
+[LibraryClasses]
+  UefiBootServicesTableLib
+  HobLib
+  BaseMemoryLib
+
+[Guids]
+  gEfiHobListGuid
+  gEfiDxeServicesTableGuid
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid

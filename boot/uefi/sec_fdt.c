@@ -5,9 +5,7 @@
 #include <Library/MemoryMapLib.h>
 
 // Private ABI v1. The HOB contains a copy, never the address of a temporary DTB.
-static const EFI_GUID snapshot_guid = {
-    0x9c158861, 0x5fc1, 0x4927, {0xab, 0x6a, 0x1c, 0x48, 0x55, 0x9e, 0xe2, 0x46}
-};
+static const EFI_GUID snapshot_guid = STALLION_FDT_HOB_GUID;
 _Static_assert(sizeof(struct boot_fdt) == 256, "change the HOB GUID when changing layout");
 
 static BOOLEAN overlaps(UINT64 start_addr, UINT64 end, UINT64 start, UINT64 bytes)

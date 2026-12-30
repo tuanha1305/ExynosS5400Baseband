@@ -66,7 +66,7 @@ The [Stallion handoff test](docs/handoff.md) runs a freestanding guest in QEMU. 
 
 ## UniXNU integration
 
-The [Stallion UEFI display profile and GOP probe](docs/uefi.md) use the Pixel 10a panel geometry. QEMU tests cover Mu SimpleFb mode setup and the [Device Tree handoff from SEC to MemoryPeim](docs/uefi.md#preserve-the-bootloader-dtb-through-sec), including [MMU activation at EL1 and EL2](docs/uefi.md#stallion-sec-memory-map-and-mmu). Physical display startup remains unverified.
+The [Stallion UEFI display profile and GOP probe](docs/uefi.md) use the Pixel 10a panel geometry. QEMU tests cover Mu SimpleFb mode setup and the [Device Tree handoff from SEC to MemoryPeim](docs/uefi.md#preserve-the-bootloader-dtb-through-sec), including [MMU activation at EL1 and EL2](docs/uefi.md#stallion-sec-memory-map-and-mmu). The [Mu DXE Core test](docs/uefi.md#enter-mu-dxe-core-in-qemu) verifies the relocated HOB list and UEFI page allocation at both levels. Physical display startup remains unverified.
 
 [ADT generation and verification](docs/unixnu.md) describes the default diagnostic node, the four-page [XNU probe and explicit board entry](include/S5400Xnu.h) and the host test using Apple's SecureDT reader. The [Pixel 10a board adapter](docs/stallion.md) has its own ADT generator, a GIC interrupt bridge and retryable HSI1 page management. Both diagnostic and managed trees passed the host SecureDT tests.
 

@@ -1,0 +1,96 @@
+"""Build the pinned Mu DXE Core and lay out its fixed-address QEMU image."""
+import os
+from pathlib import Path
+import shutil
+from struct import unpack_from
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+BASECORE = "3c9c7b2e211e62d2a954ad760a36fe05adc43aa3"
+BASE = 0x42080000
+OFFSET = BASE - 0x42000000
+LIMIT = 0x100000 - OFFSET
+
+
+def compile_core(core, out):
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != BASECORE:
+        raise ValueError(f"DXE requires mu_basecore {BASECORE}")
+    work = out / "workspace"
+    probe = work / "Probe"
+    probe.mkdir(parents=True, exist_ok=True)
+    (work / "Conf").mkdir(exist_ok=True)
+    for src in ("tests/dxe/Probe.inf", "tests/dxe/Probe.c", "boot/uefi/boot_fdt.h"):
+        shutil.copy(ROOT / src, probe)
+    # Use the package's own library selections, without its unrelated drivers.
+    platform = (core / "MdeModulePkg/MdeModulePkg.dsc").read_text().split("[Components]")[0]
+    platform += f"""
+[BuildOptions]
+  RELEASE_CLANGPDB_AARCH64_DLINK_FLAGS = /BASE:{BASE:#x}
+
+[Components]
+  MdeModulePkg/Core/Dxe/DxeMain.inf {{
+    <LibraryClasses>
+      ArmLib|MdePkg/Library/ArmLib/ArmBaseLib.inf
+      CacheMaintenanceLib|ArmPkg/Library/ArmCacheMaintenanceLib/ArmCacheMaintenanceLib.inf
+      DebugAgentLib|Probe/Probe.inf
+  }}
+"""
+    (work / "StallionDxe.dsc").write_text(platform)
+    env = dict(os.environ, WORKSPACE=str(work), PACKAGES_PATH=str(core),
+               EDK_TOOLS_PATH=str(core / "BaseTools"), PYTHON_COMMAND="python3")
+    with (out / "dxe.log").open("w") as log:
+        subprocess.run(["bash", "-c", """
+source "$EDK_TOOLS_PATH/BuildEnv" || exit 1
+build -p StallionDxe.dsc -a AARCH64 -t CLANGPDB -b RELEASE -n 6
+"""], cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+    return (work / "Build/MdeModule/RELEASE_CLANGPDB/AARCH64/DxeCore.efi").read_bytes()
+
+
+def layout(pe):
+    # Accept only the layout of the AArch64 CLANGPDB build above. No runtime
+    # relocator or external firmware loader is involved.
+    if len(pe) < 64 or pe[:2] != b"MZ":
+        raise ValueError("missing DOS header")
+    nt, = unpack_from("<I", pe, 60)
+    opt = nt + 24
+    if opt + 240 > len(pe) or pe[nt:nt + 4] != b"PE\0\0":
+        raise ValueError("invalid PE header")
+    machine, count = unpack_from("<HH", pe, nt + 4)
+    opt_size, = unpack_from("<H", pe, nt + 20)
+    magic, = unpack_from("<H", pe, opt)
+    entry, _, base, alignment = unpack_from("<IIQI", pe, opt + 16)
+    size, headers = unpack_from("<II", pe, opt + 56)
+    table = opt + opt_size
+    if (machine != 0xaa64 or magic != 0x20b or base != BASE or alignment != 4096 or
+            opt_size != 240 or count != 4 or not table + count * 40 <= headers <= min(len(pe), 4096)
+            or not 0 < size <= LIMIT or size % 4096):
+        raise ValueError("unexpected DXE Core image layout")
+    image = bytearray(size)
+    image[:headers] = pe[:headers]
+    end, raw_end = headers, headers
+    for i, name in enumerate((b".text", b".data", b".pdata", b".reloc")):
+        off = table + i * 40
+        length, rva, n, raw = unpack_from("<IIII", pe, off + 8)
+        flags, = unpack_from("<I", pe, off + 36)
+        if (pe[off:off + 8].rstrip(b"\0") != name or rva % 4096 or rva < end or
+                not length or rva + max(n, length) > size or raw < raw_end or raw + n > len(pe)):
+            raise ValueError(f"invalid DXE section {name!r}")
+        if name == b".text":
+            if flags >> 29 != 3 or not rva <= entry < rva + min(n, length) or entry % 4:
+                raise ValueError("invalid DXE code or entry")
+        elif flags & 0x20000000:
+            raise ValueError("unexpected executable data")
+        if name == b".data":
+            if flags >> 29 != 6 or not n:
+                raise ValueError("invalid DXE data permissions or size")
+            data = rva
+        image[rva:rva + n] = pe[raw:raw + n]
+        end, raw_end = rva + max(n, length), raw + n
+    return bytes(image), data, entry
+
+
+def build(core, out):
+    image, data, entry = layout(compile_core(core, out))
+    flags = ["-DSTALLION_QEMU_DXE", f"-DDXE_BASE={BASE:#x}", f"-DDXE_SIZE={len(image):#x}",
+             f"-DDXE_DATA={BASE + data:#x}", f"-DDXE_ENTRY={BASE + entry:#x}"]
+    return image, flags, BASE + data

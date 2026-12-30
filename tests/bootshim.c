@@ -1,4 +1,4 @@
-// QEMU virt services for the Mu SEC diagnostic. No phone MMIO or DXE startup.
+// QEMU virt services for the Mu SEC diagnostic. No phone MMIO.
 #include <libfdt.h>
 #include "boot_fdt.h"
 
@@ -76,7 +76,9 @@ void SecEntry(UINTN address)
 #include "sec_fdt.h"
 #include "Sec.h"
 #include <Library/HobLib.h>
+#include <Library/PrePiLib.h>
 #include <Library/ArmMmuLib.h>
+#include <AArch64Mmu.h>
 #include <Library/MemoryMapHelperLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Guid/MemoryAllocationHob.h>
@@ -187,6 +189,31 @@ static void verify_page(UINTN address, BOOLEAN readable, BOOLEAN writable)
     }
 }
 
+// AT checks read/write access. Inspect the live 4 KiB leaf for execute-never.
+static void verify_xn(UINTN address, BOOLEAN xn)
+{
+    UINTN table = (UINTN)ArmGetTTBR0BaseAddress();
+    UINTN tcr = ArmGetTCR(), t0sz = tcr & TCR_T0SZ_MASK;
+    UINT64 mask = ArmReadCurrentEL() == AARCH64_EL2 ? TT_XN_MASK : TT_PXN_MASK | TT_UXN_MASK;
+    if (t0sz < 16 || t0sz > 32 || (tcr & (3UL << 14)) != TCR_TG0_4KB)
+        CpuDeadLoop();
+    for (UINTN level = (t0sz - 16) / 9; level <= 3; ++level) {
+        if (table < HEAP || table >= HEAP + LENGTH || (table & EFI_PAGE_MASK))
+            CpuDeadLoop();
+        UINTN index = (address >> (39 - level * 9)) & 511;
+        UINT64 entry = ((volatile UINT64 *)table)[index];
+        if (level == 3 || (entry & TT_TYPE_MASK) == TT_TYPE_BLOCK_ENTRY) {
+            if ((entry & TT_TYPE_MASK) != (level == 3 ? TT_TYPE_BLOCK_ENTRY_LEVEL3 : TT_TYPE_BLOCK_ENTRY) ||
+                (entry & mask) != (xn ? mask : 0))
+                CpuDeadLoop();
+            return;
+        }
+        if ((entry & TT_TYPE_MASK) != TT_TYPE_TABLE_ENTRY)
+            CpuDeadLoop();
+        table = entry & TT_ADDRESS_MASK_DESCRIPTION_TABLE;
+    }
+}
+
 static void verify_mmu(const struct boot_fdt *s)
 {
     UINTN root = (UINTN)ArmGetTTBR0BaseAddress();
@@ -220,6 +247,10 @@ static void verify_mmu(const struct boot_fdt *s)
     verify_page(0x4300f000, TRUE, TRUE); // stack
     verify_page(HEAP, TRUE, TRUE);
     verify_page(root, TRUE, TRUE);
+    verify_xn(0x42000000, FALSE);
+    verify_xn(0x4300f000, TRUE);
+    verify_xn(HEAP, TRUE);
+    verify_xn(root, TRUE);
     verify_page(HEAP - EFI_PAGE_SIZE, FALSE, FALSE);
     verify_page(HEAP + LENGTH, FALSE, FALSE);
     if (s->framebuffer.size)
@@ -239,6 +270,28 @@ static void verify_mmu(const struct boot_fdt *s)
         if (page[i] != (0xa55a000000000000ULL ^ (p + i))) CpuDeadLoop();
     puts_uart("MMU active, mappings and RAM verified\n");
 }
+
+#ifdef STALLION_QEMU_DXE
+EFI_GUID gEfiHobMemoryAllocModuleGuid = EFI_HOB_MEMORY_ALLOC_MODULE_GUID;
+
+static void enter_dxe(void)
+{
+    // FILE_GUID from the pinned MdeModulePkg/Core/Dxe/DxeMain.inf.
+    static const EFI_GUID core = {
+        0xd6a2cb7f, 0x6a18, 0x4e2f, {0xb4, 0x3b, 0x99, 0x20, 0xa7, 0x33, 0x70, 0x0a}
+    };
+    verify_page(DXE_ENTRY, TRUE, FALSE);
+    verify_page(DXE_DATA, TRUE, TRUE);
+    verify_xn(DXE_ENTRY, FALSE);
+    verify_xn(DXE_DATA, TRUE);
+    BuildCpuHob(ArmGetPhysicalAddressBits(), 16);
+    SetBootMode(BOOT_WITH_DEFAULT_SETTINGS);
+    BuildResourceDescriptorHob(SYS_MEM, SYS_MEM_CAP, DXE_BASE, DXE_SIZE);
+    BuildModuleHob(&core, DXE_BASE, DXE_SIZE, DXE_ENTRY);
+    ((VOID (EFIAPI *)(VOID *))(UINTN)DXE_ENTRY)(GetHobList());
+    CpuDeadLoop();
+}
+#endif
 
 void StallionSecResult(EFI_STATUS status)
 {
@@ -268,5 +321,8 @@ void StallionSecResult(EFI_STATUS status)
         CpuDeadLoop();
     puts_uart("PEIM rejected out-of-bank heap\n");
     dump_snapshot(s);
+#ifdef STALLION_QEMU_DXE
+    enter_dxe();
+#endif
 }
 #endif

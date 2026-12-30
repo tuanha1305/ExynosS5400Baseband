@@ -48,7 +48,7 @@ The [Linux AArch64 boot protocol](https://docs.kernel.org/arch/arm64/booting.htm
 
 [The test builder](../tools/bootshim.py) checks the pinned BootShim, entry assembly, SEC and memory PEIM sources and stages modified copies under `build/bootshim`. It saves the incoming pointer in `x19` before the first call, restores it to `x0` and calls C through `x16`. Both test images use the original BootShim, S5P9875 assembly hook, SEC exception setup and Mu ArmLib helpers. A flat diagnostic payload replaces the firmware volume. The control build uses a minimal C entry. The capture build runs the modified [Mu SEC](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Silicium/SiliciumPkg/Sec/Sec.c) and [MemoryPeim](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Silicium/SiliciumPkg/Library/MemoryInitPeiLib/MemoryInitPei.c). Both images are only for QEMU virt.
 
-The [SEC changes](../tools/mu_sec.py) pass the DTB address from `SecEntry` through `SecMain` to `InitializeMemory`. The S5P9875 platform hook writes to the display controller and the debug banner can clear the framebuffer. The diagnostic returns before both calls.
+The [SEC changes](../tools/mu_sec.py) pass the DTB address from `SecEntry` through `SecMain` to `InitializeMemory`. The S5P9875 platform hook writes to the display controller and the debug banner can clear the framebuffer. The VM harness runs before both calls and skips them.
 
 1. Before `HobConstructor` writes to the DXE heap, [the handoff code](../boot/uefi/sec_fdt.c) checks the DTB against a separately supplied guest RAM window. Each RAM mapping for firmware, stack or heap must fit inside a single bank and avoid the DTB, framebuffer, fixed reservations and FDT reservation table. The UART page must fall outside RAM. Size-only pools have no fixed placement to check.
 2. Mu Basecore constructs the handoff block (HOB) list. SEC copies a 256-byte snapshot into a private GUID HOB. The snapshot contains no pointers into the original tree.
@@ -85,7 +85,7 @@ The [reader](../boot/uefi/boot_fdt.c) uses libfdt to capture up to eight memory 
 
 ## Stallion SEC memory map and MMU
 
-The [MemoryMapLib instance](../boot/uefi/StallionPkg/Library/MemoryMapLib/MemoryMapLib.c) maps four regions. The [Stallion DSC fragment](../boot/uefi/StallionMemory.dsc.inc) selects this instance and UART0 at `0x10870000`. The [package](../boot/uefi/StallionPkg/StallionPkg.dec) leaves the physical heap settings unset. Zero, overlapping, unaligned or overflowing placements fail compilation. The builder exercises these checks and a synthetic heap above 4 GiB.
+The [MemoryMapLib instance](../boot/uefi/StallionPkg/Library/MemoryMapLib/MemoryMapLib.c) maps four regions in the default build. The [Stallion DSC fragment](../boot/uefi/StallionMemory.dsc.inc) selects this instance and UART0 at `0x10870000`. The [package](../boot/uefi/StallionPkg/StallionPkg.dec) leaves the physical heap settings unset. Zero, overlapping, unaligned or overflowing placements fail compilation. The builder exercises these checks and a synthetic heap above 4 GiB.
 
 | Region | QEMU virt address only | Size | Requested attributes |
 | --- | --- | ---: | --- |
@@ -98,7 +98,38 @@ The capture image links Mu Basecore's [ArmMmuLib](https://github.com/microsoft/m
 
 At both EL1 and EL2 the test checks the MMU enable bit and the active translation table base. It asks the CPU to translate reads and writes for each region, checks the firmware write is denied, and confirms that heap guard pages, the synthetic framebuffer and named exclusions have no mappings. It allocates a fresh 4 KiB page, writes a pattern to every word and reads it back. The test uses address translation instructions for forbidden pages and never writes to them.
 
-This is a flat VM diagnostic with a test exception vector. It stops before DXE and GOP. The SEC checks run after BootShim copies the payload and the SEC assembly initializes its stack. They cannot protect those earlier writes. Phone integration still needs independently confirmed FD, stack, heap and DTB placement, a display reservation and a full platform build. The guest addresses above are unsuitable for the phone.
+The default diagnostic uses a test exception vector and stops before DXE. The optional DXE test below uses the same vector. Neither path initializes GOP. The SEC checks run after BootShim copies the payload and the SEC assembly initializes its stack. They cannot protect those earlier writes. Phone integration still needs independently confirmed FD, stack, heap and DTB placement, a display reservation and a full platform build. The guest addresses above are unsuitable for the phone.
+
+## Enter Mu DXE Core in QEMU
+
+Start with the Linux BootShim setup above. DXE also requires the full pinned Mu Basecore checkout, its native BaseTools, a C/C++ build toolchain, uuid-dev and LLVM with clang, lld-link and llvm-lib. These commands use LLVM 20 on Ubuntu.
+
+```sh
+git -C .work/mu-core sparse-checkout disable
+git -C .work/mu-core submodule update --init --depth 1 \
+    BaseTools/Source/C/BrotliCompress/brotli MdeModulePkg/Library/BrotliCustomDecompressLib/brotli \
+    MdePkg/Library/MipiSysTLib/mipisyst MdePkg/Library/BaseFdtLib/libfdt
+make -C .work/mu-core/BaseTools/Source/C -j6
+export CLANG_BIN=/usr/lib/llvm-20/bin/
+export PATH="$CLANG_BIN:$PATH"
+python3 tools/bootshim.py --mu .work/mu-stallion --edk2 .work/mu-core --dxe
+```
+
+The [builder](../tools/dxe.py) stages a BaseTools workspace under `build/bootshim` and records its build in `dxe.log`. It links the pinned [DXE Core](https://github.com/microsoft/mu_basecore/blob/3c9c7b2e211e62d2a954ad760a36fe05adc43aa3/MdeModulePkg/Core/Dxe/DxeMain/DxeMain.c) at a fixed guest address. The host checks the ARM64 PE32+ headers, bounds, section layout and entry point before embedding the mapped image in `dxe.Image`.
+
+The first 512 KiB of the firmware window hold SEC. DXE begins at `0x42080000`. SEC maps the image up to the data section read-only and executable, and the remainder writable and execute-never. Only the page-aligned image extent is mapped in the second half. Two extra DTB tests put a fixed exclusion over each mapping in turn. Both must fail before heap initialization.
+
+Mu's [GCD initialization](https://github.com/microsoft/mu_basecore/blob/3c9c7b2e211e62d2a954ad760a36fe05adc43aa3/MdeModulePkg/Core/Dxe/Gcd/Gcd.c) requires a tested system memory resource containing the free HOB range. The heap resource advertises protection capabilities. The page tables enforce execute-never. The harness reads live translation descriptors to check the stack, heap, translation root, firmware and DXE permissions. It creates CPU and module HOBs and calls the DXE entry with the HOB list.
+
+A [VM debug agent](../tests/dxe/Probe.c) runs at `DEBUG_AGENT_INIT_DXE_CORE_LATE`, after Mu initializes event services. It checks the loaded image handle, the relocated HOB list in the UEFI system table, guest RAM and optional panel metadata. It allocates one page through Boot Services, queries its memory type through DXE Services, verifies a write/read cycle and frees the page. The serial test requires all three final lines for a synthetic panel at both EL1 and EL2.
+
+```text
+DXE Core late init
+DXE HOB panel
+DXE Boot Services verified
+```
+
+The default virt tree and the disabled panel produce `DXE HOB no panel` on the middle line. The agent deliberately stops here. Firmware volume discovery, driver dispatch, boot device selection and XNU startup are outside this test. All addresses and the flat payload are specific to QEMU virt.
 
 ## Exercise the VM
 

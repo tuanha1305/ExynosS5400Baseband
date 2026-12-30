@@ -28,15 +28,35 @@ DISJOINT(UART_BASE, EFI_PAGE_SIZE, FD_BASE, FD_SIZE);
 DISJOINT(UART_BASE, EFI_PAGE_SIZE, STACK_BASE, STACK_SIZE);
 DISJOINT(UART_BASE, EFI_PAGE_SIZE, HEAP_BASE, HEAP_SIZE);
 
+#ifdef STALLION_QEMU_DXE
+#define SEC_SIZE (DXE_BASE - FD_BASE)
+REGION(FD_BASE, SEC_SIZE);
+REGION(DXE_BASE, DXE_SIZE);
+_Static_assert(DXE_BASE > FD_BASE && DXE_BASE + DXE_SIZE <= FD_BASE + FD_SIZE &&
+               DXE_DATA > DXE_BASE && DXE_DATA < DXE_BASE + DXE_SIZE && !(DXE_DATA & EFI_PAGE_MASK),
+               "invalid QEMU DXE layout");
+#else
+#define SEC_SIZE FD_SIZE
+#endif
+
 // MemoryPeim sorts the array in place. SEC emits the stack allocation HOB.
 // Use the actual XP enum: the Silicium WRITE_BACK_XN alias expands to plain WB.
 static EFI_MEMORY_REGION_DESCRIPTOR regions[] = {
     {"UART", UART_BASE, EFI_PAGE_SIZE, AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
-    {"UEFI FD", FD_BASE, FD_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP | EFI_RESOURCE_ATTRIBUTE_READ_ONLY_PROTECTED, BsCode,
+    {"UEFI FD", FD_BASE, SEC_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP | EFI_RESOURCE_ATTRIBUTE_READ_ONLY_PROTECTED, BsCode,
      ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_RO},
+#ifdef STALLION_QEMU_DXE
+    // One module allocation covers both mappings. The VM publishes its HOBs.
+    {"DXE Core", DXE_BASE, DXE_DATA - DXE_BASE, NoHob, SYS_MEM, SYS_MEM_CAP, Conv,
+     ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_RO},
+    {"DXE Data", DXE_DATA, DXE_BASE + DXE_SIZE - DXE_DATA, NoHob, SYS_MEM, SYS_MEM_CAP, Conv,
+     ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
+#endif
     {"UEFI Stack", STACK_BASE, STACK_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP_XN, BsData,
      ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
-    {"DXE Heap", HEAP_BASE, HEAP_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP_XN, Conv,
+    // GCD requires tested RAM without the EXECUTION_PROTECTED resource bit
+    // for its initial allocator. Keep XP in the actual translation tables.
+    {"DXE Heap", HEAP_BASE, HEAP_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,
      ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP}
 };
 
