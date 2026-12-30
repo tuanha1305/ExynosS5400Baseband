@@ -32,6 +32,14 @@ def volume_info(block):
     return dict(name=name, uuid=identity, xid=xid, snapshots=snapshots, sealed=bool(incompatible & 0x20))
 
 
+def check_boot_root(volume):
+    """Reject the known restore layout early. Only XNU can authenticate a root."""
+    if volume["snapshots"] == 0 and not volume["sealed"]:
+        raise ValueError("21H461 restore volume is unsealed and has no snapshots. "
+                         "XNU rejects this root with EAUTH (80). Use --system-data DIR for read-only "
+                         "inspection from md0 or add --diagnose to trace the root failure.")
+
+
 def auth_trace(log, report):
     """Separate the guest's lookup diagnostics from its authentication decision."""
     return {

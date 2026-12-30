@@ -290,14 +290,19 @@ def trace(p, syms, mode, report, layout, steps, reference=None):
         if steps == DISK_STEPS and name == "_mount":
             return
         if name == "_done" and steps in (DIRECT_STEPS, APFS_STEPS):
-            page = regs[26] if reference is not None else regs[31]
+            system_data = report.get("system_profile") == "system-data"
+            file_read = reference is not None or system_data
+            page = regs[26] if file_read else regs[31]
             report["volume"] = guest_init.volume(read_memory(ask, page, 4096), regs[24])
-            if reference is not None:
+            if file_read:
                 if regs[27] > guest_init.FILE_SIZE:
                     raise RuntimeError("unexpected APFS read length")
                 data = read_memory(ask, regs[31], regs[27])
-                report["apfs_file"] = guest_init.file_evidence(
-                    reference, data, regs[27], regs[28], regs[0], report["volume"]["entries"])
+                if system_data:
+                    report["system_version"] = guest_init.version_evidence(data, regs[28], regs[0])
+                else:
+                    report["apfs_file"] = guest_init.file_evidence(
+                        reference, data, regs[27], regs[28], regs[0], report["volume"]["entries"])
             return
         if name in ("_done", "_discovered"):
             readback = read_memory(ask, regs[22] if name == "_discovered" else regs[31], guest_init.PROBE_SIZE)
@@ -391,7 +396,7 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=
                         root = None if steps == PRELINK_STEPS else report
                         report["prelink"] = prelink_state(log, report.get("driver", {}), root,
                                                           disk_root=steps == DISK_ROOT)
-                        if "system_profile" in report:
+                        if steps == DISK_ROOT and "system_profile" in report:
                             report["root_auth"] = system_root.auth_trace(log, report)
                         if disk and steps != DISK_ROOT:
                             report["prelink"].update(guest_init.disk_evidence(
@@ -411,13 +416,13 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=
 
 
 def boot_image(data, negative, trust=None, program=None, probe=None, storage=False, boot_data=False, file_test=False,
-               disk_root=False, system_blob=None, root_uuid=None):
+               disk_root=False, system_blob=None, root_uuid=None, system_data=False):
     layout = PRELINK if trust is not None else NATIVE
     ram, entry = load_kernel(data, layout)
     args, tree = prepare(layout, guest=True, ramdisk=program is not None, storage=storage, boot_data=boot_data,
-                         disk_root=disk_root, system_blob=system_blob, root_uuid=root_uuid)
+                         disk_root=disk_root, system_blob=system_blob, root_uuid=root_uuid, system_data=system_data)
     if program is not None:
-        trust, disk = guest_init.fixtures(trust, program, probe, storage, boot_data, file_test)
+        trust, disk = guest_init.fixtures(trust, program, probe, storage, boot_data, file_test, system_data)
         start = RAMDISK_ADDR - layout.physical
         ram[start:start + len(disk)] = disk
     elif trust is not None and hashlib.sha256(trust).hexdigest() != prelink_inputs.TRUST_SHA:
@@ -448,14 +453,15 @@ def main():
     storage.add_argument("--apfs-root", action="store_true", help="probe disk1s1 as root, stopping before PID 1")
     storage.add_argument("--system-root", type=Path, metavar="DIR", help="probe the 21H461 disk and SystemVolume payload")
     storage.add_argument("--system-uuid", type=Path, metavar="DIR", help="match the 21H461 APFS volume by UUID")
+    storage.add_argument("--system-data", type=Path, metavar="DIR", help="boot md0 and read the original OS version")
     storage.add_argument("--system-media", type=Path, metavar="DIR", help="control with the same original disk alone")
     storage.add_argument("--apfs-direct", action="store_true", help="reproduce the direct userspace mount request")
     parser.add_argument("--docker", metavar="IMAGE", help="run QEMU in the specified container image")
-    parser.add_argument("--diagnose", action="store_true", help="run only the positive guest with a longer prelink timeout, or continue native to panic")
+    parser.add_argument("--diagnose", action="store_true", help="trace the guest through a known root failure, extend prelink timeouts and omit the wrong-ID run")
     opts = parser.parse_args()
-    opts.apfs = opts.apfs or opts.apfs_file
-    system_dir = opts.system_root or opts.system_media or opts.system_uuid
-    opts.apfs_root = opts.apfs_root or system_dir is not None
+    opts.apfs = opts.apfs or opts.apfs_file or opts.system_data is not None
+    system_dir = opts.system_root or opts.system_media or opts.system_uuid or opts.system_data
+    opts.apfs_root = opts.apfs_root or (system_dir is not None and opts.system_data is None)
     if opts.apfs_root and opts.ramdisk:
         parser.error("disk root modes exclude --ramdisk")
     opts.storage = opts.storage or opts.apfs or opts.apfs_direct or opts.apfs_root
@@ -469,6 +475,8 @@ def main():
     steps = PRELINK_STEPS if opts.prelink else STEPS
     if opts.apfs_root:
         steps = DISK_ROOT
+    elif opts.system_data:
+        steps, executable, symbols = APFS_STEPS, "system-init", guest_init.SYSTEM_USER
     elif opts.apfs_file:
         steps, executable, symbols = APFS_STEPS, "file-init", guest_init.FILE_USER
     elif opts.apfs:
@@ -492,10 +500,14 @@ def main():
         if system_dir:
             profile = "system-media" if opts.system_media else "system-root"
             disk, sector, system_volume = system_root.inspect_disk(system_dir)
-            if opts.system_uuid:
+            if opts.apfs_root and not opts.diagnose:
+                system_root.check_boot_root(system_volume)
+            if opts.system_data:
+                profile = "system-data"
+            elif opts.system_uuid:
                 profile = "system-uuid"
                 root_uuid = system_volume["uuid"]
-            if not opts.system_media:
+            if opts.system_root or opts.system_uuid:
                 system_blob = system_root.payload(system_dir)
         elif opts.storage:
             disk = opts.kernel.with_name("files.img" if opts.apfs_file or opts.apfs_root else "data.img").resolve()
@@ -548,7 +560,7 @@ def main():
             ram, syms["entry"] = boot_image(data, mode == "wrong-id", trust, program, probe, storage=opts.storage,
                                              boot_data=opts.apfs, file_test=opts.apfs_file,
                                              disk_root=opts.apfs_root, system_blob=system_blob,
-                                             root_uuid=root_uuid)
+                                             root_uuid=root_uuid, system_data=opts.system_data is not None)
             if opts.ramdisk:
                 start = TRUST_ADDR - layout.physical
                 report["vm_trust_sha256"] = hashlib.sha256(ram[start:start + GUEST_TRUST_SIZE]).hexdigest()
@@ -571,6 +583,8 @@ def main():
             elif opts.storage and mode != "wrong-id":
                 print("VirtIO data disk verified. PID 1 found /dev/disk1s1.")
                 print("Read-only APFS mount verified." if opts.apfs or opts.apfs_direct else "Stopped before APFS mount.")
+            if opts.system_data and mode != "wrong-id":
+                print("PID 1 read SystemVersion.plist from read-only APFS: 17.7.11 (21H461).")
             if opts.apfs_file and mode != "wrong-id":
                 print("Verified all 8193 bytes of /dev/stallion/stallion.bin and EOF.")
             report["passed"] = True

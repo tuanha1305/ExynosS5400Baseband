@@ -11,7 +11,7 @@
 + * requests with the init process's own credentials and all MAC checks.
 + */
 +static int
-+stallion_mount_test_data(proc_t p, user_addr_t scratch)
++stallion_mount_test_data(proc_t p, user_addr_t scratch, int profile)
 +{
 +	extern volatile uint32_t native_virtio_ready;
 +	extern volatile uint64_t native_virtio_mmio_physical, native_virtio_sectors;
@@ -39,7 +39,7 @@
 +		(void) msleep(&result, NULL, PWAIT, "stallion-data", &wait);
 +	}
 +	if (!native_virtio_ready || native_virtio_mmio_physical != 0x0a000000 ||
-+	    native_virtio_sectors != 262144) {
++	    native_virtio_sectors != (profile == 2 ? 11870275 : 262144)) {
 +		return ENODEV;
 +	}
 +
@@ -71,13 +71,14 @@
  /*
   * load_init_program
   *
-@@ -7150,6 +7214,14 @@
+@@ -7150,6 +7214,15 @@
  	(void) mach_vm_allocate_kernel(map, &scratch_addr, map_page_size, VM_FLAGS_ANYWHERE, VM_KERN_MEMORY_NONE);
 +#if DEVELOPMENT && defined(STALLION_QEMU_DATA)
 +	int test_data = 0;
-+	if (PE_parse_boot_argn("stallion-data", &test_data, sizeof(test_data)) && test_data == 1) {
++	if (PE_parse_boot_argn("stallion-data", &test_data, sizeof(test_data)) &&
++	    (test_data == 1 || test_data == 2)) {
 +		int status = scratch_addr && map_page_size >= 4096 ?
-+		    stallion_mount_test_data(p, (user_addr_t)scratch_addr) : ENOMEM;
++		    stallion_mount_test_data(p, (user_addr_t)scratch_addr, test_data) : ENOMEM;
 +		printf("Stallion QEMU data mount errno %d\n", status);
 +	}
 +#endif

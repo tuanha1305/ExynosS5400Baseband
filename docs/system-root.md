@@ -1,6 +1,8 @@
 # Original 21H461 APFS root on QEMU
 
-The original restore image mounts as `disk1s1` on the Stallion storage kernel. XNU then rejects root authentication before PID 1. This is a diagnostic for the [storage profile](storage.md). The separate `--apfs-file` test still runs PID 1 on mockfs.
+Use `--system-data` to inspect the original restore image from a running local PID 1 on QEMU. The root stays on `md0`. XNU mounts the APFS volume read-only at `/dev/stallion` with no-exec, no-suid and no-device flags. The test reads the system version without running any program from the volume.
+
+Direct boot from this particular restore image still fails root authentication. The runner now detects the unsealed volume with zero snapshots before launching the VM. It exits with status 2 for the three direct root probes unless you explicitly request `--diagnose`. It never changes the selected boot mode automatically.
 
 ## Reproduce
 
@@ -9,7 +11,8 @@ Use the [Linux workspace](linux.md) after building the [storage kernel](storage.
 ```powershell
 $name = "stallion-xnu-linux"
 $inputs = "/work/out/ipsw/21H461"
-$kernel = "/work/out/stallion/ipados-17.7.11-21H461/stallion_storage/kernel/kernel.macho"
+$kernelDir = "/work/out/stallion/ipados-17.7.11-21H461/stallion_storage/kernel"
+$kernel = "$kernelDir/kernel.macho"
 docker exec $name apt-get update -qq
 if ($LASTEXITCODE) { throw "Package index failed" }
 docker exec $name apt-get install -y --no-install-recommends qemu-system-arm
@@ -20,11 +23,30 @@ $profile = "upstream/profiles/os/ipados-17.7.11-21H461/profile.toml"
 docker exec -e PYTHONPATH=/work/upstream/scripts $name python3 port/tools/system_root.py $inputs --ram-source $profile
 if ($LASTEXITCODE) { throw "System image verification failed" }
 
+# Build system-init and put it next to the storage kernel.
+docker exec $name bash port/unixnu/linux/guest-init.sh apfs
+if ($LASTEXITCODE) { throw "PID 1 build failed" }
+docker exec $name cp /work/port/build/guest-init/system-init "$kernelDir/system-init"
+if ($LASTEXITCODE) { throw "PID 1 copy failed" }
+docker exec $name python3 port/tools/xnu_virt.py --kernel $kernel --system-data $inputs
+if ($LASTEXITCODE) { throw "System data check failed" }
+$report = docker exec $name cat /work/port/build/xnu-virt/system-data-checkpoint.json | ConvertFrom-Json
+$report.root_device
+$report.system_version
+```
+
+The development kernel checks `rd=md0`, the VirtIO bus address and the exact 11,870,275-sector capacity for `stallion-data=2`. The local test process reads `/dev/stallion/System/Library/CoreServices/SystemVersion.plist`. The host decodes the EL0 buffer and checks version 17.7.11, build 21H461, EOF and close. The observed file was 574 bytes. The runner also checks the APFS UUID, block count, mount flags and the original image checksum. The wrong-board run stops before mounting.
+
+## Trace the direct root failure
+
+These optional diagnostic runs intentionally let XNU attempt authentication and reach its panic. Run them after preparing the image above. They use only the original trust modules.
+
+```powershell
 # Each probe currently exits nonzero. Inspect its report before interpreting the exit code.
 foreach ($mode in "system-media","system-root","system-uuid") {
-    docker exec $name python3 port/tools/xnu_virt.py --kernel $kernel "--$mode" $inputs
+    docker exec $name python3 port/tools/xnu_virt.py --kernel $kernel "--$mode" $inputs --diagnose
     $rc = $LASTEXITCODE
-    $report = docker exec $name cat "/work/port/build/xnu-virt/$mode-checkpoint.json" | ConvertFrom-Json
+    $report = docker exec $name cat "/work/port/build/xnu-virt/$mode-diagnose.json" | ConvertFrom-Json
     $report.system_volume
     $report.prelink
     $report.root_auth
@@ -38,7 +60,7 @@ foreach ($mode in "system-media","system-root","system-uuid") {
 
 For a lower RAM requirement, include `OS` before `SystemVolume` in the fetch command and omit `--ram-source $profile`. Allow 12 GiB of additional disk space for that workflow.
 
-The [input checker](../tools/system_root.py) uses the OS and SystemVolume SHA-384 digests shared by the Erase and Update j120ap identities in the 21H461 BuildManifest. It expands the original UDIF with UniXNU's reader. On every run it checks the entire raw disk against a separate SHA-256 pin before using any build-specific offset. The runner attaches that disk read-only, keeps both original trust modules and supplies no RAM disk or test program. Neither the restore members nor their expanded contents belong in Git.
+The [input checker](../tools/system_root.py) uses the OS and SystemVolume SHA-384 digests shared by the Erase and Update j120ap identities in the 21H461 BuildManifest. It expands the original UDIF with UniXNU's reader. On every run it checks the entire raw disk against a separate SHA-256 pin before using any build-specific offset. All modes attach the disk read-only. The direct probes supply no RAM disk or test program. The data mode adds the same VM-only trust entry for its pinned local executable as the [mockfs tests](prelink.md). Neither the restore members nor their expanded contents belong in Git.
 
 ## Findings
 

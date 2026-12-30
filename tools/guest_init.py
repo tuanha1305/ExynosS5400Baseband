@@ -1,8 +1,10 @@
 """An isolated QEMU root with a single pinned, locally built ARM64 test process."""
 import hashlib
+import plistlib
 import re
 import struct
 import uuid
+from xml.parsers.expat import ExpatError
 
 if __package__:
     from . import handoff, prelink_inputs, system_root
@@ -24,11 +26,14 @@ VOLUME_USER = {"_start": 0x100003ecc, "_discovered": 0x100003f78, "_done": 0x100
 FILE_SHA = "733cf4dff11819d414279e8c105243b3a5b0b4e27d7fbd2ff352a2aa2c952fa8"
 FILE_CDHASH = bytes.fromhex("6c066ded19d0e4bca3d833c19ada3e90a19304ff")
 FILE_USER = {"_start": 0x100003e44, "_discovered": 0x100003ef0, "_done": 0x100003fbc, "_failed": 0x100003fc0}
+SYSTEM_SHA = "5ad1b857090ae753e7b90dac57067d458ca26ebd10acef3cb389099a31998025"
+SYSTEM_CDHASH = bytes.fromhex("2239d0698ea2eef3a41d5a0bc8f896152ba9c613")
+SYSTEM_USER = {"_start": 0x100003e24, "_discovered": 0x100003ed0, "_done": 0x100003f9c, "_failed": 0x100003fa0}
 FILE_SIZE = 2 * handoff.PAGE + 1
 PROBE_SIZE = 32
 
 
-def fixtures(trust, program, probe, storage=False, boot_data=False, file_test=False):
+def fixtures(trust, program, probe, storage=False, boot_data=False, file_test=False, system_data=False):
     """Keep both original modules intact. Only the VM gets a third test module."""
     if hashlib.sha256(trust).hexdigest() != prelink_inputs.TRUST_SHA:
         raise ValueError("wrong 21H461 trust bundle")
@@ -36,7 +41,11 @@ def fixtures(trust, program, probe, storage=False, boot_data=False, file_test=Fa
         raise ValueError("volume-init requires storage")
     if file_test and not boot_data:
         raise ValueError("file-init requires the APFS boot mount")
-    if file_test:
+    if system_data and (not boot_data or file_test):
+        raise ValueError("system-init requires a dedicated APFS boot mount")
+    if system_data:
+        expected, cdhash = SYSTEM_SHA, SYSTEM_CDHASH
+    elif file_test:
         expected, cdhash = FILE_SHA, FILE_CDHASH
     elif boot_data:
         expected, cdhash = VOLUME_SHA, VOLUME_CDHASH
@@ -124,6 +133,24 @@ def file_evidence(reference, actual, count, eof, close, names):
     }
 
 
+def version_evidence(data, eof, close):
+    """Parse the bounded SystemVersion.plist bytes read by the local PID 1."""
+    if not 0 < len(data) <= FILE_SIZE:
+        raise ValueError("invalid SystemVersion.plist length")
+    try:
+        info = plistlib.loads(data)
+    except (plistlib.InvalidFileException, ValueError, ExpatError) as exc:
+        raise ValueError("invalid SystemVersion.plist") from exc
+    if not isinstance(info, dict):
+        raise ValueError("expected SystemVersion.plist dictionary")
+    version, build = info.get("ProductVersion"), info.get("ProductBuildVersion")
+    if not isinstance(version, str) or not isinstance(build, str):
+        raise ValueError("missing system version or build")
+    return dict(version=version, build=build, bytes=len(data), eof_read=eof, close=close,
+                sha256=hashlib.sha256(data).hexdigest(),
+                verified=version == "17.7.11" and build == "21H461" and eof == 0 and close == 0)
+
+
 def transport_evidence(log, report, *, original=False):
     sectors = system_root.RAW_BYTES // 512 if original else 262144
     container = "disk0s1" if original else "disk0"
@@ -142,6 +169,12 @@ def transport_evidence(log, report, *, original=False):
     }
 
 
+def original_volume_matches(log, report, device):
+    return (report.get("disk_sha256") == system_root.RAW_SHA
+            and f"{device} vol-uuid: {system_root.VOLUME_UUID} " in log
+            and f"best xid {system_root.XID} @" in log)
+
+
 def disk_root_evidence(log, report):
     original = "system_profile" in report
     volume = system_root.VOLUME if original else "Stallion"
@@ -150,9 +183,7 @@ def disk_root_evidence(log, report):
     by_uuid = report.get("system_profile") == "system-uuid"
     selected = bool(re.fullmatch(r"disk[0-9]+s[0-9]+", device)) if by_uuid else device == "disk1s1"
     if original:
-        checks["system_volume"] = (report.get("disk_sha256") == system_root.RAW_SHA
-                                   and f"{device} vol-uuid: {system_root.VOLUME_UUID} " in log
-                                   and f"best xid {system_root.XID} @" in log)
+        checks["system_volume"] = original_volume_matches(log, report, device)
     if by_uuid:
         selected = (selected and checks["system_volume"] and report.get("root_uuid") == system_root.VOLUME_UUID
                     and any("Waiting on " in line and "IOPropertyMatch" in line and system_root.VOLUME_UUID in line
@@ -167,20 +198,28 @@ def disk_root_evidence(log, report):
 
 
 def disk_evidence(log, report, require_mount, *, boot_data=False):
-    checks = transport_evidence(log, report)
-    checks["devfs"] = {"disk0", "disk1", "disk1s1"} <= set(report.get("devices", []))
+    original = report.get("system_profile") == "system-data"
+    checks = transport_evidence(log, report, original=original)
+    devices = {"disk0", "disk1", "disk1s1"}
+    blocks, label = 32768, "Stallion"
+    if original:
+        devices.add("disk0s1")
+        blocks, label = 1483776, system_root.VOLUME
+        checks["system_volume"] = original_volume_matches(log, report, "disk1s1")
+        checks["system_version"] = report.get("system_version", {}).get("verified") is True
+    checks["devfs"] = devices <= set(report.get("devices", []))
     if require_mount or boot_data:
         fs = report.get("volume", {})
         checks["apfs_mount"] = (report.get("mount_errno") == 0 and fs.get("type") == "apfs"
                                 and fs.get("readonly") is True and fs.get("flags", 0) & 1 == 1
                                 and fs.get("path") == "/dev/stallion"
                                 and fs.get("source") == "/dev/disk1s1" and fs.get("block_size") == 4096
-                                and fs.get("blocks") == 32768 and {".", ".."} <= set(fs.get("entries", [])))
+                                and fs.get("blocks") == blocks and {".", ".."} <= set(fs.get("entries", [])))
         if boot_data:
             # sys/mount.h: RDONLY | NOEXEC | NOSUID | NODEV
             checks["boot_data"] = (fs.get("flags", 0) & 0x1d == 0x1d
                                    and "Stallion QEMU data mount errno 0" in log
-                                   and "disk1s1 mount-complete volume Stallion" in log)
+                                   and f"disk1s1 mount-complete volume {label}" in log)
     return checks
 
 

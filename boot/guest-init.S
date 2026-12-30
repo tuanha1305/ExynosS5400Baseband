@@ -156,6 +156,10 @@ Lmountpoint:
     .asciz "/dev/stallion"
 #ifdef STALLION_APFS_FILE
 Lfile:
+#ifdef STALLION_SYSTEM_DATA
+    .asciz "/dev/stallion/System/Library/CoreServices/SystemVersion.plist"
+#else
     .asciz "/dev/stallion/stallion.bin"
+#endif
 #endif
 #endif

@@ -82,10 +82,12 @@ def volatile_nvram():
 
 
 def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=False, disk_root=False,
-            system_blob=None, root_uuid=None):
+            system_blob=None, root_uuid=None, system_data=False):
     """Caller must own the full range after any runtime reservations."""
     validate(layout, json.loads(stallion.MEMORY.read_text()))
     p, size, v = layout.physical, layout.size, layout.virtual
+    if system_data and not boot_data:
+        raise ValueError("system data requires the boot mount")
     if boot_data and not storage:
         raise ValueError("boot data requires VirtIO storage")
     if disk_root and (not storage or ramdisk or boot_data or layout != PRELINK or not guest):
@@ -207,6 +209,6 @@ def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=Fals
         if disk_root and root_uuid is None:
             command += b" rd=disk1s1"
         if boot_data:
-            command += b" stallion-data=1"
+            command += b" stallion-data=2" if system_data else b" stallion-data=1"
         args[108:108 + len(command)] = command
     return bytes(args), tree

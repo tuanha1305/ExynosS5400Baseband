@@ -82,7 +82,7 @@ Get-Content build/xnu-virt/apfs-root-checkpoint.log -Tail 16
 
 This diagnostic selects `rd=disk1s1` with the two original trust modules and no RAM disk, test executable or boot data mount. XNU selects the volume and `vfs_mountroot` returns 0. The APFS log confirms the mount and reports that root hash authentication is required. The generated data volume lacks an authenticated system snapshot. XNU panics with `rootvp not authenticated after mounting` before PID 1. The report distinguishes `root_selected`, `apfs_root_mount`, `root_authenticated` and `root_ready`. Only the first two are true. The diagnostic retains the normal authentication checks and would stop at `bsd_utaskbootstrap` on success.
 
-See the [original 21H461 root comparison](system-root.md) for the same test on the complete GPT disk with and without its SystemVolume payload.
+Use [the 21H461 system data test](system-root.md) to read SystemVersion.plist on the original GPT disk from PID 1. The separate direct root probes require `--diagnose` to reproduce the authentication failure.
 
 ## Scope of the bindings
 

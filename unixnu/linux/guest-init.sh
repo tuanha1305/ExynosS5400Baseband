@@ -21,4 +21,5 @@ if [[ ${1:-} == apfs ]]; then
     build_init apfs-init -DSTALLION_APFS
     build_init volume-init -DSTALLION_APFS -DSTALLION_BOOT_DATA
     build_init file-init -DSTALLION_APFS -DSTALLION_BOOT_DATA -DSTALLION_APFS_FILE
+    build_init system-init -DSTALLION_APFS -DSTALLION_BOOT_DATA -DSTALLION_APFS_FILE -DSTALLION_SYSTEM_DATA
 fi

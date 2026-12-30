@@ -133,6 +133,58 @@ class SystemRootTest(unittest.TestCase):
             self.assertEqual(result[0].read_bytes(), data)
             self.assertEqual(result, root.prepare(folder))
 
+    def test_restore_preflight(self):
+        info = root.volume_info(superblock())
+        with self.assertRaisesRegex(ValueError, "EAUTH.*system-data.*diagnose"):
+            root.check_boot_root(info)
+        # Screening this specific failure is separate from guest authentication.
+        root.check_boot_root(info | dict(sealed=True, snapshots=1))
+
+    def test_data_mount_stays_on_md0(self):
+        opts = dict(guest=True, ramdisk=True, storage=True, boot_data=True, system_data=True)
+        args, tree = handoff.prepare(handoff.PRELINK, **opts)
+        command = args[108:].split(b"\0", 1)[0].split()
+        self.assertIn(b"rd=md0", command)
+        self.assertIn(b"stallion-data=2", command)
+        self.assertNotIn(b"rd=disk1s1", command)
+        chosen = adt.parse(tree).children[b"chosen"]
+        self.assertIn(b"RAMDisk", chosen.children[b"memory-map"].props)
+        self.assertNotIn(b"system-volume-auth-blob", chosen.props)
+        self.assertNotIn(b"root-matching", chosen.props)
+        for change in (dict(boot_data=False), dict(disk_root=True), dict(ramdisk=False)):
+            with self.assertRaises(ValueError):
+                handoff.prepare(handoff.PRELINK, **(opts | change))
+
+    def test_read_version_at_eof(self):
+        info = dict(ProductVersion="17.7.11", ProductBuildVersion="21H461")
+        data = plistlib.dumps(info)
+        self.assertTrue(guest_init.version_evidence(data, 0, 0)["verified"])
+        for eof, close in ((1, 0), (0, 1)):
+            self.assertFalse(guest_init.version_evidence(data, eof, close)["verified"])
+        for key in info:
+            wrong = plistlib.dumps(info | {key: "wrong"})
+            self.assertFalse(guest_init.version_evidence(wrong, 0, 0)["verified"])
+        for bad in (b"", data[:-20], bytes(8194), plistlib.dumps([]), plistlib.dumps({})):
+            with self.assertRaises(ValueError):
+                guest_init.version_evidence(bad, 0, 0)
+
+    def test_system_data_evidence(self):
+        log = (f"disk0s1 stable checkpoint indices: desc 2 data 4\nbest xid {root.XID} @ 3\n"
+               f"disk1s1 vol-uuid: {root.VOLUME_UUID} block size: 4096\n"
+               f"disk1s1 mount-complete volume {root.VOLUME}\nStallion QEMU data mount errno 0")
+        state = dict(_native_virtio_ready=1, _native_virtio_sectors=root.RAW_BYTES // 512,
+                     _native_virtio_read_requests=167, _native_virtio_read_failures=0,
+                     _native_virtio_mmio_physical=0xa000000, class_layout=True, sector_sha256="abc")
+        fs = dict(type="apfs", readonly=True, flags=0x1d, path="/dev/stallion", source="/dev/disk1s1",
+                  block_size=4096, blocks=1483776, entries=[".", "..", "System"])
+        report = dict(storage=state, system_profile="system-data", sector_sha256="abc",
+                      disk_sha256=root.RAW_SHA, volume=fs, mount_errno=0, system_version=dict(verified=True),
+                      devices=["disk0", "disk0s1", "disk1", "disk1s1"])
+        self.assertTrue(all(guest_init.disk_evidence(log, report, False, boot_data=True).values()))
+        for change in (dict(system_version={}), dict(volume=fs | dict(flags=1)), dict(disk_sha256="wrong"),
+                       dict(volume=fs | dict(blocks=32768)), dict(storage=state | dict(_native_virtio_sectors=262144))):
+            self.assertFalse(all(guest_init.disk_evidence(log, report | change, False, boot_data=True).values()))
+
     def test_root_controls(self):
         log = ("disk0s1 stable checkpoint indices: desc 2 data 4\nBSD root: disk1s1, major 1\n"
                f"disk1s1 vol-uuid: {root.VOLUME_UUID} block size: 4096\nbest xid {root.XID} @ 3\n"
@@ -151,5 +203,5 @@ class SystemRootTest(unittest.TestCase):
         self.assertFalse(guest_init.disk_root_evidence(log.replace(root.VOLUME_UUID, ""), report)["system_volume"])
         self.assertFalse(guest_init.disk_root_evidence(log.replace(root.VOLUME, "Stallion"), report)["apfs_root_mount"])
         names = {xnu_virt.output_name(xnu_virt.DISK_ROOT, "checkpoint", system=mode)
-                 for mode in (None, "system-media", "system-root", "system-uuid")}
-        self.assertEqual(len(names), 4)
+                 for mode in (None, "system-media", "system-root", "system-uuid", "system-data")}
+        self.assertEqual(len(names), 5)
