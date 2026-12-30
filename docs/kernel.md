@@ -4,7 +4,7 @@
 
 ## Verified scope
 
-- UniXNU selects `stallion_defconfig`, resolves `zumapro` and finds the ArmDTPlatform, ArmCpu and SoftwareAES archive inputs plus the XnuPrelink module needed by the SoftwareAES builder in the Linux build tree.
+- UniXNU selects `stallion_defconfig`, resolves `zumapro` and finds the ArmDTPlatform and ArmCpu archive inputs in the Linux build tree.
 - The checker applies 29 platform patches, the public entitlement header fix and the device hook to a temporary Git index at the pinned Apple revision. It verifies the order of the hook relative to the boot argument copy, platform initialization and VM initialization.
 - The device recipe builds `libStallion.a`. The link check resolves its imports against Apple's pinned SecureDT implementation using a test caller and minimal runtime definitions. The caller, Apple reader and runtime stand-ins stay outside the archive.
 - The [QEMU test](handoff.md) invokes the same entry after enabling translation. It exercises the C adapter independently of the patched XNU startup code.
@@ -13,7 +13,7 @@ The [Linux build](linux.md) produced a native ARM64 Mach-O executable using the 
 
 The [header patch](../unixnu/kernel/exec-public-header.patch) uses the same public entitlement declarations as UniXNU's networking patch. It changes only an include. The Linux wrapper applies the [ArmCpu patch](../unixnu/kernel/armcpu-diagnostic.patch) to a build-local copy of the pinned driver. This keeps optional platform sleep and PSCI idle callbacks disabled. The diagnostic profile has no display or GPU state providers for those callbacks. GIC and timer code remains in the driver.
 
-This is a static build result. No prelinked kernelcache extensions were added. The kernel has yet to run in an emulator or on a phone. IOKit startup and modem access remain untested.
+The [native QEMU run](xnu-virt.md) reached the kernel bootstrap thread, early IOKit and the trust cache initializer. The standalone profile starts the source corecrypto provider and uses the finalized unstripped kernel. It omits SoftwareAES because the unprelinked executable has no IOAESAccelerator superclass. Continuing requires the missing Image4 interface. The modem stays disabled. Physical boot remains untested.
 
 ## Reproduce the checks
 
@@ -22,7 +22,7 @@ Use clean local Git checkouts of [UniXNU at 8d507ace](https://github.com/UniXNU/
 Run from the baseband repository root. The following commands assume sibling checkouts.
 
 ```sh
-git -C ../UniXNU submodule update --init --depth 1 -- drivers/ArmCpu drivers/ArmDTPlatform drivers/SoftwareAES kits/XnuPrelink
+git -C ../UniXNU submodule update --init --depth 1 -- drivers/ArmCpu drivers/ArmDTPlatform
 python3 ../UniXNU/unixnu defconfig stallion_defconfig -D unixnu --out build/unixnu
 python3 ../UniXNU/unixnu release --no-deps --check -D unixnu --out build/unixnu
 python3 tools/check_unixnu.py --unixnu ../UniXNU --xnu ../xnu

@@ -1,6 +1,6 @@
 # Pixel 10a early boot diagnostic
 
-This experiment runs an AArch64 ELF at EL1 on [QEMU virt](https://www.qemu.org/docs/master/system/arm/virt.html). It checks the transition to virtual addresses, the ARM64 XNU boot argument layout and the Stallion platform description. It includes the original Apple SecureDT reader, with header shims for kernel dependencies. The guest contains no XNU kernel, Android boot image, modem firmware or phone bootloader.
+For the native kernel see [XNU early boot](xnu-virt.md). This separate experiment runs an AArch64 ELF at EL1 on [QEMU virt](https://www.qemu.org/docs/master/system/arm/virt.html). It checks the transition to virtual addresses, the ARM64 XNU boot argument layout and the Stallion platform description. It includes the original Apple SecureDT reader, with header shims for kernel dependencies. The guest contains no XNU kernel, Android boot image, modem firmware or phone bootloader.
 
 ## Reproduce
 

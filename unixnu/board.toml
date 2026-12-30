@@ -12,7 +12,7 @@ os_profile = "ipados-17.7.11-21H461"
 page_size = 4096
 
 [components]
-include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink"]
+include = ["ArmDTPlatform", "ArmCpu"]
 
 [kernel]
 defconfig = "stallion_defconfig"
@@ -23,9 +23,11 @@ archives = [
   "build-corecrypto-14.py --namespace",
   "component:ArmDTPlatform",
   "component:ArmCpu",
-  "component:SoftwareAES",
-  "build-software-aes-bindings.py",
   "build-mockfs-fixture.py",
   "build-libpthread-kernel.py",
   "device:scripts/build-stallion.py",
 ]
+
+# The source-provider build finalizes the unstripped image after the .noctf link.
+[kernel.prelink]
+kernel = "build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped"

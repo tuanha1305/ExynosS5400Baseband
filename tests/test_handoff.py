@@ -2,6 +2,7 @@ from dataclasses import replace
 import json
 import struct
 import unittest
+import zlib
 
 from tools import adt, handoff, stallion
 from tools.handoff import VIRT
@@ -48,7 +49,9 @@ class HandoffTest(unittest.TestCase):
             while total > 255:
                 total = (total & 255) + (total >> 8)
             self.assertEqual(check, total)
-            self.assertFalse(any(bank[pos + 16:pos + 16 * blocks]))
+            if pos == 0:
+                self.assertEqual(struct.unpack_from("<I", bank, 16)[0], zlib.adler32(bank[20:]))
+            self.assertFalse(any(bank[pos + (20 if pos == 0 else 16):pos + 16 * blocks]))
             pos += 16 * blocks
         self.assertEqual(pos, len(bank))
 

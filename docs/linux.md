@@ -28,7 +28,7 @@ foreach ($stage in "fetch","setup","kernel") {
 }
 ```
 
-- `fetch` selects UniXNU `8d507ace`, resolves the three driver submodules, the XnuPrelink Python module imported by the SoftwareAES builder and the kernel feeds, and checks the board configuration.
+- `fetch` selects UniXNU `8d507ace`, resolves the ArmCpu and ArmDTPlatform submodules and the kernel feeds, and checks the board configuration.
 - `setup` checks the host LLVM 20 tools and builds AArch64 Clang from LLVM `58c46bae` with UniXNU's XNU builtin patch. The compiler itself uses `-O1` and LLD to reduce build time. XNU keeps its own compiler flags. The upstream installer supplies the remaining Linux tools.
 - `kernel` runs UniXNU with `--skip-prelink` and checks the staged file against the unstripped kernel, the initial translation granules, the ARM64 objects and the direct call to the Stallion entry in `arm_init`.
 
@@ -51,6 +51,6 @@ docker stop $name
 
 Restart the retained workspace with `docker start $name`. Copy changed sources before rebuilding. After changing the patch list or pinned inputs, start in a fresh workspace. The first bootstrap pass can report unresolved archive symbols while collecting compile records. Check the final exit status and `logs/kernel.log` before using any output left by an earlier run.
 
-The initial and clean builds differed in the Mach-O UUID and two embedded Darwin build timestamps. Compare each exported SHA-256 to that run's `kernel-audit.json`. The Linux linker warned about absent SDK platform and framework search directories. The final image passed the undefined symbol check.
+A new build can change the Mach-O UUID and embedded Darwin build timestamps. Compare each exported SHA-256 to that run's `kernel-audit.json`. The Linux linker warned about absent SDK platform and framework search directories. The final image passed the undefined symbol check.
 
-The output is a development Mach-O for static analysis. The generic upstream build directory name `DEVELOPMENT_ARM64_BCM2837` is shared across boards. The kernel has no Pixel boot image wrapper or verified hardware boot path.
+The output is a development Mach-O for [QEMU early boot](xnu-virt.md). The audit compares the staged executable with the finalized source-provider image and its SHA-256 record. The earlier `.noctf` link output lacks that finalization. The generic upstream build directory name `DEVELOPMENT_ARM64_BCM2837` is shared across boards. The kernel has no Pixel boot image wrapper or verified hardware boot path.

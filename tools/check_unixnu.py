@@ -84,6 +84,8 @@ def main():
     recipe = "device:scripts/build-stallion.py"
     if (ctx.name != "stallion" or ctx.board["os"]["xnu_revision"] != XNU or
             env["XNU_ARM64_16K_PAGES"] != "0" or Path(env["XNU_EXTRA_LD_ARCHIVES"]) != archive or
+            env.get("XNU_CRYPTO_BOOTSTRAP") != "source" or env.get("XNU_NATIVE_AES") != "0" or
+            not ctx.board["kernel"]["prelink"]["kernel"].endswith(".unstripped") or
             kernel.archive_plan(ctx).count(("script", recipe)) != 1):
         cli.error("inconsistent device configuration")
     if opts.preflight:

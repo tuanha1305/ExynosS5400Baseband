@@ -4,7 +4,14 @@ set -euo pipefail
 cd /work/out/stallion/ipados-17.7.11-21H461/stallion
 kernel=kernel/kernel.macho
 obj=tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837
-cmp "$kernel" "$obj/mach.development.bcm2837.unstripped.noctf"
+native=$obj/mach.development.bcm2837.unstripped
+cmp "$kernel" "$native"
+python3 - "$kernel" "$native.crypto-hmac.json" <<'PY'
+import hashlib, json, pathlib, sys
+expected = json.loads(pathlib.Path(sys.argv[2]).read_text())["kernel_sha256"]
+if hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != expected:
+    raise SystemExit("staged image differs from the finalized source-provider kernel")
+PY
 export XNU_TOOLCHAIN_BIN=/opt/unixnu-linux/CommandLineTools/usr/bin
 python3 -E tree/scripts/audit-xnu-kernel.py "$kernel"
 python3 -E tree/scripts/audit-xnu-objects.py

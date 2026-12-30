@@ -115,7 +115,8 @@ def build(*, managed=False):
         b"compatible": b"arm,armv8-timer\0", b"clock-frequency": word(TIMER_HZ),
         b"virtual-ppi": word(VIRTUAL_PPI),
     })
-    bus = node(b"arm-io", {b"ranges": adt.RANGES, b"#address-cells": word(2),
+    bus = node(b"arm-io", {b"device_type": b"zumapro\0", b"ranges": adt.RANGES,
+                           b"#address-cells": word(2),
                            b"#size-cells": word(2)}, [intc, mmu, uart])
     raw = node(b"device-tree", {b"compatible": b"google,stallion\0google,zumapro\0"}, [
         node(b"cpus", {}, cpus),

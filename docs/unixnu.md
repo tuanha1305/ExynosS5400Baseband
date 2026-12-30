@@ -1,6 +1,6 @@
 # UniXNU board integration
 
-This component provides offline preparation, a read-only diagnostic path and a board-managed cold-start entry. The [komodo status record](https://unixnu.com/devices/komodo) tracks native Tensor platform bring-up. The [kernel integration](kernel.md) links the diagnostic archive into a native ARM64 XNU executable. Boot image assembly and execution remain unverified. The [Pixel 10a board adapter](stallion.md) supplies the modem-related ADT subset and an [early boot diagnostic](handoff.md) exercises the ARM64 handoff on QEMU. It still needs a bootable platform tree and kernel services.
+This component provides offline preparation, a read-only diagnostic path and a board-managed cold-start entry. The [komodo status record](https://unixnu.com/devices/komodo) tracks native Tensor platform bring-up. The [kernel integration](kernel.md) links the diagnostic archive into a native ARM64 XNU executable. [QEMU](xnu-virt.md) runs the kernel through early IOKit. Phone boot image assembly and execution remain unverified. The [Pixel 10a board adapter](stallion.md) supplies the modem-related ADT subset and an [early boot diagnostic](handoff.md) exercises the ARM64 handoff on QEMU. It still needs a bootable platform tree and kernel services.
 
 ## Generate an Apple device tree
 

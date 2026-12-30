@@ -12,7 +12,7 @@ if ! git -C upstream rev-parse --verify HEAD >/dev/null 2>&1; then
     git -C upstream checkout -q --detach "$pin"
 fi
 [[ $(git -C upstream rev-parse HEAD) == "$pin" ]] || { echo 'Unexpected UniXNU checkout' >&2; exit 1; }
-for module in drivers/ArmDTPlatform drivers/ArmCpu drivers/SoftwareAES kits/XnuPrelink; do
+for module in drivers/ArmDTPlatform drivers/ArmCpu; do
     if ! git -C upstream config --get-all submodule.active | grep -Fxq "$module"; then
         git -C upstream config --add submodule.active "$module"
     fi
