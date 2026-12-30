@@ -6,10 +6,11 @@ from pathlib import Path
 import subprocess
 
 if __package__:
-    from . import dxe, mu_sec
+    from . import dxe, mu_sec, ramfb
 else:
     import dxe
     import mu_sec
+    import ramfb
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/bootshim"
@@ -62,7 +63,8 @@ def check_map_config(flags, source):
     print("MemoryMapLib: high address and four invalid heap placements checked")
 
 
-def build(mu, core, with_dxe=False, fv=False):
+def build(mu, core, guest="capture"):
+    with_dxe = guest != "capture"
     shim = mu / "BootShim/BootShim.S"
     sec = mu / "Silicon/Silicium/SiliciumPkg/Sec/AArch64"
     platform = mu / "Silicon/Samsung/S5P9875Pkg/Library/PlatformSecLib/AArch64"
@@ -110,8 +112,10 @@ def build(mu, core, with_dxe=False, fv=False):
     # Normally supplied by EDK II AutoGen for the MMU library constructor.
     (OUT / "MmuAutoGen.h").write_text("extern EFI_GUID gArmMmuReplaceLiveTranslationEntryFuncGuid;\n")
     if with_dxe:
-        payload, defines, data_start, offset = dxe.build(core, OUT, fv)
+        payload, defines, data_start, offset = dxe.build(core, OUT, guest)
         c.extend(defines)
+        if guest == "platform":
+            c.extend(["-I", ROOT / "tests/dxe"])
     objects = []
     for src in (sec / "Helper.S", platform / "PlatformHelper.S", arm / "ArmLibSupport.S",
                 arm / "AArch64Support.S", arm / "AArch64Lib.c", lib / "ArmLib/ArmLib.c",
@@ -165,7 +169,7 @@ SECTIONS {
             if len(data) > offset:
                 raise ValueError("SEC overlaps DXE payload")
             data = data.ljust(offset, b"\0") + payload
-            name = "fv" if fv else "dxe"
+            name = guest
         data += bytes(-len(data) % 16)
         if not 0 < len(data) <= 0x100000:
             raise ValueError("unexpected VM payload size")
@@ -176,29 +180,42 @@ SECTIONS {
     return data_start if with_dxe else None
 
 
-def exercise(name, image, dtb, expected, el2=False):
+def exercise(name, image, dtb, expected, el2=False, display=True):
     machine = "virt,virtualization=on" if el2 else "virt"
+    if image == "platform":
+        machine += ",gic-version=2"
     cmd = ["qemu-system-aarch64", "-machine", machine, "-cpu", "cortex-a72", "-m", "512M",
            "-nodefaults", "-display", "none", "-serial", "stdio", "-no-reboot",
            "-kernel", image + ".Image"]
     if dtb:
         cmd += ["-dtb", dtb]
-    # The assembly spins after SecEntry returns. Bound every VM invocation.
-    try:
-        result = subprocess.run(cmd, cwd=OUT, stdout=subprocess.PIPE, timeout=2, check=True)
-        output = result.stdout
-    except subprocess.TimeoutExpired as exc:
-        output = exc.stdout or b""
+    if image == "platform" and display:
+        cmd += ["-device", "ramfb"]
+    if image == "platform" and display and dtb == "panel.dtb":
+        output = ramfb.capture(cmd, OUT, el2)
+    else:
+        # The diagnostic spins at its last checkpoint. Bound every VM invocation.
+        try:
+            result = subprocess.run(cmd, cwd=OUT, stdout=subprocess.PIPE, timeout=2, check=True)
+            output = result.stdout
+        except subprocess.TimeoutExpired as exc:
+            output = exc.stdout or b""
     lines = output.decode("ascii", "replace").splitlines()
     expected = ["EL2" if el2 else "EL1", *expected]
     if expected[-1] == "FDT HOB captured":
         expected.insert(1, "MMU active, mappings and RAM verified")
         expected.insert(2, "PEIM rejected out-of-bank heap")
-        if image in ("dxe", "fv"):
+        if image in ("dxe", "fv", "platform"):
             panel = "no panel" if "no simple-framebuffer" in expected else "panel"
             expected += ["DXE Core late init", f"DXE HOB {panel}", "DXE Boot Services verified"]
             if image == "fv":
                 expected += ["FV provider installed", f"FV consumer {panel}", "DXE dispatch verified"]
+            elif image == "platform":
+                if display:
+                    expected += ["Platform driver ready", "CPU interrupts enabled",
+                                 "Timer callbacks verified", ramfb.READY]
+                else:
+                    expected.append("ramfb unavailable")
     if lines != expected:
         raise ValueError(f"{name}: unexpected serial output {lines!r}")
     print(f"{name}: {lines[-1]}")
@@ -228,14 +245,19 @@ def main():
     parser.add_argument("--libfdt", default="libfdt.so.1")
     parser.add_argument("--dxe", action="store_true", help="enter the Mu DXE Core in QEMU")
     parser.add_argument("--fv", action="store_true", help="dispatch two DXE drivers from a QEMU firmware volume")
+    parser.add_argument("--platform", action="store_true", help="run the ARM CPU, GIC, timer and QEMU ramfb GOP")
     args = parser.parse_args()
+    guest = "capture"
+    if args.dxe:
+        guest = "dxe"
     if args.fv:
-        args.dxe = True
+        guest = "fv"
+    if args.platform:
+        guest = "platform"
     OUT.mkdir(parents=True, exist_ok=True)
     if args.inputs:
         check_reference(args.edk2.resolve(), args.inputs, args.libfdt)
-    data_start = build(args.mu.resolve(), args.edk2.resolve(), args.dxe, args.fv)
-    guest = "fv" if args.fv else "dxe" if args.dxe else "capture"
+    data_start = build(args.mu.resolve(), args.edk2.resolve(), guest)
     template = (ROOT / "tests/bootshim.dts").read_text()
     for name, text in (("panel", template), ("disabled", template.replace('"okay"', '"disabled"')),
                        ("short", template.replace("0x00b00000", "0x1000")),
@@ -261,12 +283,16 @@ def main():
     exercise("EL1", guest, "panel.dtb", memory + reservations + display)
     exercise("EL2", guest, "panel.dtb", memory + reservations + display, el2=True)
     exercise("disabled display", guest, "disabled.dtb", memory + reservations + absent)
+    if args.platform:
+        exercise("missing ramfb", guest, "panel.dtb", memory + reservations + display, display=False)
     for name in ("short", "pitch", "missing"):
         exercise(name, guest, name + ".dtb", ["FDT rejected"])
-    if args.dxe:
+    if guest != "capture":
         regions = [("code", dxe.BASE), ("data", data_start)]
-        if args.fv:
+        if guest in ("fv", "platform"):
             regions.append(("volume", dxe.FV_BASE))
+        if args.platform:
+            regions.append(("ramfb", 0x4c000000))
         for label, address in regions:
             tree = template.replace("0x53000000", hex(address))
             dtb = f"dxe-{label}.dtb"

@@ -1,0 +1,24 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME   = StallionScreen
+  FILE_GUID   = 28686a0c-db6b-404b-bc87-034019ad8986
+  MODULE_TYPE = DXE_DRIVER
+  ENTRY_POINT = ScreenEntry
+
+[Sources]
+  Screen.c
+  Virt.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiCpuArchProtocolGuid
+  gEfiTimerArchProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
+
+[Depex]
+  gEfiTimerArchProtocolGuid AND gEfiGraphicsOutputProtocolGuid

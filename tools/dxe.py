@@ -15,19 +15,35 @@ FV_BASE = 0x42040000
 FV_SIZE = 0x10000
 
 
-def compile_core(core, out, fv=False):
+PLATFORM_DRIVERS = (
+    "Probe/Screen.inf",
+    "Probe/Ramfb.inf",
+    "ArmPkg/Drivers/TimerDxe/TimerDxe.inf",
+    "ArmPkg/Drivers/ArmGicDxe/ArmGicV2Dxe.inf",
+    "ArmPkg/Drivers/CpuDxe/CpuDxe.inf",
+)
+FV_DRIVERS = ("Probe/Consumer.inf", "Probe/Provider.inf")
+
+
+def compile_core(core, out, guest):
+    fv = guest in ("fv", "platform")
+    devices = guest == "platform"
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != BASECORE:
         raise ValueError(f"DXE requires mu_basecore {BASECORE}")
-    work = out / ("workspace-fv" if fv else "workspace")
+    work = out / (f"workspace-{guest}" if fv else "workspace")
     probe = work / "Probe"
     probe.mkdir(parents=True, exist_ok=True)
     (work / "Conf").mkdir(exist_ok=True)
     for src in ("tests/dxe/Probe.inf", "tests/dxe/Probe.c", "boot/uefi/boot_fdt.h"):
         shutil.copy(ROOT / src, probe)
+    drivers = PLATFORM_DRIVERS if devices else FV_DRIVERS
     if fv:
-        for name in ("Provider.inf", "Provider.c", "Consumer.inf", "Consumer.c", "Driver.h",
-                     "Probe.dec", "Permissions.inf", "Permissions.c", "Stallion.fdf"):
+        files = (("Platform.dsc.inc", "Screen.c", "Screen.inf", "Virt.h", "Ramfb.c", "Ramfb.inf")
+                 if devices else ("Provider.inf", "Provider.c", "Consumer.inf", "Consumer.c",
+                                  "Driver.h", "Probe.dec"))
+        for name in (*files, "Permissions.inf", "Permissions.c", "Stallion.fdf"):
             shutil.copy(ROOT / "tests/dxe" / name, probe)
+        (probe / "Drivers.fdf.inc").write_text("".join(f"INF {driver}\n" for driver in drivers))
     # Use the package's own library selections, without its unrelated drivers.
     platform = (core / "MdeModulePkg/MdeModulePkg.dsc").read_text().split("[Components]")[0]
     extra = """
@@ -45,12 +61,14 @@ def compile_core(core, out, fv=False):
   }}
 """
     if fv:
-        platform += "  Probe/Consumer.inf\n  Probe/Provider.inf\n"
+        platform += "".join(f"  {driver}\n" for driver in drivers)
+    if devices:
+        platform += "!include Probe/Platform.dsc.inc\n"
     (work / "StallionDxe.dsc").write_text(platform)
     env = dict(os.environ, WORKSPACE=str(work), PACKAGES_PATH=str(core),
                EDK_TOOLS_PATH=str(core / "BaseTools"), PYTHON_COMMAND="python3")
     options = ["-f", "Probe/Stallion.fdf"] if fv else []
-    with (out / ("fv.log" if fv else "dxe.log")).open("w") as log:
+    with (out / f"{guest}.log").open("w") as log:
         subprocess.run(["bash", "-c", """
 source "$EDK_TOOLS_PATH/BuildEnv" || exit 1
 build -p StallionDxe.dsc -a AARCH64 -t CLANGPDB -b RELEASE -n 6 "$@"
@@ -101,20 +119,15 @@ def layout(pe):
     return bytes(image), data, entry
 
 
-def check_volume(volume, consumer, provider):
-    """Verify the exact uncompressed FFS fixture, including its dependency order."""
+def check_files(volume, files):
+    """Verify the exact uncompressed FFS files, including their dependency order."""
     if len(volume) != FV_SIZE or volume[40:44] != b"_FVH":
         raise ValueError("invalid driver FV")
     length, = unpack_from("<Q", volume, 32)
     cursor, = unpack_from("<H", volume, 48)
     if length != FV_SIZE or cursor != 72 or sum(unpack_from("<36H", volume)) & 0xffff:
         raise ValueError("invalid FV header length or checksum")
-    protocol = UUID("30b32fc0-639b-4474-8c32-047107ab6463").bytes_le
-    # Consumer requires PUSH protocol, END. Provider requires TRUE, END.
-    for guid, dependency, pe in (
-        ("5325db66-304c-4add-ba14-f0fdc69b55bc", b"\x02" + protocol + b"\x08", consumer),
-        ("e2481cbb-20c7-4900-bd29-c8aa60f7624c", b"\x06\x08", provider),
-    ):
+    for guid, dependency, pe in files:
         header = volume[cursor:cursor + 24]
         if (len(header) != 24 or header[:16] != UUID(guid).bytes_le or header[18] != 7 or
                 header[19] != 0 or header[23] != 0xf8):
@@ -135,18 +148,45 @@ def check_volume(volume, consumer, provider):
         raise ValueError("extra files in driver FV")
 
 
-def build(core, out, fv=False):
-    artifacts = compile_core(core, out, fv)
+def check_volume(volume, consumer, provider):
+    protocol = UUID("30b32fc0-639b-4474-8c32-047107ab6463").bytes_le
+    # Consumer requires PUSH protocol, END. Provider requires TRUE, END.
+    check_files(volume, (
+        ("5325db66-304c-4add-ba14-f0fdc69b55bc", b"\x02" + protocol + b"\x08", consumer),
+        ("e2481cbb-20c7-4900-bd29-c8aa60f7624c", b"\x06\x08", provider),
+    ))
+
+
+def platform_files(binaries):
+    # Check against each module's actual build outputs before QEMU dispatch.
+    for driver in PLATFORM_DRIVERS:
+        folder = binaries / Path(driver).with_suffix("") / "OUTPUT"
+        dependency, = folder.glob("*.depex")
+        name = dependency.stem
+        inf = (folder / f"{name}.inf").read_text()
+        guid, = [line.split("=")[1].strip() for line in inf.splitlines()
+                 if line.strip().startswith("FILE_GUID ")]
+        yield guid, dependency.read_bytes(), (binaries / f"{name}.efi").read_bytes()
+
+
+def build(core, out, guest="dxe"):
+    if guest not in ("dxe", "fv", "platform"):
+        raise ValueError("unknown DXE test")
+    artifacts = compile_core(core, out, guest)
     binaries = artifacts / "AARCH64"
     image, data, entry = layout((binaries / "DxeCore.efi").read_bytes())
     flags = ["-DSTALLION_QEMU_DXE", f"-DDXE_BASE={BASE:#x}", f"-DDXE_SIZE={len(image):#x}",
              f"-DDXE_DATA={BASE + data:#x}", f"-DDXE_ENTRY={BASE + entry:#x}"]
     offset = OFFSET
-    if fv:
+    if guest in ("fv", "platform"):
         volume = (artifacts / "FV/DRIVERS.Fv").read_bytes()
-        check_volume(volume, (binaries / "StallionConsumer.efi").read_bytes(),
-                     (binaries / "StallionProvider.efi").read_bytes())
-        flags.extend([f"-DFV_BASE={FV_BASE:#x}", f"-DFV_SIZE={FV_SIZE:#x}"])
+        if guest == "platform":
+            check_files(volume, platform_files(binaries))
+            flags.append("-DSTALLION_QEMU_PLATFORM")
+        else:
+            check_volume(volume, (binaries / "StallionConsumer.efi").read_bytes(),
+                         (binaries / "StallionProvider.efi").read_bytes())
+        flags.extend([f"-DFV_BASE={FV_BASE:#x}", f"-DFV_SIZE={len(volume):#x}"])
         offset = FV_BASE - 0x42000000
         image = volume.ljust(BASE - FV_BASE, b"\0") + image
     return image, flags, BASE + data, offset

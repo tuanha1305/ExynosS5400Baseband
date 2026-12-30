@@ -1,5 +1,5 @@
-// QEMU virt has no CPU architectural driver yet. Keep the heap execute-never
-// and switch only the relocated test drivers' code pages from RW/XN to RO/X.
+// The first driver loads before any CPU architectural protocol is available.
+// Keep heap data execute-never and switch relocated code from RW/XN to RO/X.
 #include <PiDxe.h>
 #include <IndustryStandard/PeImage.h>
 #include <Library/ArmMmuLib.h>

@@ -1,6 +1,9 @@
 // Minimal SEC map. Never turn the Android RAM inventory into free memory.
 #include <Library/MemoryMapLib.h>
 #include <Library/PcdLib.h>
+#ifdef STALLION_QEMU_PLATFORM
+#include "Virt.h"
+#endif
 
 #define FD_BASE FixedPcdGet64(PcdFdBaseAddress)
 #define FD_SIZE FixedPcdGet32(PcdFdSize)
@@ -42,7 +45,13 @@ _Static_assert(DXE_BASE > FD_BASE && DXE_BASE + DXE_SIZE <= FD_BASE + FD_SIZE &&
 // MemoryPeim sorts the array in place. SEC emits the stack allocation HOB.
 // Use the actual XP enum: the Silicium WRITE_BACK_XN alias expands to plain WB.
 static EFI_MEMORY_REGION_DESCRIPTOR regions[] = {
+#ifdef STALLION_QEMU_PLATFORM
+    {"GICv2", 0x08000000, 0x20000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
+#endif
     {"UART", UART_BASE, EFI_PAGE_SIZE, AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
+#ifdef STALLION_QEMU_PLATFORM
+    {"fw_cfg", VIRT_FW_CFG, EFI_PAGE_SIZE, AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
+#endif
     {"UEFI FD", FD_BASE, SEC_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP | EFI_RESOURCE_ATTRIBUTE_READ_ONLY_PROTECTED, BsCode,
      ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_RO},
 #ifdef STALLION_QEMU_DXE
@@ -54,6 +63,11 @@ static EFI_MEMORY_REGION_DESCRIPTOR regions[] = {
 #endif
     {"UEFI Stack", STACK_BASE, STACK_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP_XN, BsData,
      ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
+#ifdef STALLION_QEMU_PLATFORM
+    // Private QEMU scanout, independent of any incoming framebuffer metadata.
+    {"ramfb", VIRT_FB, VIRT_FB_LENGTH, AddMem, SYS_MEM, SYS_MEM_CAP_XN, Reserv,
+     ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
+#endif
     // GCD requires tested RAM without the EXECUTION_PROTECTED resource bit
     // for its initial allocator. Keep XP in the actual translation tables.
     {"DXE Heap", HEAP_BASE, HEAP_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,

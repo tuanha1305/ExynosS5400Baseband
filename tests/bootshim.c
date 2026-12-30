@@ -1,6 +1,9 @@
 // QEMU virt services for the Mu SEC diagnostic. No phone MMIO.
 #include <libfdt.h>
 #include "boot_fdt.h"
+#ifdef STALLION_QEMU_PLATFORM
+#include "Virt.h"
+#endif
 
 // BaseFdtLib dependencies for the freestanding test payload.
 UINTN EFIAPI AsciiStrnLenS(const CHAR8 *p, UINTN n)
@@ -291,6 +294,14 @@ static void enter_dxe(void)
 #ifdef FV_BASE
     _Static_assert(FV_BASE >= 0x42000000 && FV_BASE + FV_SIZE <= DXE_BASE, "FV outside firmware");
     verify_page(FV_BASE, TRUE, FALSE);
+#ifdef STALLION_QEMU_PLATFORM
+    verify_page(0x08000000, TRUE, TRUE);
+    verify_page(0x08010000, TRUE, TRUE);
+    verify_page(VIRT_FW_CFG, TRUE, TRUE);
+    verify_page(VIRT_FB, TRUE, TRUE);
+    verify_page(VIRT_FB + VIRT_FB_LENGTH - EFI_PAGE_SIZE, TRUE, TRUE);
+    verify_xn(VIRT_FB, TRUE);
+#endif
     BuildFvHob(FV_BASE, FV_SIZE);
 #endif
     ((VOID (EFIAPI *)(VOID *))(UINTN)DXE_ENTRY)(GetHobList());

@@ -143,7 +143,7 @@ This mode includes the DXE checks and builds `build/bootshim/fv.Image` in a sepa
 
 The late debug agent returns to Mu when the volume exists. The core discovers the volume and runs its standard dispatcher. The [consumer](../tests/dxe/Consumer.c) comes first on disk and needs a private test protocol. The [provider](../tests/dxe/Provider.c) has a TRUE dependency and publishes its loaded image through that protocol. The consumer checks that the two images are distinct, share a firmware volume handle and see the same system table. It also reads the display snapshot via the DXE driver HOB library. Both drivers check an absolute pointer fixed up by the loader.
 
-The VM has no CPU architectural driver yet. A [QEMU-only PE/COFF library](../tests/dxe/Permissions.c) uses ArmMmuLib to make each driver's page-aligned code read-only and executable after relocation. The rest of the heap stays execute-never. Both entry points ask the CPU to verify that their code denies writes and their data accepts them. The panel runs at EL1 and EL2 must end with these lines in order.
+The two-driver fixture has no CPU architectural driver. A [QEMU-only PE/COFF library](../tests/dxe/Permissions.c) uses ArmMmuLib to make each driver's page-aligned code read-only and executable after relocation. The rest of the heap stays execute-never. Both entry points ask the CPU to verify that their code denies writes and their data accepts them. The panel runs at EL1 and EL2 must end with these lines in order.
 
 ```text
 FV provider installed
@@ -152,6 +152,36 @@ DXE dispatch verified
 ```
 
 The absent and disabled panel cases require `FV consumer no panel`. The consumer stops in its entry point after printing the result. The test ends before boot device selection, GOP initialization or XNU startup. It exercises QEMU virt with a fixed-address core and two diagnostic drivers. The volume and payload are unsuitable for a Pixel boot partition.
+
+## Run the ARM platform and graphics test
+
+Start with the DXE build environment above and QEMU 8.2 with ramfb and PNG support. The test uses its own Mu core and a separate volume of five drivers. It does not require AAVMF or a phone.
+
+```sh
+python3 tools/bootshim.py --mu .work/mu-stallion --edk2 .work/mu-core --platform
+```
+
+The [platform configuration](../tests/dxe/Platform.dsc.inc) selects the pinned Mu ARM CPU, GICv2 and architectural timer drivers. DXE loads them before the [ramfb GOP](../tests/dxe/Ramfb.c) and [display test](../tests/dxe/Screen.c). The first driver still needs the VM PE/COFF permissions hook. The CPU driver installs the exception handlers. The test checks that interrupts are enabled, reads the configured 10 ms timer period and waits for at least three callbacks from a periodic UEFI event before drawing.
+
+| QEMU virt resource | Guest address | Extent |
+| --- | --- | --- |
+| GICv2 distributor and CPU interface | `0x08000000`, `0x08010000` | 64 KiB each |
+| DMA-coherent fw_cfg | `0x09020000` | 4 KiB mapping |
+| Reserved ramfb scanout | `0x4c000000` | 11 MiB, writable and execute-never |
+
+The GOP uses the `etc/ramfb` fw_cfg file to configure one 1080 x 2424 XRGB8888 mode. Each row occupies 4352 bytes with 32 bytes of padding. SEC checks the fixed reservation against the input tree. The incoming framebuffer, if present, stays unmapped. The disabled panel case still displays a test card on the independent QEMU device. Omitting the device must produce `ramfb unavailable`. An exclusion over the scanout must produce `map rejected`.
+
+The guest queries the mode, rejects an unsupported mode and an out-of-range read, draws through GOP and reads back six colors. The [host check](../tools/ramfb.py) takes screenshots over a private QMP pipe and verifies dimensions, color bar boundaries, the last pixel and the EL digit. Inspect `build/bootshim/platform-el1.png` and `platform-el2.png`. Build output goes to `build/bootshim/platform.log`.
+
+To view the EL1 test card interactively on a desktop with QEMU, run the following from the repository root after building. Close QEMU to exit. The display driver deliberately leaves the test card on screen.
+
+```sh
+qemu-system-aarch64 -machine virt,gic-version=2 -cpu cortex-a72 -m 512M \
+    -nodefaults -display gtk -serial stdio -device ramfb -no-reboot \
+    -kernel build/bootshim/platform.Image -dtb build/bootshim/panel.dtb
+```
+
+This is a VM driver test. It stops before boot device selection and XNU, and exercises no Tensor display controller, panel power sequence or physical Pixel memory placement.
 
 ## Exercise the VM
 

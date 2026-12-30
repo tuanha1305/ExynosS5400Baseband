@@ -17,8 +17,7 @@ READ_ENABLED_CAP = TRUE
 READ_STATUS = TRUE
 
 # Deliberately put the dependent driver first.
-INF Probe/Consumer.inf
-INF Probe/Provider.inf
+!include Probe/Drivers.fdf.inc
 
 [Rule.Common.DXE_DRIVER]
   FILE DRIVER = $(NAMED_GUID) {
