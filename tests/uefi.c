@@ -1,0 +1,87 @@
+// VM fixture. Exercise the pinned Mu driver without starting it or installing a GOP.
+#include "gop.h"
+// Internal linkage lets Clang discard the unused DXE entry and service calls.
+static __typeof__(*(EFI_GRAPHICS_OUTPUT_PROTOCOL_QUERY_MODE)0) FrameBufferQueryMode;
+static __typeof__(*(EFI_GRAPHICS_OUTPUT_PROTOCOL_SET_MODE)0) FrameBufferSetMode;
+static __typeof__(*(EFI_GRAPHICS_OUTPUT_PROTOCOL_BLT)0) FrameBufferGopBlt;
+static EFI_STATUS AllocateGopMemory(void);
+static EFI_STATUS CreateFrameBufferConfig(EFI_PHYSICAL_ADDRESS);
+static VOID FreeMemoryBuffers(void);
+static EFI_STATUS EFIAPI RegisterFrameBuffer(EFI_HANDLE, EFI_SYSTEM_TABLE *);
+#include "SimpleFb.c"
+
+static EFI_GRAPHICS_OUTPUT_MODE_INFORMATION info;
+static EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE mode;
+static EFI_PHYSICAL_ADDRESS test_base;
+
+EFI_STATUS EFIAPI LocateMemoryRegionByName(CHAR8 *name, EFI_MEMORY_REGION_DESCRIPTOR *region)
+{
+    (void)name;
+    region->Address = test_base;
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS exercise(void)
+{
+    EFI_PHYSICAL_ADDRESS base;
+    UINT32 width, height, depth;
+    if (GetFrameBufferInfos(&base, &width, &height, &depth) != EFI_SUCCESS || base != test_base ||
+        width != 1080 || height != 2424 || depth != 32)
+        return EFI_DEVICE_ERROR;
+    mFrameBuffer.Mode = &mode;
+    mode.Info = &info;
+    if (SetFrameBufferModeDetails(base, width, height, depth) != EFI_SUCCESS ||
+        mode.FrameBufferSize != 1080 * 2424 * 4 || check_display(&mode) != EFI_SUCCESS)
+        return EFI_DEVICE_ERROR;
+
+#define EXPECT(code) do { if (check_display(&mode) != (code)) return EFI_DEVICE_ERROR; } while (0)
+    info.PixelsPerScanLine = 1088;
+    EXPECT(EFI_BAD_BUFFER_SIZE);
+    mode.FrameBufferSize = 1088 * 2424 * 4;
+    EXPECT(EFI_SUCCESS);
+    mode.FrameBufferSize--;
+    EXPECT(EFI_BAD_BUFFER_SIZE);
+    mode.FrameBufferSize++;
+    info.PixelsPerScanLine = 1079;
+    EXPECT(EFI_BAD_BUFFER_SIZE);
+    info.PixelsPerScanLine = MAX_UINT32;
+    EXPECT(EFI_BAD_BUFFER_SIZE);
+    info.PixelsPerScanLine = 1088;
+    mode.FrameBufferBase = MAX_UINT64 - 3;
+    EXPECT(EFI_BAD_BUFFER_SIZE);
+    mode.FrameBufferBase = 0;
+    EXPECT(EFI_BAD_BUFFER_SIZE);
+    mode.FrameBufferBase = base + 1;
+    EXPECT(EFI_BAD_BUFFER_SIZE);
+    mode.FrameBufferBase = base;
+    for (UINT32 format = 0; format < PixelFormatMax; ++format) {
+        info.PixelFormat = (EFI_GRAPHICS_PIXEL_FORMAT)format;
+        EXPECT(format == PixelBlueGreenRedReserved8BitPerColor ? EFI_SUCCESS : EFI_UNSUPPORTED);
+    }
+    info.PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
+    info.HorizontalResolution = 1344;
+    info.VerticalResolution = 2992;
+    EXPECT(EFI_UNSUPPORTED);
+    mode.Mode = 1;
+    EXPECT(EFI_NOT_READY);
+    mode.Mode = 0;
+    mode.SizeOfInfo--;
+    EXPECT(EFI_NOT_READY);
+    mode.Info = NULL;
+    EXPECT(EFI_NOT_READY);
+    return EFI_SUCCESS;
+}
+
+EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
+{
+    (void)image;
+    UINTN pages = EFI_SIZE_TO_PAGES(1088 * 2424 * 4);
+    EFI_STATUS status = st->BootServices->AllocatePages(AllocateAnyPages, EfiLoaderData, pages, &test_base);
+    if (!EFI_ERROR(status)) {
+        status = exercise();
+        st->BootServices->FreePages(test_base, pages);
+    }
+    st->ConOut->OutputString(st->ConOut, EFI_ERROR(status) ? L"Stallion fixture FAIL\r\n" :
+                            L"Stallion fixture PASS: Mu SimpleFb 1080x2424, stride and bounds\r\n");
+    return status;
+}
