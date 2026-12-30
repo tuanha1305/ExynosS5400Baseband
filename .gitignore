@@ -9,7 +9,8 @@ radio-*.img
 *.ipsw
 *.dmg
 *.dmg.root_hash
-OS.raw
+*.raw
+*.apfs
 *.trustcache
 TrustCache
 kernelcache.decompressed

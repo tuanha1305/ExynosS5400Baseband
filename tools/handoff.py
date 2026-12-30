@@ -82,7 +82,7 @@ def volatile_nvram():
 
 
 def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=False, disk_root=False,
-            system_blob=None, root_uuid=None, system_data=False):
+            system_blob=None, root_uuid=None, system_data=False, snapshot=None):
     """Caller must own the full range after any runtime reservations."""
     validate(layout, json.loads(stallion.MEMORY.read_text()))
     p, size, v = layout.physical, layout.size, layout.virtual
@@ -92,6 +92,9 @@ def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=Fals
         raise ValueError("boot data requires VirtIO storage")
     if disk_root and (not storage or ramdisk or boot_data or layout != PRELINK or not guest):
         raise ValueError("disk root requires only the prelinked QEMU storage guest")
+    if snapshot is not None and (not root_uuid or system_blob is None or not snapshot
+                                 or "\0" in snapshot or len(snapshot.encode()) > 255):
+        raise ValueError("expected a named system snapshot with UUID and SystemVolume payload")
     if root_uuid is not None and not disk_root:
         raise ValueError("root UUID requires a disk root")
     if system_blob is not None and (not disk_root or len(system_blob) != 208):
@@ -138,6 +141,8 @@ def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=Fals
 
         if system_blob is not None:
             chosen_props[b"system-volume-auth-blob"] = system_blob
+        if snapshot is not None:
+            chosen_props[b"root-snapshot-name"] = snapshot.encode() + b"\0"
 
     def encode(entry):
         return adt.encode(entry.props, [encode(child) for child in entry.children.values()])

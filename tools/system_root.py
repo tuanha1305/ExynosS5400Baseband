@@ -5,6 +5,11 @@ import struct
 import tempfile
 import uuid
 
+if __package__:
+    from . import apfs_snapshot
+else:
+    import apfs_snapshot
+
 OS = "044-76040-038.dmg"
 RAW_BYTES = 6077580800
 RAW_SHA = "e5634d04a8ac35f024845f583394e0a35deb26a04cb0c00286a8674e25a9a4f2"
@@ -81,6 +86,29 @@ def inspect_disk(folder):
         stream.seek(VOLUME_OFFSET)
         volume = volume_info(stream.read(4096))
     return disk, sector, volume
+
+
+def inspect_installed(path, snapshot=None):
+    """Select existing sealed metadata. The guest alone can accept a boot root."""
+    disk = path.resolve()
+    if not disk.is_file() or "," in str(disk):
+        raise ValueError("expected a regular installed disk image without commas in its path")
+    with disk.open("rb") as stream:
+        volume = apfs_snapshot.inspect(stream, disk.stat().st_size)
+        names = volume["sealed_snapshots"]
+        if not names:
+            raise ValueError("System volume contains no sealed snapshot. An installed snapshot is required.")
+        if snapshot is None and len(names) == 1:
+            snapshot = next(iter(names))
+        if not snapshot or snapshot not in names:
+            raise ValueError("select one existing sealed snapshot with --snapshot NAME")
+        volume["selected_snapshot"] = snapshot
+        volume["snapshot_xid"] = names[snapshot]
+        stream.seek(0)
+        sector = hashlib.sha256(stream.read(512)).hexdigest()
+        stream.seek(0)
+        disk_sha = digest(stream, "sha256")
+    return disk, sector, volume, disk_sha
 
 
 def prepare(folder, *, source=None):

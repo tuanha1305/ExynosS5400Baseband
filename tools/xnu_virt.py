@@ -416,11 +416,12 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=
 
 
 def boot_image(data, negative, trust=None, program=None, probe=None, storage=False, boot_data=False, file_test=False,
-               disk_root=False, system_blob=None, root_uuid=None, system_data=False):
+               disk_root=False, system_blob=None, root_uuid=None, system_data=False, snapshot=None):
     layout = PRELINK if trust is not None else NATIVE
     ram, entry = load_kernel(data, layout)
     args, tree = prepare(layout, guest=True, ramdisk=program is not None, storage=storage, boot_data=boot_data,
-                         disk_root=disk_root, system_blob=system_blob, root_uuid=root_uuid, system_data=system_data)
+                         disk_root=disk_root, system_blob=system_blob, root_uuid=root_uuid,
+                         system_data=system_data, snapshot=snapshot)
     if program is not None:
         trust, disk = guest_init.fixtures(trust, program, probe, storage, boot_data, file_test, system_data)
         start = RAMDISK_ADDR - layout.physical
@@ -454,6 +455,8 @@ def main():
     storage.add_argument("--system-root", type=Path, metavar="DIR", help="probe the 21H461 disk and SystemVolume payload")
     storage.add_argument("--system-uuid", type=Path, metavar="DIR", help="match the 21H461 APFS volume by UUID")
     storage.add_argument("--system-data", type=Path, metavar="DIR", help="boot md0 and read the original OS version")
+    storage.add_argument("--installed-root", type=Path, metavar="IMAGE", help="probe a local installed 21H461 system disk")
+    parser.add_argument("--snapshot", metavar="NAME", help="select an existing sealed snapshot for --installed-root")
     storage.add_argument("--system-media", type=Path, metavar="DIR", help="control with the same original disk alone")
     storage.add_argument("--apfs-direct", action="store_true", help="reproduce the direct userspace mount request")
     parser.add_argument("--docker", metavar="IMAGE", help="run QEMU in the specified container image")
@@ -461,7 +464,10 @@ def main():
     opts = parser.parse_args()
     opts.apfs = opts.apfs or opts.apfs_file or opts.system_data is not None
     system_dir = opts.system_root or opts.system_media or opts.system_uuid or opts.system_data
-    opts.apfs_root = opts.apfs_root or (system_dir is not None and opts.system_data is None)
+    if opts.snapshot is not None and not opts.installed_root:
+        parser.error("--snapshot requires --installed-root")
+    opts.apfs_root = (opts.apfs_root or opts.installed_root is not None
+                      or (system_dir is not None and opts.system_data is None))
     if opts.apfs_root and opts.ramdisk:
         parser.error("disk root modes exclude --ramdisk")
     opts.storage = opts.storage or opts.apfs or opts.apfs_direct or opts.apfs_root
@@ -487,7 +493,8 @@ def main():
     elif opts.ramdisk:
         steps, executable, symbols = ROOT_STEPS, "guest-init", guest_init.USER
     opts.kernel = opts.kernel or (KERNEL.parent.parent / "stallion-prelink/kernel.macho" if opts.prelink else KERNEL)
-    trust = program = probe = disk = reference = system_blob = profile = root_uuid = None
+    trust = program = probe = disk = reference = system_blob = profile = root_uuid = snapshot = None
+    disk_sha = system_root.RAW_SHA
     try:
         data = opts.kernel.read_bytes()
         if opts.prelink:
@@ -497,7 +504,13 @@ def main():
         if opts.ramdisk:
             program = opts.kernel.with_name(executable).read_bytes()
             probe = secrets.token_bytes(guest_init.PROBE_SIZE)
-        if system_dir:
+        if opts.installed_root:
+            profile = "installed-root"
+            disk, sector, system_volume, disk_sha = system_root.inspect_installed(opts.installed_root, opts.snapshot)
+            root_uuid = system_volume["uuid"]
+            snapshot = system_volume["selected_snapshot"]
+            system_blob = system_root.payload(disk.parent)
+        elif system_dir:
             profile = "system-media" if opts.system_media else "system-root"
             disk, sector, system_volume = system_root.inspect_disk(system_dir)
             if opts.apfs_root and not opts.diagnose:
@@ -544,7 +557,7 @@ def main():
         filename = output_name(steps, mode, opts.apfs_file, profile)
         report = {"mode": mode, "sha256": digest, "events": [], "passed": False}
         if profile:
-            report.update(system_profile=profile, disk_sha256=system_root.RAW_SHA, root_uuid=root_uuid,
+            report.update(system_profile=profile, disk_sha256=disk_sha, root_uuid=root_uuid,
                           system_blob_bytes=len(system_blob or b""), system_volume=system_volume)
         if opts.prelink:
             report["extensions"] = len(record["components"])
@@ -560,7 +573,8 @@ def main():
             ram, syms["entry"] = boot_image(data, mode == "wrong-id", trust, program, probe, storage=opts.storage,
                                              boot_data=opts.apfs, file_test=opts.apfs_file,
                                              disk_root=opts.apfs_root, system_blob=system_blob,
-                                             root_uuid=root_uuid, system_data=opts.system_data is not None)
+                                             root_uuid=root_uuid, system_data=opts.system_data is not None,
+                                             snapshot=snapshot)
             if opts.ramdisk:
                 start = TRUST_ADDR - layout.physical
                 report["vm_trust_sha256"] = hashlib.sha256(ram[start:start + GUEST_TRUST_SIZE]).hexdigest()

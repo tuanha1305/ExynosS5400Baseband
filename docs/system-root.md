@@ -37,6 +37,21 @@ $report.system_version
 
 The development kernel checks `rd=md0`, the VirtIO bus address and the exact 11,870,275-sector capacity for `stallion-data=2`. The local test process reads `/dev/stallion/System/Library/CoreServices/SystemVersion.plist`. The host decodes the EL0 buffer and checks version 17.7.11, build 21H461, EOF and close. The observed file was 574 bytes. The runner also checks the APFS UUID, block count, mount flags and the original image checksum. The wrong-board run stops before mounting.
 
+## Probe a separately installed system disk
+
+`--installed-root IMAGE` accepts a local raw disk with a previously installed 21H461 System volume. It keeps the restore probes and their exact disk hash unchanged. Put the pinned `044-76040-038.dmg.root_hash` next to the image. Keep both local. The guest gets the original SystemVolume payload and the two original trust modules. This probe supplies no RAM root and stops before PID 1.
+
+```powershell
+# With an installed image already present in the Linux container
+docker exec $name python3 port/tools/xnu_virt.py --kernel $kernel --installed-root "$inputs/Installed.raw"
+```
+
+The [metadata reader](../tools/apfs_snapshot.py) supports a single raw APFS container or one APFS partition on 512-byte GPT media, with 4 KiB APFS blocks. It requires a clean checkpoint, a contiguous descriptor area, a single System-role volume and single-leaf physical object-map and snapshot metadata trees. It checks the metadata checksums, volume UUID and snapshot superblock. If several snapshots have the sealed flag and an integrity metadata object, select one by its exact name with `--snapshot NAME`. Unsupported layouts and missing snapshots stop before QEMU even with `--diagnose`.
+
+The runner matches the volume UUID, forwards the existing snapshot name in `/chosen/root-snapshot-name` and checks the guest's boot transaction ID. The recorded disk digest identifies the input. Only XNU can authenticate the root. The probe requires a successful root authentication return and the pre-userspace checkpoint. It does not provide personalized signing material or establish that an image from another device can start in QEMU. See Apple's [signed system volume security](https://support.apple.com/guide/security/signed-system-volume-security-secd698747c9/web) and [APFS snapshot metadata](https://developer.apple.com/support/downloads/Apple-File-System-Reference.pdf).
+
+The available 21H461 restore disk was rejected with zero snapshots. The positive selection case has been tested only with synthetic metadata. An authenticated boot has not been demonstrated.
+
 ## Trace the direct root failure
 
 These optional diagnostic runs intentionally let XNU attempt authentication and reach its panic. Run them after preparing the image above. They use only the original trust modules.

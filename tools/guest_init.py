@@ -154,6 +154,9 @@ def version_evidence(data, eof, close):
 def transport_evidence(log, report, *, original=False):
     sectors = system_root.RAW_BYTES // 512 if original else 262144
     container = "disk0s1" if original else "disk0"
+    if report.get("system_profile") == "installed-root":
+        sectors = report["system_volume"]["sectors"]
+        container = report["system_volume"]["container"]
     state = report.get("storage", {})
     return {
         "storage_abi": state.get("class_layout") is True,
@@ -180,19 +183,32 @@ def disk_root_evidence(log, report):
     volume = system_root.VOLUME if original else "Stallion"
     checks = transport_evidence(log, report, original=original)
     device = report.get("root_device", "")
-    by_uuid = report.get("system_profile") == "system-uuid"
+    installed = report.get("system_profile") == "installed-root"
+    by_uuid = installed or report.get("system_profile") == "system-uuid"
+    expected_uuid = system_root.VOLUME_UUID
     selected = bool(re.fullmatch(r"disk[0-9]+s[0-9]+", device)) if by_uuid else device == "disk1s1"
-    if original:
+    if installed:
+        info = report["system_volume"]
+        volume, expected_uuid = info["name"], info["uuid"]
+        checks["system_volume"] = (f"{device} vol-uuid: {expected_uuid} " in log
+                                   and f"best xid {info['xid']} @" in log)
+        tx = info["snapshot_xid"]
+        checks["snapshot"] = (info["sealed_snapshots"].get(info["selected_snapshot"]) == tx
+                              and re.search(rf"booting xid: {tx}\b", log) is not None
+                              and "failed to find named root snapshot" not in log
+                              and "failed to get root-snapshot-name" not in log)
+    elif original:
         checks["system_volume"] = original_volume_matches(log, report, device)
     if by_uuid:
-        selected = (selected and checks["system_volume"] and report.get("root_uuid") == system_root.VOLUME_UUID
-                    and any("Waiting on " in line and "IOPropertyMatch" in line and system_root.VOLUME_UUID in line
+        selected = (selected and checks["system_volume"] and report.get("root_uuid") == expected_uuid
+                    and any("Waiting on " in line and "IOPropertyMatch" in line and expected_uuid in line
                             for line in log.splitlines()))
     checks["root_selected"] = selected and f"BSD root: {device}," in log
     checks["apfs_root_mount"] = (checks["root_selected"] and report.get("mount_errno") == 0
                                  and f"{device} mount-complete volume {volume}" in log)
     checks["root_authenticated"] = report.get("rootauth_errno") == 0
-    checks["root_ready"] = (checks["apfs_root_mount"] and checks["root_authenticated"] and not report.get("panic")
+    checks["root_ready"] = (checks["apfs_root_mount"] and checks["root_authenticated"] and checks.get("snapshot", True)
+                            and not report.get("panic")
                             and int(report.get("root_vnode", "0"), 16) != 0)
     return checks
 
