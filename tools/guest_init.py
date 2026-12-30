@@ -4,10 +4,11 @@ import struct
 import uuid
 
 if __package__:
-    from . import handoff, prelink_inputs
+    from . import handoff, prelink_inputs, system_root
 else:
     import handoff
     import prelink_inputs
+    import system_root
 
 # ld64-956.6 -no_uuid -adhoc_codesign from unixnu/linux/guest-init.sh.
 INIT_SHA = "8be453b629c5eeb33667edf2623de7f1d290b6a36a6b8a106cbd288da62e6ab7"
@@ -122,27 +123,35 @@ def file_evidence(reference, actual, count, eof, close, names):
     }
 
 
-def transport_evidence(log, report):
+def transport_evidence(log, report, *, original=False):
+    sectors = system_root.RAW_BYTES // 512 if original else 262144
+    container = "disk0s1" if original else "disk0"
     state = report.get("storage", {})
     return {
         "storage_abi": state.get("class_layout") is True,
         "virtio": (state.get("_native_virtio_ready") == 1
                    and state.get("_native_virtio_mmio_physical") == 0x0a000000
-                   and state.get("_native_virtio_sectors") == 262144
+                   and state.get("_native_virtio_sectors") == sectors
                    and state.get("_native_virtio_read_failures") == 0
                    and state.get("_native_virtio_read_requests", 0) > 1
                    and bool(report.get("sector_sha256"))
                    and state.get("sector_sha256") == report["sector_sha256"]),
-        "apfs_container": ("disk0 stable checkpoint indices:" in log
+        "apfs_container": (f"{container} stable checkpoint indices:" in log
                            and "Container corruption detected" not in log),
     }
 
 
 def disk_root_evidence(log, report):
-    checks = transport_evidence(log, report)
+    original = "system_profile" in report
+    volume = system_root.VOLUME if original else "Stallion"
+    checks = transport_evidence(log, report, original=original)
+    if original:
+        checks["system_volume"] = (report.get("disk_sha256") == system_root.RAW_SHA
+                                   and f"disk1s1 vol-uuid: {system_root.VOLUME_UUID} " in log
+                                   and f"best xid {system_root.XID} @" in log)
     checks["root_selected"] = (report.get("root_device") == "disk1s1" and "BSD root: disk1s1," in log)
     checks["apfs_root_mount"] = (checks["root_selected"] and report.get("mount_errno") == 0
-                                 and "disk1s1 mount-complete volume Stallion" in log)
+                                 and f"disk1s1 mount-complete volume {volume}" in log)
     checks["root_ready"] = (checks["apfs_root_mount"] and not report.get("panic")
                             and int(report.get("root_vnode", "0"), 16) != 0)
     return checks

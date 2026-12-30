@@ -10,10 +10,10 @@ import tempfile
 import threading
 
 if __package__:
-    from . import guest_init, prelink_inputs
+    from . import guest_init, prelink_inputs, system_root
     from .handoff import NATIVE, PRELINK, GUEST_TRUST_SIZE, RAMDISK_ADDR, TRUST_ADDR, prepare
 else:
-    import guest_init, prelink_inputs
+    import guest_init, prelink_inputs, system_root
     from handoff import NATIVE, PRELINK, GUEST_TRUST_SIZE, RAMDISK_ADDR, TRUST_ADDR, prepare
 
 OUT = Path(__file__).resolve().parents[1] / "build/xnu-virt"
@@ -317,7 +317,9 @@ def prelink_state(log, driver, root=None, *, disk_root=False):
     return checks
 
 
-def output_name(steps, mode, file_test=False):
+def output_name(steps, mode, file_test=False, system=None):
+    if system:
+        return system + "-" + mode
     if file_test:
         return "apfs-file-" + mode
     if steps == DISK_ROOT:
@@ -361,13 +363,15 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=
                     if report["events"][-1]["el"] == 1:
                         log = messages(lambda cmd: packet(p, cmd), syms)
                     log = log or ""
-                    filename = output_name(steps, mode, reference is not None)
+                    filename = output_name(steps, mode, reference is not None, report.get("system_profile"))
                     (OUT / f"{filename}.log").write_text(log, encoding="utf-8")
                     report["provider_started"] = "corecrypto_kext_start completed successfully" in log
                     if layout == PRELINK:
                         root = None if steps == PRELINK_STEPS else report
                         report["prelink"] = prelink_state(log, report.get("driver", {}), root,
                                                           disk_root=steps == DISK_ROOT)
+                        if "system_profile" in report:
+                            report["root_auth"] = system_root.auth_trace(log, report)
                         if disk and steps != DISK_ROOT:
                             report["prelink"].update(guest_init.disk_evidence(
                                 log, report, steps == DIRECT_STEPS, boot_data=steps == APFS_STEPS))
@@ -386,11 +390,11 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=
 
 
 def boot_image(data, negative, trust=None, program=None, probe=None, storage=False, boot_data=False, file_test=False,
-               disk_root=False):
+               disk_root=False, system_blob=None):
     layout = PRELINK if trust is not None else NATIVE
     ram, entry = load_kernel(data, layout)
     args, tree = prepare(layout, guest=True, ramdisk=program is not None, storage=storage, boot_data=boot_data,
-                         disk_root=disk_root)
+                         disk_root=disk_root, system_blob=system_blob)
     if program is not None:
         trust, disk = guest_init.fixtures(trust, program, probe, storage, boot_data, file_test)
         start = RAMDISK_ADDR - layout.physical
@@ -421,13 +425,17 @@ def main():
     storage.add_argument("--apfs", action="store_true", help="require a read-only APFS data mount")
     storage.add_argument("--apfs-file", action="store_true", help="verify an 8193-byte APFS file and EOF")
     storage.add_argument("--apfs-root", action="store_true", help="probe disk1s1 as root, stopping before PID 1")
+    storage.add_argument("--system-root", type=Path, metavar="DIR", help="probe the 21H461 disk and SystemVolume payload")
+    storage.add_argument("--system-media", type=Path, metavar="DIR", help="control with the same original disk alone")
     storage.add_argument("--apfs-direct", action="store_true", help="reproduce the direct userspace mount request")
     parser.add_argument("--docker", metavar="IMAGE", help="run QEMU in the specified container image")
     parser.add_argument("--diagnose", action="store_true", help="run only the positive guest with a longer prelink timeout, or continue native to panic")
     opts = parser.parse_args()
     opts.apfs = opts.apfs or opts.apfs_file
+    system_dir = opts.system_root or opts.system_media
+    opts.apfs_root = opts.apfs_root or system_dir is not None
     if opts.apfs_root and opts.ramdisk:
-        parser.error("--apfs-root excludes --ramdisk")
+        parser.error("disk root modes exclude --ramdisk")
     opts.storage = opts.storage or opts.apfs or opts.apfs_direct or opts.apfs_root
     if opts.storage:
         opts.prelink = True
@@ -449,7 +457,7 @@ def main():
     elif opts.ramdisk:
         steps, executable, symbols = ROOT_STEPS, "guest-init", guest_init.USER
     opts.kernel = opts.kernel or (KERNEL.parent.parent / "stallion-prelink/kernel.macho" if opts.prelink else KERNEL)
-    trust = program = probe = disk = reference = None
+    trust = program = probe = disk = reference = system_blob = profile = None
     try:
         data = opts.kernel.read_bytes()
         if opts.prelink:
@@ -459,7 +467,12 @@ def main():
         if opts.ramdisk:
             program = opts.kernel.with_name(executable).read_bytes()
             probe = secrets.token_bytes(guest_init.PROBE_SIZE)
-        if opts.storage:
+        if system_dir:
+            profile = "system-root" if opts.system_root else "system-media"
+            disk, sector, system_volume = system_root.inspect_disk(system_dir)
+            if opts.system_root:
+                system_blob = system_root.payload(system_dir)
+        elif opts.storage:
             disk = opts.kernel.with_name("files.img" if opts.apfs_file or opts.apfs_root else "data.img").resolve()
             if opts.apfs_file:
                 with disk.with_name("stallion.bin").open("rb") as f:
@@ -491,8 +504,11 @@ def main():
     print(f"Kernel SHA-256 {digest}")
     modes = ("diagnose",) if opts.diagnose else ("checkpoint", "wrong-id")
     for mode in modes:
-        filename = output_name(steps, mode, opts.apfs_file)
+        filename = output_name(steps, mode, opts.apfs_file, profile)
         report = {"mode": mode, "sha256": digest, "events": [], "passed": False}
+        if profile:
+            report.update(system_profile=profile, disk_sha256=system_root.RAW_SHA,
+                          system_blob_bytes=len(system_blob or b""), system_volume=system_volume)
         if opts.prelink:
             report["extensions"] = len(record["components"])
             report["trust_sha256"] = prelink_inputs.TRUST_SHA
@@ -505,7 +521,8 @@ def main():
             if opts.storage:
                 report["sector_sha256"] = sector
             ram, syms["entry"] = boot_image(data, mode == "wrong-id", trust, program, probe, storage=opts.storage,
-                                             boot_data=opts.apfs, file_test=opts.apfs_file, disk_root=opts.apfs_root)
+                                             boot_data=opts.apfs, file_test=opts.apfs_file,
+                                             disk_root=opts.apfs_root, system_blob=system_blob)
             if opts.ramdisk:
                 start = TRUST_ADDR - layout.physical
                 report["vm_trust_sha256"] = hashlib.sha256(ram[start:start + GUEST_TRUST_SIZE]).hexdigest()

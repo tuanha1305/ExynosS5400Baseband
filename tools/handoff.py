@@ -80,7 +80,8 @@ def volatile_nvram():
     return bytes(bank)
 
 
-def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=False, disk_root=False):
+def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=False, disk_root=False,
+            system_blob=None):
     """Caller must own the full range after any runtime reservations."""
     validate(layout, json.loads(stallion.MEMORY.read_text()))
     p, size, v = layout.physical, layout.size, layout.virtual
@@ -88,6 +89,8 @@ def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=Fals
         raise ValueError("boot data requires VirtIO storage")
     if disk_root and (not storage or ramdisk or boot_data or layout != PRELINK or not guest):
         raise ValueError("disk root requires only the prelinked QEMU storage guest")
+    if system_blob is not None and (not disk_root or len(system_blob) != 208):
+        raise ValueError("SystemVolume payload requires a disk root and 208 bytes")
     if storage and not (ramdisk or disk_root):
         raise ValueError("VirtIO storage requires the md0 test root")
     if ramdisk and (layout != PRELINK or not guest):
@@ -120,6 +123,9 @@ def prepare(layout, *, guest=False, ramdisk=False, storage=False, boot_data=Fals
 
         if storage:
             chosen_props[b"osenvironment"] = b"main\0" if disk_root else b"ramdisk\0"
+
+        if system_blob is not None:
+            chosen_props[b"system-volume-auth-blob"] = system_blob
 
     def encode(entry):
         return adt.encode(entry.props, [encode(child) for child in entry.children.values()])
