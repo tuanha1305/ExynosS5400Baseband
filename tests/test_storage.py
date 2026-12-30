@@ -31,6 +31,32 @@ class StorageTest(unittest.TestCase):
                     for prop in (b"#address-cells", b"#size-cells"):
                         self.assertEqual(node.props[prop], struct.pack("<I", 2))
 
+    def test_boot_data_is_explicit(self):
+        with self.assertRaisesRegex(ValueError, "VirtIO"):
+            handoff.prepare(handoff.PRELINK, guest=True, ramdisk=True, boot_data=True)
+        for boot in (True, False):
+            args, tree = handoff.prepare(handoff.PRELINK, guest=True, ramdisk=True, storage=True, boot_data=boot)
+            command = args[108:].split(b"\0", 1)[0].split()
+            self.assertEqual(b"stallion-data=1" in command, boot)
+            self.assertIn(b"rd=md0", command)
+            props = adt.parse(tree).children[b"chosen"].props
+            self.assertEqual(props[b"amfi-only-platform-code"], struct.pack("<I", 1))
+        for steps, before in ((xnu_virt.APFS_STEPS, True), (xnu_virt.DIRECT_STEPS, False)):
+            self.assertEqual(steps.index("mount return") < steps.index("_exec_mach_imgact"), before)
+            self.assertLess(steps.index("_mount"), steps.index("mount return"))
+            self.assertLess(steps.index("mount return"), steps.index("_statfs64"))
+
+    def test_boot_volume_requires_protected_mount(self):
+        log = "Stallion QEMU data mount errno 0\ndisk1s1 mount-complete volume Stallion"
+        def recorded(flags, text=log):
+            return guest_init.disk_evidence(text, {"volume": {"flags": flags}}, True, boot_data=True)["boot_data"]
+
+        self.assertTrue(recorded(0x1d))
+        for flag in (1, 4, 8, 16):
+            self.assertFalse(recorded(0x1d ^ flag))
+        for line in log.splitlines():
+            self.assertFalse(recorded(0x1d, line))
+
     def test_fixture_geometry(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "data.img"

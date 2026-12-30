@@ -3,6 +3,7 @@ CONFIG_XNU_ARM64_16K_PAGES=n
 CONFIG_XNU_ARMVIRT_PLATFORM=n
 CONFIG_XNU_NATIVE_AES=y
 CONFIG_XNU_NATIVE_VIRTIO_BLOCK=y
+CONFIG_XNU_EXTRA_CFLAGS="-Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding -DSTALLION_QEMU_DATA=1"
 CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
 CONFIG_XNU_NATIVE_UFS=n
 CONFIG_XNU_NATIVE_ADRENO=n

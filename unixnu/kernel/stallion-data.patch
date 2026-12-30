@@ -1,0 +1,88 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7109,6 +7109,70 @@
+ 	"/sbin/launchd",
+ };
+ 
++#if DEVELOPMENT && defined(STALLION_QEMU_DATA)
++/*
++ * Boot-owned volume for the isolated VirtIO fixture. Follow the UniXNU
++ * native_owner_data_prepare lifecycle. Use the normal mkdir and mount
++ * requests with the init process's own credentials and all MAC checks.
++ */
++static int
++stallion_mount_test_data(proc_t p, user_addr_t scratch)
++{
++	extern volatile uint32_t native_virtio_ready;
++	extern volatile uint64_t native_virtio_mmio_physical, native_virtio_sectors;
++	const char device[] = "/dev/disk1s1";
++	const char path[] = "/dev/stallion";
++	char root[16] = {};
++	int error, result = 0;
++	int flags = MNT_RDONLY | MNT_NODEV | MNT_NOSUID | MNT_NOEXEC;
++
++	if (!PE_parse_boot_argn("rd", root, sizeof(root)) || strcmp(root, "md0")) {
++		return ENODEV;
++	}
++	/* The APFS volume nub may appear after md0. Never wait indefinitely. */
++	for (int i = 0; ; i++) {
++		vnode_t vp = NULLVP;
++		error = vnode_lookup(device, 0, &vp, vfs_context_current());
++		if (!error) {
++			vnode_put(vp);
++			break;
++		}
++		if (error != ENOENT || i >= 100) {
++			return error;
++		}
++		struct timespec wait = { .tv_nsec = 10000000 };
++		(void) msleep(&result, NULL, PWAIT, "stallion-data", &wait);
++	}
++	if (!native_virtio_ready || native_virtio_mmio_physical != 0x0a000000 ||
++	    native_virtio_sectors != 262144) {
++		return ENODEV;
++	}
++
++	/* The 21H461 data mount ABI uses a 64-bit fspec and mount flags. */
++	uint8_t payload[0x150] = {};
++	user64_addr_t spec = scratch + 0x160;
++	uint64_t options = flags;
++	uint16_t mode = 1;
++	uint32_t owner = 99;
++	memcpy(payload, &spec, sizeof(spec));
++	memcpy(payload + 8, &options, sizeof(options));
++	memcpy(payload + 16, &mode, sizeof(mode));
++	memcpy(payload + 0x144, &owner, sizeof(owner));
++	memcpy(payload + 0x148, &owner, sizeof(owner));
++	struct mount_args req = { .type = scratch + 0x100, .path = scratch + 0x120,
++		.flags = flags, .data = scratch + 0x200 };
++	struct mkdir_args dir = { .path = req.path, .mode = 0755 };
++	if ((error = copyout("apfs", req.type, 5)) ||
++	    (error = copyout(path, req.path, sizeof(path))) ||
++	    (error = copyout(device, spec, sizeof(device))) ||
++	    (error = copyout(payload, req.data, sizeof(payload))) ||
++	    (error = mkdir(p, &dir, &result))) {
++		return error;
++	}
++	return mount(p, &req, &result);
++}
++#endif
++
+ /*
+  * load_init_program
+  *
+@@ -7150,6 +7214,14 @@
+ 	(void) mach_vm_allocate_kernel(map, &scratch_addr, map_page_size, VM_FLAGS_ANYWHERE, VM_KERN_MEMORY_NONE);
++#if DEVELOPMENT && defined(STALLION_QEMU_DATA)
++	int test_data = 0;
++	if (PE_parse_boot_argn("stallion-data", &test_data, sizeof(test_data)) && test_data == 1) {
++		int status = scratch_addr && map_page_size >= 4096 ?
++		    stallion_mount_test_data(p, (user_addr_t)scratch_addr) : ENOMEM;
++		printf("Stallion QEMU data mount errno %d\n", status);
++	}
++#endif
+ #if CONFIG_MEMORYSTATUS
+ 	(void) memorystatus_init_at_boot_snapshot();
+ #endif /* CONFIG_MEMORYSTATUS */
+ 
+ #if DEBUG || DEVELOPMENT

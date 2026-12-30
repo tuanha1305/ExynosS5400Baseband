@@ -54,6 +54,7 @@ _start:
 .globl _discovered
 _discovered:
     add sp, sp, #3, lsl #12
+#ifndef STALLION_BOOT_DATA
     adr x0, Lmountpoint
     mov x1, #0755
     mov x16, #136                 // mkdir()
@@ -81,6 +82,7 @@ _discovered:
     svc #0x80
     b.cs _failed
 
+#endif
     adr x0, Lmountpoint
     mov x1, sp
     mov x16, #345                 // statfs64()
@@ -114,10 +116,12 @@ Lpath:
 #ifdef STALLION_APFS
 Ldev:
     .asciz "/dev"
+#ifndef STALLION_BOOT_DATA
 Ltype:
     .asciz "apfs"
 Ldevice:
     .asciz "/dev/disk1s1"
+#endif
 Lmountpoint:
     .asciz "/dev/stallion"
 #endif

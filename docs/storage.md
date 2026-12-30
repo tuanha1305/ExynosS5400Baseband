@@ -1,6 +1,6 @@
 # Read-only APFS data disk on QEMU
 
-The Stallion storage profile boots the [mockfs guest](prelink.md#mount-a-test-root-and-run-pid-1) on `md0` and attaches an empty 128 MiB APFS container via VirtIO. XNU recognizes the container. The local PID 1 sees `disk0`, `disk1` and `disk1s1` through devfs. **Mounting the APFS data volume currently fails with EPERM.** The kernel reports a System Policy denial for `file-read-data` on `/dev/disk1s1`.
+The Stallion storage profile boots the [mockfs guest](prelink.md#mount-a-test-root-and-run-pid-1) on `md0` and attaches an empty 128 MiB APFS container via VirtIO. With `--apfs`, XNU mounts `/dev/disk1s1` on `/dev/stallion` read-only during boot. The local test program runs as PID 1, lists devfs and reads the mounted root directory. The mounted APFS volume is empty. The boot root remains mockfs.
 
 ## Reproduce
 
@@ -19,26 +19,30 @@ New-Item -ItemType Directory -Force $target | Out-Null
 $work = "/work/out/stallion/ipados-17.7.11-21H461/stallion_storage"
 docker cp "${name}:$work/kernel/." $target
 if ($LASTEXITCODE) { throw "Kernel copy failed" }
-foreach ($file in "apfs-init","data.img") {
+foreach ($file in "apfs-init","volume-init","data.img") {
     docker cp "${name}:/work/port/build/guest-init/$file" "$target/$file"
     if ($LASTEXITCODE) { throw "Copy failed for $file" }
 }
-python tools/xnu_virt.py --docker s5400-qemu:local --storage
+python tools/xnu_virt.py --docker s5400-qemu:local --apfs
 ```
 
 The [image builder](../unixnu/linux/apfs.sh) fetches [apfsprogs b9c4cb4](https://github.com/linux-apfs/apfsprogs/tree/b9c4cb404f88ffab6c4f260bbab29a8fb4784907), builds `mkapfs` and `apfsck`, and formats a fresh regular file with the label `Stallion`. The older Ubuntu 24.04 package produced a checkpoint map whose order XNU rejected even though its own checker passed. Each fresh image has new identifiers. Docker binds the file read-only and QEMU exposes a read-only raw drive. No host disk, USB passthrough or network is available to the guest.
 
-## Two separate results
+## Boot mount and controls
 
 - `--storage` stops at the entry to the mount syscall. The host requires live storage class metadata, VirtIO readiness, capacity of 262144 sectors, multiple reads, no read failures, a first-sector SHA-256 matching the image and an APFS stable checkpoint in the log. The test process uses `getdirentries64` on `/dev`. The runner reads its directory records at EL0 and checks all three block device names. Three runs each recorded 30 reads. The wrong-board run must still return `S5400_BOARD_MISMATCH`.
-- `--apfs` continues to the mount return. Run this separately when investigating the permission failure. It exits nonzero on the current profile. Success would require a zero return, a read-only APFS volume at `/dev/stallion` from `/dev/disk1s1` with matching `statfs64` metadata, and a directory read. These last checks have only been tested with synthetic records. The random file read on `md0` remains a separate check.
+- `--apfs` selects the [boot mount](../unixnu/kernel/stallion-data.patch) and the pinned `volume-init` program. The storage kernel waits for the fixed device with bounded retries, creates the mount point and uses XNU's normal mount request during init setup. It checks the RAM root, VirtIO bus address and capacity. The request uses the current process credentials and requires read-only, no-exec, no-suid and no-device flags. The runner requires a successful mount return before exec, followed by `statfs64` and a directory read from EL0. Three runs on a fresh image each showed 54 reads without errors, 32768 blocks of 4096 bytes, and the entries `.` and `..`. The image hash stayed unchanged.
+- `--apfs-direct` keeps the original request as a separate control. The `apfs-init` process attempts to mount the block device after exec. System Policy still denies `file-read-data` with `EPERM`. This diagnostic exits nonzero and writes a separate failure report. It is never used as a fallback.
 
 ```powershell
-python tools/xnu_virt.py --docker s5400-qemu:local --apfs
-Get-Content build/xnu-virt/apfs-checkpoint.log -Tail 10
+Get-Content build/xnu-virt/apfs-checkpoint.json -Raw | ConvertFrom-Json | Select-Object passed,mount_errno,volume
+python tools/xnu_virt.py --docker s5400-qemu:local --storage
+# Expected denial
+python tools/xnu_virt.py --docker s5400-qemu:local --apfs-direct
+Get-Content build/xnu-virt/direct-checkpoint.log -Tail 10
 ```
 
-The runner saves separate `storage-checkpoint` and `apfs-checkpoint` JSON and log files under `build/xnu-virt`. The latter records `mount_errno = 1` and `passed = false`. The name `launchd(1)` in the denial refers to our [static test executable](../boot/guest-init.S) at that path. The VM explicitly trusts only its pinned test executable in addition to the two original trust modules. The profile keeps the existing Image4, AMFI and sandbox policies. A permitted mount requires an authorized execution context with access to the volume.
+The boot mount follows the lifecycle of UniXNU's [data volume initialization](https://github.com/UniXNU/UniXNU/blob/8d507acef18c003e276199af3a72edecf27fa881/patches/xnu/offline-owner-systemos-mount.patch). Only the storage development kernel compiles this code, and only `--apfs` sets `stallion-data=1`. The [static test program](../boot/guest-init.S) for this mode only inspects the mounted directory. It has no raw disk operation. Each VM trusts the pinned build of its own test program in addition to the two original trust modules. The runner requires the Image4, AMFI and sandbox policy logs. The 32-byte file read still occurs on mockfs. Reading file contents from APFS remains untested.
 
 ## Scope of the bindings
 

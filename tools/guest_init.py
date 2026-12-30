@@ -16,15 +16,25 @@ USER = {"_start": 0x100003f94, "_done": 0x100003fec, "_failed": 0x100003ff0}
 APFS_SHA = "9b6e51ef7ac823f23e1ec50eb40448b0763c23935cdf68598c3b683eaf392738"
 APFS_CDHASH = bytes.fromhex("cfeea0a923263d2f9c9ea81cbb5c7d71fc9f5d3b")
 APFS_USER = {"_start": 0x100003e5c, "_discovered": 0x100003f08, "_done": 0x100003fc8, "_failed": 0x100003fcc}
+VOLUME_SHA = "2a978e9308b8f6eb6fc9573821e9cd894d39d472c89bde305042cf24c8519db3"
+VOLUME_CDHASH = bytes.fromhex("28b528a42ab2eb04b029aee84ff762c5ba213c62")
+VOLUME_USER = {"_start": 0x100003ecc, "_discovered": 0x100003f78, "_done": 0x100003fd8, "_failed": 0x100003fdc}
 PROBE_SIZE = 32
 
 
-def fixtures(trust, program, probe, storage=False):
+def fixtures(trust, program, probe, storage=False, boot_data=False):
     """Keep both original modules intact. Only the VM gets a third test module."""
     if hashlib.sha256(trust).hexdigest() != prelink_inputs.TRUST_SHA:
         raise ValueError("wrong 21H461 trust bundle")
-    cdhash = APFS_CDHASH if storage else CDHASH
-    if hashlib.sha256(program).hexdigest() != (APFS_SHA if storage else INIT_SHA):
+    if boot_data and not storage:
+        raise ValueError("volume-init requires storage")
+    if boot_data:
+        expected, cdhash = VOLUME_SHA, VOLUME_CDHASH
+    elif storage:
+        expected, cdhash = APFS_SHA, APFS_CDHASH
+    else:
+        expected, cdhash = INIT_SHA, CDHASH
+    if hashlib.sha256(program).hexdigest() != expected:
         raise ValueError("expected the pinned guest-init build")
     if probe is None or len(probe) != PROBE_SIZE:
         raise ValueError("wrong readback length")
@@ -83,11 +93,12 @@ def volume(page, count):
         raise ValueError("invalid directory byte count")
     names = entries(page[3072:3072 + count])
     return {"type": string(72, 16), "path": string(88, 1024), "source": string(1112, 1024),
-            "readonly": bool(page[64] & 1), "block_size": struct.unpack_from("<I", page)[0],
+            "readonly": bool(page[64] & 1), "flags": struct.unpack_from("<I", page, 64)[0],
+            "block_size": struct.unpack_from("<I", page)[0],
             "blocks": struct.unpack_from("<Q", page, 8)[0], "entries": names}
 
 
-def disk_evidence(log, report, require_mount):
+def disk_evidence(log, report, require_mount, *, boot_data=False):
     state = report.get("storage", {})
     checks = {
         "storage_abi": state.get("class_layout") is True,
@@ -102,12 +113,18 @@ def disk_evidence(log, report, require_mount):
                            and "Container corruption detected" not in log),
         "devfs": {"disk0", "disk1", "disk1s1"} <= set(report.get("devices", [])),
     }
-    if require_mount:
+    if require_mount or boot_data:
         fs = report.get("volume", {})
         checks["apfs_mount"] = (report.get("mount_errno") == 0 and fs.get("type") == "apfs"
-                                and fs.get("readonly") is True and fs.get("path") == "/dev/stallion"
+                                and fs.get("readonly") is True and fs.get("flags", 0) & 1 == 1
+                                and fs.get("path") == "/dev/stallion"
                                 and fs.get("source") == "/dev/disk1s1" and fs.get("block_size") == 4096
-                                and fs.get("blocks", 0) > 0 and {".", ".."} <= set(fs.get("entries", [])))
+                                and fs.get("blocks") == 32768 and {".", ".."} <= set(fs.get("entries", [])))
+        if boot_data:
+            # sys/mount.h: RDONLY | NOEXEC | NOSUID | NODEV
+            checks["boot_data"] = (fs.get("flags", 0) & 0x1d == 0x1d
+                                   and "Stallion QEMU data mount errno 0" in log
+                                   and "disk1s1 mount-complete volume Stallion" in log)
     return checks
 
 
