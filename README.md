@@ -11,6 +11,8 @@ Experimental Samsung Exynos 5400 support for UniXNU on the Google Pixel 10a and 
 
 Only these MP profiles are accepted. [Board evidence and reproduction](docs/boards.md) describes the selected kernel artifacts, CPIF memory layout, PCIe interrupts, GPIOs and SysMMU. Stock firmware and other hardware revisions require independent checks.
 
+Read [the first hardware boot review](FIRST_BOOT.md) before considering a device test. Physical boot is blocked. All generated images are for host inspection or QEMU.
+
 ## Build and test
 
 Use Python 3.10 or newer with GCC and G++ for host checks. Use Clang with the Apple ARM target and llvm-ar for the freestanding archives. The scripts honor CC, CXX and AR.

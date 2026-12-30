@@ -1,0 +1,65 @@
+# Pixel 10a first hardware boot review
+
+**Decision — STOP before hardware boot.** No image in this repository has been approved for the phone. The completed VM tests establish the EFI-to-XNU path on QEMU virt. The phone still needs a verified entry mechanism, an observable diagnostic and a bootloader-provided memory map. Keep the Pixel running normal Android.
+
+## Evidence by environment
+
+| Environment | Confirmed | Remaining boundary |
+| --- | --- | --- |
+| Prior Android observation | Stallion MP1.0, Tensor G4, 8 GiB, CP3A.261005.005, DTBO index 8, bootloader stallion-17.0-15819938 | No authorized Stallion was visible to ADB during this review. Current build, lock state and slot are unknown. |
+| [Offline Google ZIP](docs/unixnu.md#inspect-android-17-boot-partitions) | Whole-file SHA-256 matched. Four merged DTBs matched the MP overlay 0x61306 revision 0x10000 and panel profile. Header, bounds, LZ4 and AVB structure checked. | Signature acceptance and actual load addresses remain untested. |
+| [QEMU EFI](docs/efi-xnu.md) | Native XNU passed 20 checkpoints. Prelinked XNU reached root discovery. The md0 guest reached 37 checkpoints, including an EL0 PID 1 that read a fresh 32-byte test file. | The runtime used virtual GICv3, timer and ramfb devices. It did not boot Android hardware or production Apple userspace. |
+| [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
+| [ARM64 entry](docs/entry.md) | 28 QEMU cases. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. Only a private stack is used. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
+
+The physical modem, PCIe link, DMA, radio and storage are outside the entry diagnostic. The EFI and Android samples are separate. The Android v4 file contains a DTB reader only. It cannot launch EFI or XNU.
+
+## What blocks a first attempt
+
+1. **Transport and trust.** The [AOSP fastboot protocol](https://android.googlesource.com/platform/system/core/+/main/fastboot/README.md) describes a RAM boot command. This does not establish support on Stallion bootloader 17.0-15819938. The [Android device state rules](https://source.android.com/docs/security/features/verifiedboot/device-state) require a trusted signature when locked. The offline sample has no GKI signature, AVB footer or PE stub. Never use it as a transport test. A lock-state change can erase user data under the [Android unlock flow](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking) and is outside this review.
+2. **Memory ownership.** Stock DTBs show only the low 2 GiB bank. Earlier Android observations imply 8 GiB in four banks, with holes. The live extents of ABL, pKVM guest firmware, secure DRAM and secure page tables are unknown. Dynamic pool placement, the bootloader's image and DTB placement, initrd and the active framebuffer must be accounted for before assigning the firmware, stack, heap or XNU memory. No address from QEMU or Komodo is a substitute.
+3. **Observation.** The [Komodo board](https://github.com/Trijal08/UniXNU-komodo/blob/70c3ed2402575c5049cd354e51b803b848b5f9f4/board.toml) uses a [caimito platform description](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Platforms/Google/caimitoPkg/caimito.dsc) with a different RAM assumption and display geometry. Matching the Stallion 1080 x 2424 panel, Exynos UART, GICv3 and 24.576 MHz timer descriptions alone does not confirm early access. Establish an authorized debug capture or verified bootloader display handoff first. An unchanging logo, black screen, USB disconnect or watchdog reset is inconclusive.
+4. **Recovery.** Confirm a current backup, supported recovery path and matching official software before any future test. No restore or hardware reset was exercised here.
+
+## Next permitted observation
+
+With the owner present and Android already running, connect an authorized ADB cable. The following commands run on the host. Use a single authorized device or a locally selected ANDROID_SERIAL. Do not publish its serial, raw device tree or private logs.
+
+```sh
+python tools/phone_review.py --device
+python tools/ram.py
+```
+
+The first check reads selected properties and eight targeted memory descriptors. It stops on a changed build, bootloader or overlay. A null range means unreadable or unavailable. The second cross-checks bank topology and no-map names. Neither operation goes into bootloader mode. Do not infer permission to allocate memory from a readable descriptor. A changed build requires a new matching [Google release](https://developers.google.com/android/images#stallion) and a new offline review.
+
+Stop after reporting the observations. Any change of device state requires a new explicit owner decision. If a later review needs bootloader evidence, specify exactly which read-only observations are needed and request permission before leaving Android. There is no automated boot, flash or unlock step.
+
+## Acceptance and recovery for a future approved run
+
+- Confirm model, exact firmware and slot, authorization, verified image provenance, supported temporary transport, image load ranges, observable output and an agreed stop condition. Review the actual candidate digest again. Keep device drivers and DMA disabled during first entry.
+- For the first diagnostic, require an independently observed entry marker and a coherent Stallion DTB report. An EFI milestone additionally requires verified memory ownership and a successful handoff. XNU success requires a distinct kernel checkpoint such as `arm_init`. Never infer these from a host screenshot.
+- Stop on any mismatch, unexpected prompt, missing output or exception. Do not retry automatically or change partitions, slots or verification settings. A diagnostic can park indefinitely. Preserve the visible state and report it to the owner.
+- If a separately authorized future attempt leaves the phone frozen with the display on, [Google's frozen Pixel instructions](https://support.google.com/pixelphone/answer/6377386?hl=en) describe a power-button restart. That would require separate owner approval here. A RAM-only test must leave stock storage intact. Check that normal Android starts on the recorded slot and matches the prior build before calling recovery successful.
+- If Android cannot start, stop and consult Google support. [Google's full OTA recovery packages](https://developers.google.com/android/ota#stallion) provide a stock recovery option for compatible devices. Verify the exact supported build and update restrictions first. An OTA writes software and requires separate authorization. Factory reset, a downgrade and a factory-image flash are outside this plan.
+
+## Local artifacts and SHA-256
+
+Paths are relative to the checkout. These values describe the reviewed local build. Recheck the digest after every rebuild. The generated files, firmware, kernels and logs stay outside Git.
+
+| Local path | SHA-256 |
+| --- | --- |
+| `build/first-entry/entry.Image` | `d6fa9cf9701af8185684bbd736b8e970965d30fdf660e2bfe8dc8591aeaf5f70` |
+| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `a9e000b01045e6e34afd0f991c176e6a7969978592b3be2317d710c1e4a7f5b5` |
+| `build/uefi/StallionReview.efi` | `913378f509c1e94ba01708bdca62bde04a6b8612325c021e0de346cd4cbab105` |
+| `build/uefi/STALLION_REVIEW.Fv` | `9a5b0047ae75c43512b30d5ecc80ce5bb2b727aef3d69df61158b52dcfbd8f26` |
+| `build/bootshim/xnu.Image` | `3b5cde846c70f9432d7daead1c08b3e089053d597eebd33bc39a3a5879ab321c` |
+| `build/bootshim/xnu.dtb` | `5ca294348517eb0af898508ded634c187b1af7f8dc0a8104fdc40f2b4cb31de0` |
+| `build/bootshim/XnuLoader.efi` | `672b948ce130a02b1008d01d15ee75271fa7c92dbc98e4540f99511976316549` |
+| `build/unixnu/stallion-native/kernel.macho` | `1e6b70803c56551df05d864346a0252cc3b7d7b1e33e51044e74415f3c66f4ac` |
+| `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
+
+## Test record
+
+The host ran 108 Python tests, C and C++ checks, ARM64 and ARM64e link checks, the SecureDT reader and the standalone interrupt diagnostic. Clean Linux build directories were used for the Mu firmware and review volume. The runs reused the existing local XNU kernel builds. The seven previous bootshim modes passed 153 cases. The EFI XNU path passed three positive profiles and three wrong-board controls including stale map retries. Twelve malformed inputs stopped before exit. The Android entry tests and the generic EFI host tests were separate.
+
+The independent storage profiles still mount APFS read-only as data, verify the 8193-byte file and read SystemVersion.plist from the 21H461 restore volume. The direct userspace mount remains denied. Root authentication still returns EAUTH (80) on the available APFS root probes. See [storage results](docs/storage.md) and [system root limits](docs/system-root.md). An accepted installed snapshot and corresponding authentication material remain unverified. No authentication policy was changed.
