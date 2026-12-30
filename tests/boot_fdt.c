@@ -17,6 +17,9 @@ int main(void)
            result.memory[0].size == 0x80000000 && !result.framebuffer.size);
     for (unsigned i = 0; i < BOOT_RESERVED_COUNT; ++i)
         assert(!result.reserved[i].size);
+    assert(boot_fdt_reserved(blob, 0xea400000, 0xea401000)); // CP
+    assert(boot_fdt_reserved(blob, 0xf6200000, 0xf6201000)); // CP MSI
+    assert(!boot_fdt_reserved(blob, 0x80000000, 0x80001000));
     assert(read_boot_fdt(blob, fdt_totalsize(blob) - 1, &result) < 0);
     assert(read_boot_fdt(blob + 1, n - 1, &result) < 0);
     puts("Pinned Stallion MP: one low bank, no bootloader display metadata");

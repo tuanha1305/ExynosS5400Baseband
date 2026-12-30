@@ -5,6 +5,11 @@ import os
 from pathlib import Path
 import subprocess
 
+if __package__:
+    from . import mu_sec
+else:
+    import mu_sec
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build/bootshim"
 MU_SHIM = "8ec7c54b5ab61423e3d41c17df3e2cba807e11fda5ca0955390bc79854bad067"
@@ -53,17 +58,40 @@ def build(mu, core):
     fdt = lib / "BaseFdtLib"
     dtc = fdt / "libfdt/libfdt"
     target = [CC, "--target=aarch64-none-elf", "-I", inc, "-I", inc / "AArch64"]
+    stack = ["-D_PCD_VALUE_PcdCPUCoresStackBase=0x43000000",
+             "-D_PCD_VALUE_PcdCPUCorePrimaryStackSize=0x10000"]
     asm = [*target, "-imacros", "Base.h", "-imacros", "Library/PcdLib.h",
-           "-imacros", "Library/ArmLib.h", "-DASM_FUNCTION_REMOVE_IF_UNREFERENCED=",
-           "-D_PCD_VALUE_PcdCPUCoresStackBase=0x43000000",
-           "-D_PCD_VALUE_PcdCPUCorePrimaryStackSize=0x10000"]
+           "-imacros", "Library/ArmLib.h", "-DASM_FUNCTION_REMOVE_IF_UNREFERENCED=", *stack]
     c = [*target, "-ffreestanding", "-fshort-wchar", "-Os", "-ffunction-sections",
          "-mgeneral-regs-only", "-I", fdt, "-I", dtc, "-I", ROOT / "boot/uefi"]
+    pkg = sec.parent.parent
+    mem = pkg / "Library/MemoryInitPeiLib/MemoryInitPei.c"
+    (OUT / "Sec.c").write_text(mu_sec.sec_source(checked(sec.parent / "Sec.c", mu_sec.SEC_SHA)))
+    (OUT / "MemoryInitPei.c").write_text(mu_sec.memory_source(checked(mem, mu_sec.MEMORY_SHA)))
+    c += [*stack, "-include", "PiPei.h", "-DMDEPKG_NDEBUG", "-I", sec.parent, "-I", pkg / "Include",
+          "-DSTALLION_DTB_START=0x40000000", "-DSTALLION_DTB_END=0x60000000",
+          "-D_PCD_VALUE_PcdFdBaseAddress=0x42000000", "-D_PCD_VALUE_PcdFdSize=0x100000",
+          "-D_PCD_VALUE_PcdSystemMemoryBase=0x40000000", "-D_PCD_GET_MODE_8_PcdPrePiCpuIoSize=16",
+          "-D_PCD_GET_MODE_BOOL_PcdPrePiProduceMemoryTypeInformationHob=0"]
+    for package in ("EmbeddedPkg", "ArmPlatformPkg", "MdeModulePkg", "UefiCpuPkg"):
+        c += ["-I", core / package / "Include"]
+    for pool in ("ACPIReclaimMemory", "ACPIMemoryNVS", "ReservedMemoryType",
+                 "RuntimeServicesData", "RuntimeServicesCode"):
+        c.append("-D_PCD_GET_MODE_32_PcdMemoryTypeEfi" + pool + "=0")
+    # Also compile the integration as ARM64 COFF without the QEMU stop hook.
+    # These objects use test PCDs and are never packaged as firmware.
+    coff = [CC, "--target=aarch64-pc-windows-msvc", *c[2:]]
+    for src in (OUT / "Sec.c", OUT / "MemoryInitPei.c", ROOT / "boot/uefi/boot_fdt.c",
+                ROOT / "boot/uefi/sec_fdt.c"):
+        run(*coff, "-c", src, "-o", src.stem + ".obj")
     objects = []
     for src in (sec / "Helper.S", platform / "PlatformHelper.S", arm / "ArmLibSupport.S",
                 arm / "AArch64Support.S", fdt / "LibFdtWrapper.c",
                 dtc / "fdt.c", dtc / "fdt_check.c", dtc / "fdt_ro.c",
-                ROOT / "boot/uefi/boot_fdt.c", ROOT / "tests/bootshim.c"):
+                ROOT / "boot/uefi/boot_fdt.c", ROOT / "boot/uefi/sec_fdt.c",
+                core / "EmbeddedPkg/Library/PrePiHobLib/Hob.c",
+                core / "ArmPlatformPkg/Library/PrePiHobListPointerLib/PrePiHobListPointer.c",
+                pkg / "Library/MemoryMapHelperLib/MemoryMapHelper.c", OUT / "MemoryInitPei.c"):
         flags = asm if src.suffix == ".S" else c
         if ROOT / "tests" in src.parents or ROOT / "boot" in src.parents:
             flags = [*flags, "-Wall", "-Wextra", "-Werror"]
@@ -87,7 +115,14 @@ SECTIONS {
 """, encoding="ascii")
     for name, src in (("control", entry), ("capture", updated)):
         run(*asm, "-c", src, "-o", name + ".o")
-        run(LD, "--gc-sections", "-T", "virt.ld", name + ".o", *objects, "-o", name + ".elf")
+        flags = ["-DSTALLION_CONTROL"] if name == "control" else []
+        run(*c, *flags, "-Wall", "-Wextra", "-Werror", "-c", ROOT / "tests/bootshim.c", "-o", "vm.o")
+        extra = []
+        if name == "capture":
+            run(*c, "-DSTALLION_QEMU", "-c", "Sec.c", "-o", "Sec.o")
+            extra.append("Sec.o")
+        run(LD, "--gc-sections", "-T", "virt.ld", name + ".o", "vm.o", *extra,
+            *objects, "-o", name + ".elf")
         run(COPY, "-O", "binary", name + ".elf", name + ".bin")
         data = (OUT / (name + ".bin")).read_bytes()
         data += bytes(-len(data) % 16)
@@ -114,6 +149,9 @@ def exercise(name, image, dtb, expected, el2=False):
         output = exc.stdout or b""
     lines = output.decode("ascii", "replace").splitlines()
     expected = ["EL2" if el2 else "EL1", *expected]
+    if expected[-1] == "FDT HOB captured":
+        expected.insert(0, "PEIM resource and translation table OK")
+        expected.insert(2, "PEIM rejected out-of-bank heap")
     if lines != expected:
         raise ValueError(f"{name}: unexpected serial output {lines!r}")
     print(f"{name}: {lines[-1]}")
@@ -150,14 +188,20 @@ def main():
     for name, text in (("panel", template), ("disabled", template.replace('"okay"', '"disabled"')),
                        ("short", template.replace("0x00b00000", "0x1000")),
                        ("pitch", template.replace("<4352>", "<1080>")),
-                       ("missing", template.replace(" no-map;", ""))):
+                       ("missing", template.replace(" no-map;", "")),
+                       ("heap-fb", template.replace("55000000", "44000000")),
+                       ("heap-nomap", template.replace("0x53000000", "0x440ff000")),
+                       ("heap-other", template.replace("ranges;", """ranges;
+                            other@43fff000 { reg = <0 0x43fff000 0x2000>; };""")),
+                       ("heap-header", template.replace("/dts-v1/;", """/dts-v1/;
+                            /memreserve/ 0x44000000 0x1000;"""))):
         (OUT / (name + ".dts")).write_text(text)
         run("dtc", "-q", "-I", "dts", "-O", "dtb", "-o", name + ".dtb", name + ".dts")
     memory = ["ram 40000000+20000000"]
     reservations = ["abl 51000000+1000", "pkvm 52000000+2000", "sec_dram 53000000+3000",
                     "sec_pt 54000000+4000"]
-    display = ["fb 55000000+b00000", "x8r8g8b8 width=438 height=978 stride=1100", "FDT captured"]
-    absent = ["no simple-framebuffer", "FDT captured"]
+    display = ["fb 55000000+b00000", "x8r8g8b8 width=438 height=978 stride=1100", "FDT HOB captured"]
+    absent = ["no simple-framebuffer", "FDT HOB captured"]
     exercise("original SEC", "control", "panel.dtb", ["CONTROL: x0 is SecEntry"])
     exercise("QEMU default tree", "capture", None, memory + absent)
     exercise("EL1", "capture", "panel.dtb", memory + reservations + display)
@@ -165,6 +209,8 @@ def main():
     exercise("disabled display", "capture", "disabled.dtb", memory + reservations + absent)
     for name in ("short", "pitch", "missing"):
         exercise(name, "capture", name + ".dtb", ["FDT rejected"])
+    for name in ("heap-fb", "heap-nomap", "heap-other", "heap-header"):
+        exercise(name, "capture", name + ".dtb", ["heap rejected"])
 
 
 if __name__ == "__main__":

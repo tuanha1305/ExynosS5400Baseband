@@ -76,6 +76,37 @@ static int read_reserved(const void *dt, struct boot_fdt *out)
     return node == -FDT_ERR_NOTFOUND ? 0 : -1;
 }
 
+int boot_fdt_reserved(const void *dt, uint64_t start, uint64_t end)
+{
+    int count = fdt_num_mem_rsv(dt);
+    if (count < 0 || start >= end)
+        return 1;
+    for (int i = 0; i < count; ++i) {
+        uint64_t a, n;
+        if (fdt_get_mem_rsv(dt, i, &a, &n) || n > ~(uint64_t)0 - a ||
+            (a < end && start < a + n))
+            return 1;
+    }
+    int parent = fdt_path_offset(dt, "/reserved-memory");
+    if (parent < 0)
+        return parent != -FDT_ERR_NOTFOUND;
+    int node;
+    fdt_for_each_subnode(node, dt, parent) {
+        // Preserve fixed exclusions even on disabled nodes, as in stallion.py.
+        // A pool with only a size has no fixed address in this tree.
+        if (!fdt_getprop(dt, node, "reg", NULL) && fdt_getprop(dt, node, "size", NULL))
+            continue;
+        struct boot_range r[8];
+        int n = ranges(dt, parent, node, r, sizeof(r) / sizeof(r[0]));
+        if (n < 1)
+            return 1;
+        for (int i = 0; i < n; ++i)
+            if (r[i].base < end && start < r[i].base + r[i].size)
+                return 1;
+    }
+    return node != -FDT_ERR_NOTFOUND;
+}
+
 static int read_display(const void *dt, struct boot_fdt *out)
 {
     int chosen = fdt_path_offset(dt, "/chosen");

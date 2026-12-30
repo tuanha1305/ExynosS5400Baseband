@@ -46,13 +46,23 @@ All 47 reservation names from the pinned MP tree were visible. Four additional n
 
 The [Linux AArch64 boot protocol](https://docs.kernel.org/arch/arm64/booting.html) passes the DTB physical address in `x0`. The pinned [Mu BootShim](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/BootShim/BootShim.S) leaves that register alone while copying the payload. The [SEC assembly](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Silicium/SiliciumPkg/Sec/AArch64/ModuleEntryPoint.S) reuses it for exception level selection, stack setup and finally the address of `SecEntry`. Upstream C takes no argument.
 
-[The test builder](../tools/bootshim.py) validates the two source digests and generates a modified assembly copy under `build/bootshim`. It saves the incoming pointer in `x19` before the first call, restores it to `x0` and calls C through `x16`. Both test images use the original BootShim, S5P9875 assembly hook, SEC exception setup and Mu ArmLib helpers. A flat diagnostic payload replaces the firmware volume. A [QEMU-only C entry](../tests/bootshim.c) checks the pointer against guest RAM and prints selected fields in hexadecimal. These images are only for QEMU virt.
+[The test builder](../tools/bootshim.py) checks the pinned BootShim, entry assembly, SEC and memory PEIM sources and stages modified copies under `build/bootshim`. It saves the incoming pointer in `x19` before the first call, restores it to `x0` and calls C through `x16`. Both test images use the original BootShim, S5P9875 assembly hook, SEC exception setup and Mu ArmLib helpers. A flat diagnostic payload replaces the firmware volume. The control build uses a minimal C entry. The capture build runs the modified [Mu SEC](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Silicium/SiliciumPkg/Sec/Sec.c) and [MemoryPeim](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Silicium/SiliciumPkg/Library/MemoryInitPeiLib/MemoryInitPei.c). Both images are only for QEMU virt.
+
+The [SEC changes](../tools/mu_sec.py) pass the DTB address from `SecEntry` through `SecMain` to `InitializeMemory`. The S5P9875 platform hook writes to the display controller and the debug banner can clear the framebuffer. The diagnostic returns before both calls.
+
+1. Before `HobConstructor` writes to the DXE heap, [the handoff code](../boot/uefi/sec_fdt.c) checks the DTB against a separately supplied guest RAM window. It requires the page-aligned heap to fit inside one memory range and exclude the DTB, firmware, stack, framebuffer, fixed reservations and FDT reservation table. Size-only pools have no fixed placement to check.
+2. Mu Basecore constructs the handoff block (HOB) list. SEC copies a 256-byte snapshot into a private GUID HOB. The snapshot contains no pointers into the original tree.
+3. `MemoryPeim` retrieves the HOB, checks its size and validates the heap again before building its resource descriptors. The [VM harness](../tests/bootshim.c) checks the resource HOB and the mapping requested from `ArmConfigureMmu`. A second invocation with a heap outside guest RAM must fail.
+
+The builder also compiles ARM64 COFF objects for both modified modules and the two readers without the VM stop hook. Those objects use test configuration values. They are compile checks only.
 
 On Linux, start with the two pinned source checkouts above. Add Clang, LLD, llvm-objcopy, QEMU AArch64 and the device tree compiler. Set `CLANG`, `LLD` and `OBJCOPY` if they have versioned names.
 
 ```sh
 git -C .work/mu-stallion sparse-checkout add BootShim Silicon/Silicium/SiliciumPkg/Sec Silicon/Samsung/S5P9875Pkg/Library/PlatformSecLib
+git -C .work/mu-stallion sparse-checkout add Silicon/Silicium/SiliciumPkg/Library/MemoryInitPeiLib Silicon/Silicium/SiliciumPkg/Library/MemoryMapHelperLib
 git -C .work/mu-core sparse-checkout add MdePkg/Library/ArmLib MdePkg/Library/BaseFdtLib
+git -C .work/mu-core sparse-checkout add EmbeddedPkg/Include EmbeddedPkg/Library/PrePiHobLib ArmPlatformPkg/Include ArmPlatformPkg/Library/PrePiHobListPointerLib UefiCpuPkg/Include
 git -C .work/mu-core submodule update --init --depth 1 MdePkg/Library/BaseFdtLib/libfdt
 python3 tools/bootshim.py --mu .work/mu-stallion --edk2 .work/mu-core
 ```
@@ -61,15 +71,16 @@ Add `--inputs .work` with the [pinned Stallion inputs](boards.md#reproduce) and 
 
 | QEMU case | Observed C input or result |
 | --- | --- |
-| Unmodified SEC | `x0` equals the C entry address |
+| Unmodified SEC assembly | `x0` equals the C entry address |
 | Generated SEC with the default virt DTB | 512 MiB guest RAM, no simple framebuffer |
-| Synthetic panel at EL1 and EL2 | Four named exclusions, 1080 ? 2424, 4352-byte pitch |
+| Synthetic panel at EL1 and EL2 | Four named exclusions, 1080 x 2424, 4352-byte pitch |
 | Disabled framebuffer | No active framebuffer |
 | Short allocation, short 32-bit pitch or missing `no-map` on a selected reservation | Rejected |
+| DXE heap overlaps the framebuffer, a named exclusion, another fixed reservation or an FDT header reservation | All four cases rejected before HOB construction |
 
 The [reader](../boot/uefi/boot_fdt.c) uses libfdt to capture up to eight memory tuples, the four named exclusions above and an optional [simple framebuffer](https://github.com/torvalds/linux/blob/v6.1/Documentation/devicetree/bindings/display/simple-framebuffer.yaml) under `/chosen`. It records observations only. It neither constructs an allocation map nor assumes that the Pixel bootloader supplies a display node. Missing ranges have zero size.
 
-The test ends before the real `Sec.c`, memory initialization, DXE and GOP. Physical integration still requires a verified DTB window that survives firmware relocation and stack clearing, a check of the actual firmware entry path, and a handoff to the platform memory code before any display access. A matching stock archive alone cannot establish the runtime changes made by the bootloader.
+The VM supplies a single synthetic 1 MiB DXE heap at `0x44000000`. It substitutes the board memory map, exception vector, cache range invalidation and MMU setup. It never enables address translation or runs DXE or GOP. Physical integration still needs a verified DTB window that survives firmware relocation and stack clearing, a complete Stallion memory map, confirmation of the display reservation and a platform firmware build. A matching stock archive alone cannot establish runtime changes made by the bootloader.
 
 ## Exercise the VM
 

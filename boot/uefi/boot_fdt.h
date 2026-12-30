@@ -18,5 +18,7 @@ struct boot_fdt {
     char format[24];
 };
 
+// After read_boot_fdt succeeds, reject overlap or unresolvable static exclusions.
+int boot_fdt_reserved(const void *blob, uint64_t start, uint64_t end);
 // The caller must supply an accessible window. Discard the result on error.
 int read_boot_fdt(const void *blob, size_t available, struct boot_fdt *out);
