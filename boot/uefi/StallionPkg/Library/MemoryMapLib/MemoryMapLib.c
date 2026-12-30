@@ -46,7 +46,12 @@ _Static_assert(DXE_BASE > FD_BASE && DXE_BASE + DXE_SIZE <= FD_BASE + FD_SIZE &&
 // Use the actual XP enum: the Silicium WRITE_BACK_XN alias expands to plain WB.
 static EFI_MEMORY_REGION_DESCRIPTOR regions[] = {
 #ifdef STALLION_QEMU_PLATFORM
+#ifdef STALLION_QEMU_XNU
+    {"GICv3 Distributor", 0x08000000, 0x10000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
+    {"GICv3 Redistributor", 0x080a0000, 0x20000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
+#else
     {"GICv2", 0x08000000, 0x20000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
+#endif
 #endif
     {"UART", UART_BASE, EFI_PAGE_SIZE, AddDev, MMAP_IO, UNCACHEABLE, MmIO, DEVICE},
 #ifdef STALLION_QEMU_PLATFORM

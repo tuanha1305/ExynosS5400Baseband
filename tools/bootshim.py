@@ -263,6 +263,7 @@ def main():
     parser.add_argument("--bds", action="store_true", help="boot a separate BOOTAA64.EFI from a QEMU FAT disk")
     parser.add_argument("--loader", action="store_true", help="exit Boot Services and verify the ARM64 handoff")
     parser.add_argument("--payload", action="store_true", help="load and enter a separate ARM64 Mach-O diagnostic")
+    parser.add_argument("--xnu", action="store_true", help="build the EL1/GICv3 firmware for xnu_virt.py --efi")
     args = parser.parse_args()
     guest = "capture"
     if args.dxe:
@@ -277,11 +278,18 @@ def main():
         guest = "loader"
     if args.payload:
         guest = "payload"
+    if args.xnu:
+        guest = "xnu"
     OUT.mkdir(parents=True, exist_ok=True)
     if args.inputs:
         check_reference(args.edk2.resolve(), args.inputs, args.libfdt)
     data_start = build(args.mu.resolve(), args.edk2.resolve(), guest)
     template = (ROOT / "tests/bootshim.dts").read_text()
+    if guest == "xnu":
+        (OUT / "xnu.dts").write_text(template)
+        run("dtc", "-q", "-I", "dts", "-O", "dtb", "-o", "xnu.dtb", "xnu.dts")
+        print("Built XNU EFI loader. Run tools/xnu_virt.py --efi for the kernel trace.")
+        return
     for name, text in (("panel", template), ("disabled", template.replace('"okay"', '"disabled"')),
                        ("short", template.replace("0x00b00000", "0x1000")),
                        ("pitch", template.replace("<4352>", "<1080>")),

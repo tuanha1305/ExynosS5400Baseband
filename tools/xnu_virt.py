@@ -10,9 +10,10 @@ import tempfile
 import threading
 
 if __package__:
-    from . import guest_init, prelink_inputs, system_root
+    from . import efi_xnu, guest_init, prelink_inputs, system_root
     from .handoff import NATIVE, PRELINK, GUEST_TRUST_SIZE, RAMDISK_ADDR, TRUST_ADDR, prepare
 else:
+    import efi_xnu
     import guest_init, prelink_inputs, system_root
     from handoff import NATIVE, PRELINK, GUEST_TRUST_SIZE, RAMDISK_ADDR, TRUST_ADDR, prepare
 
@@ -172,7 +173,7 @@ def storage_state(ask, syms):
     return state
 
 
-def trace(p, syms, mode, report, layout, steps, reference=None):
+def trace(p, syms, mode, report, layout, steps, reference=None, staged=None):
     def ask(cmd):
         return packet(p, cmd)
 
@@ -310,6 +311,16 @@ def trace(p, syms, mode, report, layout, steps, reference=None):
                                   sha256=hashlib.sha256(readback).hexdigest())
             if name == "_done":
                 return
+        if name == "entry" and report.get("efi"):
+            if regs[1:4] != (0, 0, 0) or regs[31] != layout.top or pstate & 0x3c0 != 0x3c0:
+                raise RuntimeError("invalid EFI entry state")
+            report["events"][-1].update(x0=hex(regs[0]), sp=hex(regs[31]), daif=hex(pstate & 0x3c0))
+            if not staged:
+                raise RuntimeError("missing EFI entry comparison")
+            for address, block in staged.items():
+                if read_memory(ask, address, len(block)) != block:
+                    raise RuntimeError(f"EFI readback mismatch at {address:#x}")
+            report["entry_bytes_checked"] = sum(map(len, staged.values()))
         if name in expected_x0 and regs[0] != expected_x0[name]:
             raise RuntimeError(f"{name} x0 mismatch: {regs[0]:#x}")
         if name in ("_s5400_stallion_kernel_entry", "_arm_vm_init"):
@@ -360,7 +371,7 @@ def output_name(steps, mode, file_test=False, system=None):
     return prefix + mode
 
 
-def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=None):
+def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=None, staged=None):
     runner = []
     mounts = []
     if disk:
@@ -377,11 +388,17 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=
         cmd.extend(["-global", "virtio-mmio.force-legacy=false", "-drive",
                     f"if=none,id=data,format=raw,readonly=on,file={'/data.img' if docker else disk}",
                     "-device", "virtio-blk-device,drive=data,bus=virtio-mmio-bus.0"])
+    if report.get("efi"):
+        serial = OUT / (report["prefix"] + ".uart")
+        serial.unlink(missing_ok=True)
+        cmd = [*efi_xnu.command(path, serial), "-S", "-gdb", "stdio"]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
         watchdog = threading.Timer(35, p.kill)
         watchdog.start()
         try:
-            trace(p, syms, mode, report, layout, steps, reference)
+            trace(p, syms, mode, report, layout, steps, reference, staged)
+            if report.get("efi"):
+                report["firmware"] = efi_xnu.check_serial(serial, mode == "wrong-id")
         finally:
             try:
                 if any(e["name"] == "_kernel_bootstrap_thread" for e in report["events"]):
@@ -390,6 +407,7 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=
                         log = messages(lambda cmd: packet(p, cmd), syms)
                     log = log or ""
                     filename = output_name(steps, mode, reference is not None, report.get("system_profile"))
+                    filename = report.get("prefix", filename)
                     (OUT / f"{filename}.log").write_text(log, encoding="utf-8")
                     report["provider_started"] = "corecrypto_kext_start completed successfully" in log
                     if layout == PRELINK:
@@ -461,6 +479,7 @@ def main():
     storage.add_argument("--apfs-direct", action="store_true", help="reproduce the direct userspace mount request")
     parser.add_argument("--docker", metavar="IMAGE", help="run QEMU in the specified container image")
     parser.add_argument("--diagnose", action="store_true", help="trace the guest through a known root failure, extend prelink timeouts and omit the wrong-ID run")
+    parser.add_argument("--efi", action="store_true", help="boot via local Mu firmware and a FAT disk")
     opts = parser.parse_args()
     opts.apfs = opts.apfs or opts.apfs_file or opts.system_data is not None
     system_dir = opts.system_root or opts.system_media or opts.system_uuid or opts.system_data
@@ -471,6 +490,8 @@ def main():
     if opts.apfs_root and opts.ramdisk:
         parser.error("disk root modes exclude --ramdisk")
     opts.storage = opts.storage or opts.apfs or opts.apfs_direct or opts.apfs_root
+    if opts.efi and (opts.storage or opts.docker):
+        parser.error("--efi requires local QEMU and a native or prelinked RAM-only profile")
     if opts.storage:
         opts.prelink = True
         opts.ramdisk = not opts.apfs_root
@@ -556,6 +577,9 @@ def main():
     for mode in modes:
         filename = output_name(steps, mode, opts.apfs_file, profile)
         report = {"mode": mode, "sha256": digest, "events": [], "passed": False}
+        if opts.efi:
+            filename = "efi-" + filename
+            report.update(efi=True, prefix=filename)
         if profile:
             report.update(system_profile=profile, disk_sha256=disk_sha, root_uuid=root_uuid,
                           system_blob_bytes=len(system_blob or b""), system_volume=system_volume)
@@ -579,9 +603,18 @@ def main():
                 start = TRUST_ADDR - layout.physical
                 report["vm_trust_sha256"] = hashlib.sha256(ram[start:start + GUEST_TRUST_SIZE]).hexdigest()
             with tempfile.TemporaryDirectory(dir=OUT) as tmp:
-                path = Path(tmp) / "ram.bin"
-                path.write_bytes(ram)
-                guest(opts.docker, path, syms, mode, report, layout, steps, disk, reference)
+                staged = None
+                if opts.efi:
+                    # Feed EFI only the original file and upper boot metadata.
+                    # The direct runner's trampoline and staged segments stay on the host.
+                    path = Path(tmp) / "xnu.img"
+                    metadata = ram[layout.args - layout.physical:]
+                    staged = efi_xnu.samples(layout, ram, syms["entry"])
+                    efi_xnu.make_disk(path, data, metadata, retry=mode == "wrong-id")
+                else:
+                    path = Path(tmp) / "ram.bin"
+                    path.write_bytes(ram)
+                guest(opts.docker, path, syms, mode, report, layout, steps, disk, reference, staged)
             if opts.prelink and mode != "wrong-id":
                 if opts.apfs_file and not report.get("apfs_file", {}).get("verified"):
                     raise RuntimeError("APFS file verification failed, see apfs_file in the JSON report")

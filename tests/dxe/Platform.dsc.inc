@@ -14,5 +14,6 @@
 
 [PcdsFixedAtBuild]
   gArmTokenSpaceGuid.PcdGicDistributorBase|0x08000000
+  gArmTokenSpaceGuid.PcdGicRedistributorsBase|0x080a0000
   gArmTokenSpaceGuid.PcdGicInterruptInterfaceBase|0x08010000
   gEmbeddedTokenSpaceGuid.PcdTimerPeriod|100000

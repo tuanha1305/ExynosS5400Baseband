@@ -298,7 +298,11 @@ static void enter_dxe(void)
     verify_page(FV_BASE, TRUE, FALSE);
 #ifdef STALLION_QEMU_PLATFORM
     verify_page(0x08000000, TRUE, TRUE);
+#ifdef STALLION_QEMU_XNU
+    verify_page(0x080a0000, TRUE, TRUE);
+#else
     verify_page(0x08010000, TRUE, TRUE);
+#endif
     verify_page(VIRT_FW_CFG, TRUE, TRUE);
     verify_page(VIRT_FB, TRUE, TRUE);
     verify_page(VIRT_FB + VIRT_FB_LENGTH - EFI_PAGE_SIZE, TRUE, TRUE);

@@ -30,7 +30,8 @@ STORAGE_DRIVERS = (
 )
 BDS_DRIVERS = ("Probe/Bds.inf", *PLATFORM_DRIVERS[1:], *STORAGE_DRIVERS)
 BDS_FV_SIZE = 0x30000
-LOADER_MODES = ("loader", "payload")
+XNU_DRIVERS = tuple(path.replace("ArmGicV2Dxe", "ArmGicV3Dxe") for path in BDS_DRIVERS)
+LOADER_MODES = ("loader", "payload", "xnu")
 DISK_MODES = ("bds", *LOADER_MODES)
 DISPLAY_MODES = ("platform", *DISK_MODES)
 VOLUME_MODES = ("fv", *DISPLAY_MODES)
@@ -55,6 +56,8 @@ def stage_handoff(probe):
 
 
 def heap_size(guest):
+    if guest == "xnu":
+        return 8 << 20  # Space for FAT caches and temporary page tables.
     # The FAT12 data cache alone takes 512 KiB in the pinned Mu driver.
     return 0x180000 if guest in DISK_MODES else 0x100000
 
@@ -72,7 +75,7 @@ def compile_core(core, out, guest):
         shutil.copy(ROOT / src, probe)
     drivers = PLATFORM_DRIVERS if devices else FV_DRIVERS
     if guest in DISK_MODES:
-        drivers = BDS_DRIVERS
+        drivers = XNU_DRIVERS if guest == "xnu" else BDS_DRIVERS
     if fv:
         files = (("Platform.dsc.inc", "Screen.c", "Screen.inf", "Pixels.h", "Virt.h", "Ramfb.c", "Ramfb.inf")
                  if devices else ("Provider.inf", "Provider.c", "Consumer.inf", "Consumer.c",
@@ -81,7 +84,11 @@ def compile_core(core, out, guest):
             files += ("App.c", "App.inf", "Bds.c", "Bds.inf")
         if guest in LOADER_MODES:
             files += ("Loader.c", "Loader.inf", "LoaderMap.h", "Payload.h")
-            stage_handoff(probe)
+            if guest == "xnu":
+                files += ("Kernel.h",)
+                (probe / "LoaderData.h").write_text("// XNU metadata is read from FAT.\n")
+            else:
+                stage_handoff(probe)
         for name in (*files, "Permissions.inf", "Permissions.c", "Stallion.fdf"):
             shutil.copy(ROOT / "tests/dxe" / name, probe)
         (probe / "Drivers.fdf.inc").write_text("".join(f"INF {driver}\n" for driver in drivers))
@@ -91,6 +98,8 @@ def compile_core(core, out, guest):
       ArmMmuLib|UefiCpuPkg/Library/ArmMmuLib/ArmMmuBaseLib.inf
       PeCoffExtraActionLib|Probe/Permissions.inf""" if fv else ""
     loader_flag = " -DSTALLION_QEMU_LOADER" if guest in LOADER_MODES else ""
+    if guest == "xnu":
+        loader_flag += " -DSTALLION_QEMU_XNU"
     if guest == "payload":
         loader_flag += " -DSTALLION_QEMU_PAYLOAD"
     platform += f"""
@@ -237,12 +246,17 @@ def build(core, out, guest="dxe"):
         volume = (artifacts / "FV/DRIVERS.Fv").read_bytes()
         if guest in DISPLAY_MODES:
             if guest in DISK_MODES:
-                check_files(volume, platform_files(binaries, BDS_DRIVERS), BDS_FV_SIZE)
+                drivers = XNU_DRIVERS if guest == "xnu" else BDS_DRIVERS
+                check_files(volume, platform_files(binaries, drivers), BDS_FV_SIZE)
                 if __package__:
                     from . import bds
                 else:
                     import bds
-                bds.build_disks(binaries, out, guest)
+                if guest == "xnu":
+                    shutil.copyfile(binaries / "StallionLoader.efi", out / "XnuLoader.efi")
+                    flags.append("-DSTALLION_QEMU_XNU")
+                else:
+                    bds.build_disks(binaries, out, guest)
                 if guest in LOADER_MODES:
                     flags.append("-DSTALLION_QEMU_LOADER")
                 flags.append("-DSTALLION_QEMU_BDS")

@@ -3,6 +3,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Protocol/SimpleFileSystem.h>
 #include "LoaderMap.h"
+#ifndef STALLION_QEMU_XNU
 #include "LoaderData.h"
 
 #define ARGS_PA (VIRT_WINDOW + 0x10000)
@@ -15,6 +16,8 @@ _Static_assert(sizeof(loader_tree) <= 0x200000 - 0x20000, "tree overlaps image s
 
 #ifdef STALLION_QEMU_PAYLOAD
 #include "Payload.h"
+#endif
+
 #endif
 
 static HANDOFF state;
@@ -36,6 +39,9 @@ static VOID EFIAPI on_exit(EFI_EVENT event, VOID *context)
     ++state.exits;
 }
 
+#ifdef STALLION_QEMU_XNU
+#include "Kernel.h"
+#else
 // A fresh stack and the physical boot_args pointer in x0. No firmware calls.
 static _Noreturn void probe(const volatile UINT8 *args, const HANDOFF *h)
 {
@@ -76,6 +82,8 @@ static _Noreturn void transfer(void)
     __builtin_unreachable();
 }
 
+#endif
+
 // The retry fixture changes the key through a real allocation on the first pass.
 static EFI_STATUS retry_fixture(EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fs, BOOLEAN *retry)
 {
@@ -113,7 +121,7 @@ EFI_STATUS RunLoader(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st, EFI_SIMPLE_FILE_SY
     if (EFI_ERROR(status)) stop("Loader map allocation failed\n");
     state.map = (VOID *)(UINTN)address;
 
-#ifdef STALLION_QEMU_PAYLOAD
+#if defined(STALLION_QEMU_PAYLOAD) || defined(STALLION_QEMU_XNU)
     BOOLEAN installed = FALSE;
 #endif
     UINTN attempt = 0;
@@ -122,7 +130,14 @@ EFI_STATUS RunLoader(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st, EFI_SIMPLE_FILE_SY
         status = bs->GetMemoryMap(&state.size, state.map, &state.key, &state.stride, &state.version);
         if (EFI_ERROR(status) || state.size > EFI_PAGES_TO_SIZE(pages) || !valid_map(&state))
             stop("Loader map rejected\n");
-#ifdef STALLION_QEMU_PAYLOAD
+#ifdef STALLION_QEMU_XNU
+        if (!installed) {
+            if (!load_kernel(fs)) stop("XNU image rejected\n");
+            installed = TRUE;
+            serial("XNU segments and boot metadata installed\n");
+            continue;
+        }
+#elif defined(STALLION_QEMU_PAYLOAD)
         if (!installed) {
             if (!install_payload()) stop("Mach-O mapping failed\n");
             installed = TRUE;
@@ -131,8 +146,10 @@ EFI_STATUS RunLoader(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st, EFI_SIMPLE_FILE_SY
         }
 #endif
         if (attempt++ == 0) {
+#ifndef STALLION_QEMU_XNU
             CopyMem((VOID *)(UINTN)ARGS_PA, loader_args, sizeof(loader_args));
             CopyMem((VOID *)(UINTN)TREE_PA, loader_tree, sizeof(loader_tree));
+#endif
             serial("Loader memory map verified\n");
             if (retry) {
                 EFI_PHYSICAL_ADDRESS extra = 0;
