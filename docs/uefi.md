@@ -129,7 +129,29 @@ DXE HOB panel
 DXE Boot Services verified
 ```
 
-The default virt tree and the disabled panel produce `DXE HOB no panel` on the middle line. The agent deliberately stops here. Firmware volume discovery, driver dispatch, boot device selection and XNU startup are outside this test. All addresses and the flat payload are specific to QEMU virt.
+The default virt tree and the disabled panel produce `DXE HOB no panel` on the middle line. With `--dxe` alone the agent deliberately stops here. All addresses and the flat payload are specific to QEMU virt.
+
+## Dispatch drivers from a firmware volume
+
+Use the same checkouts, BaseTools and LLVM environment as in the DXE test.
+
+```sh
+python3 tools/bootshim.py --mu .work/mu-stallion --edk2 .work/mu-core --fv
+```
+
+This mode includes the DXE checks and builds `build/bootshim/fv.Image` in a separate workspace. The build log is `build/bootshim/fv.log`. Mu BaseTools packages two ARM64 drivers in the [64 KiB volume](../tests/dxe/Stallion.fdf) at guest address `0x42040000`. The host checks the FV header checksum, file order, dependency expressions and exact PE bytes. It rejects duplicate sections. SEC publishes the read-only volume in a firmware volume HOB. A conflicting DTB reservation must stop SEC before it creates the HOB list.
+
+The late debug agent returns to Mu when the volume exists. The core discovers the volume and runs its standard dispatcher. The [consumer](../tests/dxe/Consumer.c) comes first on disk and needs a private test protocol. The [provider](../tests/dxe/Provider.c) has a TRUE dependency and publishes its loaded image through that protocol. The consumer checks that the two images are distinct, share a firmware volume handle and see the same system table. It also reads the display snapshot via the DXE driver HOB library. Both drivers check an absolute pointer fixed up by the loader.
+
+The VM has no CPU architectural driver yet. A [QEMU-only PE/COFF library](../tests/dxe/Permissions.c) uses ArmMmuLib to make each driver's page-aligned code read-only and executable after relocation. The rest of the heap stays execute-never. Both entry points ask the CPU to verify that their code denies writes and their data accepts them. The panel runs at EL1 and EL2 must end with these lines in order.
+
+```text
+FV provider installed
+FV consumer panel
+DXE dispatch verified
+```
+
+The absent and disabled panel cases require `FV consumer no panel`. The consumer stops in its entry point after printing the result. The test ends before boot device selection, GOP initialization or XNU startup. It exercises QEMU virt with a fixed-address core and two diagnostic drivers. The volume and payload are unsuitable for a Pixel boot partition.
 
 ## Exercise the VM
 

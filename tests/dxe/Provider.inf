@@ -1,0 +1,25 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME   = StallionProvider
+  FILE_GUID   = e2481cbb-20c7-4900-bd29-c8aa60f7624c
+  MODULE_TYPE = DXE_DRIVER
+  ENTRY_POINT = ProviderEntry
+
+[Sources]
+  Provider.c
+  Driver.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Probe/Probe.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid
+  gEfiFirmwareVolume2ProtocolGuid
+  gStallionVmProtocolGuid
+
+[Depex]
+  TRUE

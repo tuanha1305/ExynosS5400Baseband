@@ -62,7 +62,7 @@ def check_map_config(flags, source):
     print("MemoryMapLib: high address and four invalid heap placements checked")
 
 
-def build(mu, core, with_dxe=False):
+def build(mu, core, with_dxe=False, fv=False):
     shim = mu / "BootShim/BootShim.S"
     sec = mu / "Silicon/Silicium/SiliciumPkg/Sec/AArch64"
     platform = mu / "Silicon/Samsung/S5P9875Pkg/Library/PlatformSecLib/AArch64"
@@ -110,7 +110,7 @@ def build(mu, core, with_dxe=False):
     # Normally supplied by EDK II AutoGen for the MMU library constructor.
     (OUT / "MmuAutoGen.h").write_text("extern EFI_GUID gArmMmuReplaceLiveTranslationEntryFuncGuid;\n")
     if with_dxe:
-        payload, defines, data_start = dxe.build(core, OUT)
+        payload, defines, data_start, offset = dxe.build(core, OUT, fv)
         c.extend(defines)
     objects = []
     for src in (sec / "Helper.S", platform / "PlatformHelper.S", arm / "ArmLibSupport.S",
@@ -162,10 +162,10 @@ SECTIONS {
         run(COPY, "-O", "binary", name + ".elf", name + ".bin")
         data = (OUT / (name + ".bin")).read_bytes()
         if with_dxe and name == "capture":
-            if len(data) > dxe.OFFSET:
-                raise ValueError("SEC overlaps DXE Core")
-            data = data.ljust(dxe.OFFSET, b"\0") + payload
-            name = "dxe"
+            if len(data) > offset:
+                raise ValueError("SEC overlaps DXE payload")
+            data = data.ljust(offset, b"\0") + payload
+            name = "fv" if fv else "dxe"
         data += bytes(-len(data) % 16)
         if not 0 < len(data) <= 0x100000:
             raise ValueError("unexpected VM payload size")
@@ -194,9 +194,11 @@ def exercise(name, image, dtb, expected, el2=False):
     if expected[-1] == "FDT HOB captured":
         expected.insert(1, "MMU active, mappings and RAM verified")
         expected.insert(2, "PEIM rejected out-of-bank heap")
-        if image == "dxe":
+        if image in ("dxe", "fv"):
             panel = "no panel" if "no simple-framebuffer" in expected else "panel"
             expected += ["DXE Core late init", f"DXE HOB {panel}", "DXE Boot Services verified"]
+            if image == "fv":
+                expected += ["FV provider installed", f"FV consumer {panel}", "DXE dispatch verified"]
     if lines != expected:
         raise ValueError(f"{name}: unexpected serial output {lines!r}")
     print(f"{name}: {lines[-1]}")
@@ -225,12 +227,15 @@ def main():
     parser.add_argument("--inputs", type=Path, help="also test the pinned Stallion MP DTB and overlay")
     parser.add_argument("--libfdt", default="libfdt.so.1")
     parser.add_argument("--dxe", action="store_true", help="enter the Mu DXE Core in QEMU")
+    parser.add_argument("--fv", action="store_true", help="dispatch two DXE drivers from a QEMU firmware volume")
     args = parser.parse_args()
+    if args.fv:
+        args.dxe = True
     OUT.mkdir(parents=True, exist_ok=True)
     if args.inputs:
         check_reference(args.edk2.resolve(), args.inputs, args.libfdt)
-    data_start = build(args.mu.resolve(), args.edk2.resolve(), args.dxe)
-    guest = "dxe" if args.dxe else "capture"
+    data_start = build(args.mu.resolve(), args.edk2.resolve(), args.dxe, args.fv)
+    guest = "fv" if args.fv else "dxe" if args.dxe else "capture"
     template = (ROOT / "tests/bootshim.dts").read_text()
     for name, text in (("panel", template), ("disabled", template.replace('"okay"', '"disabled"')),
                        ("short", template.replace("0x00b00000", "0x1000")),
@@ -259,7 +264,10 @@ def main():
     for name in ("short", "pitch", "missing"):
         exercise(name, guest, name + ".dtb", ["FDT rejected"])
     if args.dxe:
-        for label, address in (("code", dxe.BASE), ("data", data_start)):
+        regions = [("code", dxe.BASE), ("data", data_start)]
+        if args.fv:
+            regions.append(("volume", dxe.FV_BASE))
+        for label, address in regions:
             tree = template.replace("0x53000000", hex(address))
             dtb = f"dxe-{label}.dtb"
             (OUT / "reserved.dts").write_text(tree)

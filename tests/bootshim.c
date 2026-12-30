@@ -288,6 +288,11 @@ static void enter_dxe(void)
     SetBootMode(BOOT_WITH_DEFAULT_SETTINGS);
     BuildResourceDescriptorHob(SYS_MEM, SYS_MEM_CAP, DXE_BASE, DXE_SIZE);
     BuildModuleHob(&core, DXE_BASE, DXE_SIZE, DXE_ENTRY);
+#ifdef FV_BASE
+    _Static_assert(FV_BASE >= 0x42000000 && FV_BASE + FV_SIZE <= DXE_BASE, "FV outside firmware");
+    verify_page(FV_BASE, TRUE, FALSE);
+    BuildFvHob(FV_BASE, FV_SIZE);
+#endif
     ((VOID (EFIAPI *)(VOID *))(UINTN)DXE_ENTRY)(GetHobList());
     CpuDeadLoop();
 }

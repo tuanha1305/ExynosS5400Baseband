@@ -1,0 +1,27 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME   = StallionConsumer
+  FILE_GUID   = 5325db66-304c-4add-ba14-f0fdc69b55bc
+  MODULE_TYPE = DXE_DRIVER
+  ENTRY_POINT = ConsumerEntry
+
+[Sources]
+  Consumer.c
+  Driver.h
+  boot_fdt.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Probe/Probe.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  HobLib
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid
+  gEfiFirmwareVolume2ProtocolGuid
+  gStallionVmProtocolGuid
+
+[Depex]
+  gStallionVmProtocolGuid

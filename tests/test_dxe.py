@@ -1,5 +1,6 @@
 """Synthetic CLANGPDB section layout. No firmware files required."""
-from struct import pack_into
+from struct import pack_into, unpack_from
+from uuid import UUID
 import unittest
 
 from tools import dxe
@@ -45,3 +46,55 @@ class DxeLayoutTest(unittest.TestCase):
             pack_into("<I", pe, field, value)
             with self.subTest(offset=field, value=value), self.assertRaises(ValueError):
                 dxe.layout(pe)
+
+
+class DriverVolumeTest(unittest.TestCase):
+    def setUp(self):
+        self.consumer = b"MZ01"
+        self.provider = b"MZ02"
+        header = bytearray(72)
+        pack_into("<Q4sIH", header, 32, dxe.FV_SIZE, b"_FVH", 0, len(header))
+        pack_into("<H", header, 50, -sum(unpack_from("<36H", header)) & 0xffff)
+        guid = UUID("30b32fc0-639b-4474-8c32-047107ab6463").bytes_le
+        self.first = self.file("5325db66-304c-4add-ba14-f0fdc69b55bc",
+                               b"\x02" + guid + b"\x08", self.consumer)
+        self.second = self.file("e2481cbb-20c7-4900-bd29-c8aa60f7624c", b"\x06\x08", self.provider)
+        self.header = header
+
+    @staticmethod
+    def file(guid, dependency, image):
+        sections = bytes([4 + len(dependency), 0, 0, 0x13]) + dependency + bytes(2)
+        sections += bytes([4 + len(image), 0, 0, 0x10]) + image
+        header = UUID(guid).bytes_le + bytes([0, 0xaa, 7, 0, 24 + len(sections), 0, 0, 0xf8])
+        return header + sections + b"\xff" * (-len(sections) % 8)
+
+    def check(self, files):
+        volume = (self.header + files).ljust(dxe.FV_SIZE, b"\xff")
+        dxe.check_volume(volume, self.consumer, self.provider)
+
+    def test_consumer_first(self):
+        self.check(self.first + self.second)
+
+    def test_missing_reordered_or_duplicate(self):
+        for files in (self.first, self.second + self.first, self.first + self.second * 2):
+            with self.subTest(size=len(files)), self.assertRaises(ValueError):
+                self.check(files)
+
+    def test_duplicate_pe_section(self):
+        # Keep the original file header and extend its length by one section.
+        first = bytearray(self.first)
+        size = first[20]
+        first[20] += 8
+        first[size:size] = first[size - 8:size]
+        with self.assertRaisesRegex(ValueError, "extra sections"):
+            self.check(first + self.second)
+
+    def test_modified_dependency_image_or_header(self):
+        for pos in (28, 53):
+            first = bytearray(self.first)
+            first[pos] ^= 1
+            with self.assertRaisesRegex(ValueError, "unexpected section"):
+                self.check(first + self.second)
+        self.header[50] ^= 1
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.check(self.first + self.second)

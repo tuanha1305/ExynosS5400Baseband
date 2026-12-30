@@ -78,7 +78,9 @@ static void check_dxe(VOID *context)
         if (buffer[i] != (page ^ i)) stop("DXE readback failed\n");
     if (EFI_ERROR(bs->FreePages(page, 1)))
         stop("DXE release failed\n");
-    stop("DXE Boot Services verified\n");
+    uart("DXE Boot Services verified\n");
+    if (!GetFirstHob(EFI_HOB_TYPE_FV))
+        stop("");
 }
 
 VOID EFIAPI InitializeDebugAgent(UINT32 phase, VOID *context, DEBUG_AGENT_CONTINUE next)

@@ -1,0 +1,27 @@
+[FD.STALLION]
+BaseAddress   = 0x42040000
+Size          = 0x10000
+ErasePolarity = 1
+BlockSize     = 0x1000
+NumBlocks     = 16
+
+0x0|0x10000
+FV = DRIVERS
+
+[FV.DRIVERS]
+FvAlignment = 4K
+FvForceRebase = FALSE
+ERASE_POLARITY = 1
+MEMORY_MAPPED = TRUE
+READ_ENABLED_CAP = TRUE
+READ_STATUS = TRUE
+
+# Deliberately put the dependent driver first.
+INF Probe/Consumer.inf
+INF Probe/Provider.inf
+
+[Rule.Common.DXE_DRIVER]
+  FILE DRIVER = $(NAMED_GUID) {
+    DXE_DEPEX DXE_DEPEX |.depex
+    PE32 PE32 $(INF_OUTPUT)/$(MODULE_NAME).efi
+  }

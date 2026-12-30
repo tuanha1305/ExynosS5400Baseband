@@ -1,0 +1,8 @@
+[Defines]
+  DEC_SPECIFICATION = 0x0001001B
+  PACKAGE_NAME      = StallionVmProbe
+  PACKAGE_GUID      = 7aaafb0a-0b0b-4cd8-ab04-1a55b9141ce4
+  PACKAGE_VERSION   = 1.0
+
+[Protocols]
+  gStallionVmProtocolGuid = { 0x30b32fc0, 0x639b, 0x4474, {0x8c, 0x32, 0x04, 0x71, 0x07, 0xab, 0x64, 0x63} }
