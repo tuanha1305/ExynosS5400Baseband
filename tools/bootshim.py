@@ -6,8 +6,9 @@ from pathlib import Path
 import subprocess
 
 if __package__:
-    from . import dxe, mu_sec, ramfb
+    from . import bds, dxe, mu_sec, ramfb
 else:
+    import bds
     import dxe
     import mu_sec
     import ramfb
@@ -92,7 +93,7 @@ def build(mu, core, guest="capture"):
     (OUT / "MemoryInitPei.c").write_text(mu_sec.memory_source(checked(mem, mu_sec.MEMORY_SHA)))
     c += [*stack, "-include", "PiPei.h", "-DMDEPKG_NDEBUG", "-I", sec.parent, "-I", pkg / "Include",
           "-I", mmu, "-D_PCD_VALUE_PcdSerialRegisterBase=0x09000000",
-          "-D_PCD_VALUE_PcdStallionHeapBase=0x44000000", "-D_PCD_VALUE_PcdStallionHeapSize=0x100000",
+          "-D_PCD_VALUE_PcdStallionHeapBase=0x44000000", f"-D_PCD_VALUE_PcdStallionHeapSize={dxe.heap_size(guest):#x}",
           "-DSTALLION_DTB_START=0x40000000", "-DSTALLION_DTB_END=0x60000000",
           "-D_PCD_VALUE_PcdFdBaseAddress=0x42000000", "-D_PCD_VALUE_PcdFdSize=0x100000",
           "-D_PCD_VALUE_PcdSystemMemoryBase=0x40000000", "-D_PCD_GET_MODE_8_PcdPrePiCpuIoSize=16",
@@ -114,7 +115,7 @@ def build(mu, core, guest="capture"):
     if with_dxe:
         payload, defines, data_start, offset = dxe.build(core, OUT, guest)
         c.extend(defines)
-        if guest == "platform":
+        if guest in ("platform", "bds"):
             c.extend(["-I", ROOT / "tests/dxe"])
     objects = []
     for src in (sec / "Helper.S", platform / "PlatformHelper.S", arm / "ArmLibSupport.S",
@@ -180,19 +181,23 @@ SECTIONS {
     return data_start if with_dxe else None
 
 
-def exercise(name, image, dtb, expected, el2=False, display=True):
+def exercise(name, image, dtb, expected, el2=False, display=True, disk="boot"):
+    devices = image in ("platform", "bds")
     machine = "virt,virtualization=on" if el2 else "virt"
-    if image == "platform":
+    if devices:
         machine += ",gic-version=2"
     cmd = ["qemu-system-aarch64", "-machine", machine, "-cpu", "cortex-a72", "-m", "512M",
            "-nodefaults", "-display", "none", "-serial", "stdio", "-no-reboot",
            "-kernel", image + ".Image"]
     if dtb:
         cmd += ["-dtb", dtb]
-    if image == "platform" and display:
+    if image == "bds":
+        cmd += bds.loader(disk)
+    if devices and display:
         cmd += ["-device", "ramfb"]
-    if image == "platform" and display and dtb == "panel.dtb":
-        output = ramfb.capture(cmd, OUT, el2)
+    if devices and display and dtb == "panel.dtb" and disk == "boot":
+        ready = bds.RETURNED if image == "bds" else ramfb.READY
+        output = ramfb.capture(cmd, OUT, el2, ready=ready, application=image == "bds")
     else:
         # The diagnostic spins at its last checkpoint. Bound every VM invocation.
         try:
@@ -205,11 +210,13 @@ def exercise(name, image, dtb, expected, el2=False, display=True):
     if expected[-1] == "FDT HOB captured":
         expected.insert(1, "MMU active, mappings and RAM verified")
         expected.insert(2, "PEIM rejected out-of-bank heap")
-        if image in ("dxe", "fv", "platform"):
+        if image in ("dxe", "fv", "platform", "bds"):
             panel = "no panel" if "no simple-framebuffer" in expected else "panel"
             expected += ["DXE Core late init", f"DXE HOB {panel}", "DXE Boot Services verified"]
             if image == "fv":
                 expected += ["FV provider installed", f"FV consumer {panel}", "DXE dispatch verified"]
+            elif image == "bds":
+                expected += bds.trace(disk, display, ramfb.READY)
             elif image == "platform":
                 if display:
                     expected += ["Platform driver ready", "CPU interrupts enabled",
@@ -246,6 +253,7 @@ def main():
     parser.add_argument("--dxe", action="store_true", help="enter the Mu DXE Core in QEMU")
     parser.add_argument("--fv", action="store_true", help="dispatch two DXE drivers from a QEMU firmware volume")
     parser.add_argument("--platform", action="store_true", help="run the ARM CPU, GIC, timer and QEMU ramfb GOP")
+    parser.add_argument("--bds", action="store_true", help="boot a separate BOOTAA64.EFI from a QEMU FAT disk")
     args = parser.parse_args()
     guest = "capture"
     if args.dxe:
@@ -254,6 +262,8 @@ def main():
         guest = "fv"
     if args.platform:
         guest = "platform"
+    if args.bds:
+        guest = "bds"
     OUT.mkdir(parents=True, exist_ok=True)
     if args.inputs:
         check_reference(args.edk2.resolve(), args.inputs, args.libfdt)
@@ -283,16 +293,21 @@ def main():
     exercise("EL1", guest, "panel.dtb", memory + reservations + display)
     exercise("EL2", guest, "panel.dtb", memory + reservations + display, el2=True)
     exercise("disabled display", guest, "disabled.dtb", memory + reservations + absent)
-    if args.platform:
+    if guest in ("platform", "bds"):
         exercise("missing ramfb", guest, "panel.dtb", memory + reservations + display, display=False)
+    if guest == "bds":
+        for disk in bds.ERRORS:
+            exercise(f"BDS {disk}", guest, "panel.dtb", memory + reservations + display, disk=disk)
     for name in ("short", "pitch", "missing"):
         exercise(name, guest, name + ".dtb", ["FDT rejected"])
     if guest != "capture":
         regions = [("code", dxe.BASE), ("data", data_start)]
-        if guest in ("fv", "platform"):
+        if guest in ("fv", "platform", "bds"):
             regions.append(("volume", dxe.FV_BASE))
-        if args.platform:
+        if guest in ("platform", "bds"):
             regions.append(("ramfb", 0x4c000000))
+        if guest == "bds":
+            regions.append(("FAT", bds.ADDRESS))
         for label, address in regions:
             tree = template.replace("0x53000000", hex(address))
             dtb = f"dxe-{label}.dtb"

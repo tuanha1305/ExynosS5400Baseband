@@ -63,7 +63,7 @@ static void check_dxe(VOID *context)
 
     EFI_PHYSICAL_ADDRESS page = 0;
     if (EFI_ERROR(bs->AllocatePages(AllocateAnyPages, EfiBootServicesData, 1, &page)) ||
-        page < 0x44000000 || page >= 0x44100000 || (page & EFI_PAGE_MASK))
+        page < 0x44000000 || page >= VM_HEAP_LIMIT || (page & EFI_PAGE_MASK))
         stop("DXE allocation failed\n");
     EFI_DXE_SERVICES *ds = table(&gEfiDxeServicesTableGuid);
     EFI_GCD_MEMORY_SPACE_DESCRIPTOR desc;

@@ -27,6 +27,13 @@ class RamfbTest(unittest.TestCase):
         self.pixel(966, 1734, "eaf5ff")
         ramfb.check_screen(self.ppm, True)
 
+    def test_application_title(self):
+        self.pixel(258, 1324, "eaf5ff")
+        ramfb.check_screen(self.ppm, False, application=True)
+        self.pixel(180, 1324, "eaf5ff")
+        with self.assertRaisesRegex(ValueError, "180,1324"):
+            ramfb.check_screen(self.ppm, False, application=True)
+
     def test_reject_truncation_and_wrong_resolution(self):
         with self.assertRaises(ValueError):
             ramfb.check_screen(self.ppm[:-1], False)

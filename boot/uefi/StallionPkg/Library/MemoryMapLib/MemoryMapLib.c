@@ -68,6 +68,10 @@ static EFI_MEMORY_REGION_DESCRIPTOR regions[] = {
     {"ramfb", VIRT_FB, VIRT_FB_LENGTH, AddMem, SYS_MEM, SYS_MEM_CAP_XN, Reserv,
      ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
 #endif
+#ifdef STALLION_QEMU_BDS
+    {"FAT disk", VIRT_DISK, VIRT_DISK_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP_XN, Reserv,
+     ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
+#endif
     // GCD requires tested RAM without the EXECUTION_PROTECTED resource bit
     // for its initial allocator. Keep XP in the actual translation tables.
     {"DXE Heap", HEAP_BASE, HEAP_SIZE, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,

@@ -1,0 +1,32 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME   = StallionBds
+  FILE_GUID   = e07f3588-4d8e-46cd-b3cf-1432224f9a03
+  MODULE_TYPE = DXE_DRIVER
+  ENTRY_POINT = InstallBds
+
+[Sources]
+  Bds.c
+  Virt.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseMemoryLib
+  DevicePathLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiBdsArchProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiDevicePathProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
+  gEfiLoadedImageProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiTimerArchProtocolGuid
+
+[Depex]
+  gEfiTimerArchProtocolGuid

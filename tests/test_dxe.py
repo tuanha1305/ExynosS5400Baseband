@@ -75,6 +75,15 @@ class DriverVolumeTest(unittest.TestCase):
     def test_consumer_first(self):
         self.check(self.first + self.second)
 
+    def test_explicit_storage_driver_without_depex(self):
+        guid = "961578fe-b6b7-44c3-af35-6bc705cd2b1f"
+        header = UUID(guid).bytes_le + bytes([0, 0xaa, 7, 0, 32, 0, 0, 0xf8])
+        file = header + bytes([8, 0, 0, 0x10]) + self.provider
+        volume = (self.header + file).ljust(dxe.FV_SIZE, b"\xff")
+        dxe.check_files(volume, [(guid, None, self.provider)])
+        with self.assertRaisesRegex(ValueError, "unexpected section"):
+            dxe.check_files(volume, [(guid, b"\x06\x08", self.provider)])
+
     def test_missing_reordered_or_duplicate(self):
         for files in (self.first, self.second + self.first, self.first + self.second * 2):
             with self.subTest(size=len(files)), self.assertRaises(ValueError):

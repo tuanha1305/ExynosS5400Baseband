@@ -1,0 +1,26 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME   = StallionApp
+  FILE_GUID   = fbfe38c2-9bab-47a4-b1d5-22e3473052b2
+  MODULE_TYPE = UEFI_APPLICATION
+  ENTRY_POINT = AppEntry
+
+[Sources]
+  App.c
+  Screen.c
+  Virt.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  BaseLib
+
+[Protocols]
+  gEfiBdsArchProtocolGuid
+  gEfiLoadedImageProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiCpuArchProtocolGuid
+  gEfiTimerArchProtocolGuid
+  gEfiGraphicsOutputProtocolGuid

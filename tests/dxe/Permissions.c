@@ -15,12 +15,12 @@ static void fail(void)
     for (;;) __asm__ volatile("wfe");
 }
 
-static void map_text(PE_COFF_LOADER_IMAGE_CONTEXT *ctx, UINT64 attributes)
+static void map_text(PE_COFF_LOADER_IMAGE_CONTEXT *ctx)
 {
     UINTN base = ctx->ImageAddress;
     UINTN offset = ctx->PeCoffHeaderOffset;
     UINTN size = ctx->ImageSize;
-    if (base < 0x44000000 || base >= 0x44100000 || size > 0x44100000 - base ||
+    if (base < 0x44000000 || base >= VM_HEAP_LIMIT || size > VM_HEAP_LIMIT - base ||
         (base & EFI_PAGE_MASK) || offset > size || size - offset < sizeof(EFI_IMAGE_NT_HEADERS64))
         fail();
     EFI_IMAGE_NT_HEADERS64 *nt = (VOID *)(base + offset);
@@ -47,17 +47,27 @@ static void map_text(PE_COFF_LOADER_IMAGE_CONTEXT *ctx, UINT64 attributes)
         if (text[i].VirtualAddress < start + length ||
             (text[i].Characteristics & EFI_IMAGE_SCN_MEM_EXECUTE))
             fail();
-    if (EFI_ERROR(ArmSetMemoryAttributes(base + start, length, attributes, EFI_MEMORY_RO | EFI_MEMORY_XP)))
+    if (EFI_ERROR(ArmSetMemoryAttributes(base + start, length, EFI_MEMORY_RO, EFI_MEMORY_RO | EFI_MEMORY_XP)))
         fail();
+    // The VM heap is below 4 GiB. Remember only a successfully mapped range.
+    ctx->Context = ((UINT64)(base + start) << 32) | length;
 }
 
 VOID EFIAPI PeCoffLoaderRelocateImageExtraAction(PE_COFF_LOADER_IMAGE_CONTEXT *ctx)
 {
     if (ctx->ImageAddress != 0x42080000) // SEC already mapped the core.
-        map_text(ctx, EFI_MEMORY_RO);
+        map_text(ctx);
 }
 
 VOID EFIAPI PeCoffLoaderUnloadImageExtraAction(PE_COFF_LOADER_IMAGE_CONTEXT *ctx)
 {
-    map_text(ctx, EFI_MEMORY_XP);
+    // DXE also calls this on failed LoadImage, before the relocation hook.
+    if (!ctx->Context) return;
+    UINTN address = ctx->Context >> 32;
+    UINTN length = (UINT32)ctx->Context;
+    if (address < 0x44000000 || address >= VM_HEAP_LIMIT || !length ||
+        length > VM_HEAP_LIMIT - address || ((address | length) & EFI_PAGE_MASK) ||
+        EFI_ERROR(ArmSetMemoryAttributes(address, length, EFI_MEMORY_XP, EFI_MEMORY_RO | EFI_MEMORY_XP)))
+        fail();
+    ctx->Context = 0;
 }

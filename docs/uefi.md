@@ -183,6 +183,41 @@ qemu-system-aarch64 -machine virt,gic-version=2 -cpu cortex-a72 -m 512M \
 
 This is a VM driver test. It stops before boot device selection and XNU, and exercises no Tensor display controller, panel power sequence or physical Pixel memory placement.
 
+## Boot an EFI application from FAT
+
+Add `mtools` (`mformat`, `mmd`, `mcopy`) to the platform test environment. Run from the repository root.
+
+```sh
+python3 tools/bootshim.py --mu .work/mu-stallion --edk2 .work/mu-core --bds
+```
+
+This mode packages a [minimal BDS architectural protocol](../tests/dxe/Bds.c) in the firmware volume. The unmodified Mu DXE core invokes its entry point after driver dispatch. The policy targets a single read-only QEMU device. It starts Mu's English collation, Disk I/O and FAT drivers from the firmware volume, connects the block device, then uses UEFI `LoadImage` with a file device path and `StartImage` to invoke `\EFI\BOOT\BOOTAA64.EFI`.
+
+The [host builder](../tools/bds.py) formats a 1440 KiB FAT12 image inside the build directory and verifies the file contents after copying. The [application](../tests/dxe/App.c) is a separate ARM64 EFI executable on that disk. It checks the parent BDS handle, filesystem protocol, file path and image type. It then exercises timer callbacks and GOP, draws the EFI APP test card and returns to BDS. The harness waits for the return marker before capturing the EL1 and EL2 screens.
+
+The BDS fixture reserves a 192 KiB firmware volume at `0x42040000` and a 1.5 MiB heap at `0x44000000` to accommodate the FAT cache. QEMU preloads the disk at `0x4e000000` before SEC runs. SEC checks the placement and makes the disk pages read-only and execute-never before DXE. The block protocol rejects writes. These addresses belong to the VM only.
+
+| Test input | Required outcome |
+| --- | --- |
+| Normal FAT image at EL1 and EL2 | `BDS application returned` and a verified QEMU screenshot |
+| No disk image | `BDS no filesystem` |
+| Application present under a different name | `BDS boot file missing` |
+| Non-PE file at the boot path | `BDS boot file rejected` |
+| Driver at the application path | `BDS wrong image` before starting it |
+| Missing ramfb | `BDS no display` |
+| Disk overlaps a DTB reservation | SEC rejects the map |
+
+Inspect `build/bootshim/bds-el1.png`, `bds-el2.png` and `bds.log`. The generated `BOOTAA64.EFI` is also available separately in that directory. To see the VM on a desktop, run the following after the build.
+
+```sh
+qemu-system-aarch64 -machine virt,gic-version=2 -cpu cortex-a72 -m 512M \
+    -nodefaults -display gtk -serial stdio -device ramfb -no-reboot \
+    -kernel build/bootshim/bds.Image -dtb build/bootshim/panel.dtb \
+    -device loader,file=build/bootshim/bds-boot.img,addr=0x4e000000,force-raw=on
+```
+
+The VM stays on the test card until closed. This RELEASE fixture implements a fixed boot policy and only a subset of UEFI architectural protocols. It has no persistent boot variables, physical storage integration or full platform boot manager. The application returns with Boot Services active. It does not start XNU. Keep all generated images on the host.
+
 ## Exercise the VM
 
 On Ubuntu with `qemu-system-arm` and `qemu-efi-aarch64` installed, build with `--mu` above and run `sh tests/uefi.sh`. The script stages both applications separately in a temporary read-only virtual ESP. It expects the defaults from QEMU 8.2 and Ubuntu AAVMF 2024.02. Set `AAVMF` to override the firmware path.

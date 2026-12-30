@@ -8,7 +8,7 @@ import time
 READY = "GOP 1080x2424 pitch 4352 verified"
 
 
-def check_screen(ppm, el2):
+def check_screen(ppm, el2, application=False):
     header = b"P6\n1080 2424\n255\n"
     if not ppm.startswith(header) or len(ppm) != len(header) + 1080 * 2424 * 3:
         raise ValueError("unexpected QEMU screen dimensions or format")
@@ -20,6 +20,9 @@ def check_screen(ppm, el2):
             raise ValueError(f"unexpected scanout pixel at {x},{y}")
 
     check(88, 120, "61efd0")       # header
+    if application:
+        check(180, 1324, "09131f")  # no driver title
+        check(258, 1324, "eaf5ff")  # EFI APP
     check(976, 1734, "eaf5ff")    # EL digit
     check(966, 1734, "eaf5ff" if el2 else "09131f")
     check(1079, 2423, "09131f")
@@ -28,7 +31,7 @@ def check_screen(ppm, el2):
         check(235 + 152 * i, 2283, color)
 
 
-def capture(cmd, out, el2):
+def capture(cmd, out, el2, *, ready=READY, application=False):
     """Use a private QMP pipe and a fresh output directory on every boot."""
     with tempfile.TemporaryDirectory(dir=out) as folder:
         serial = Path(folder) / "serial"
@@ -38,7 +41,7 @@ def capture(cmd, out, el2):
         with subprocess.Popen(args, cwd=out, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
             try:
                 deadline = time.monotonic() + 6
-                while READY.encode() not in serial.read_bytes():
+                while ready.encode() not in serial.read_bytes():
                     if vm.poll() is not None or time.monotonic() >= deadline:
                         raise RuntimeError(f"screen did not start: {serial.read_bytes()!r}")
                     time.sleep(0.04)
@@ -56,7 +59,8 @@ def capture(cmd, out, el2):
         replies = [json.loads(line) for line in responses.splitlines()]
         if vm.returncode or sum("return" in reply for reply in replies) != len(commands):
             raise RuntimeError(f"QMP capture failed: {replies}")
-        check_screen((Path(folder) / "screen.ppm").read_bytes(), el2)
-        name = "platform-el2.png" if el2 else "platform-el1.png"
+        check_screen((Path(folder) / "screen.ppm").read_bytes(), el2, application)
+        prefix = "bds" if application else "platform"
+        name = f"{prefix}-el{2 if el2 else 1}.png"
         (Path(folder) / "screen.png").replace(out / name)
         return serial.read_bytes()

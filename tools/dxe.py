@@ -15,6 +15,7 @@ FV_BASE = 0x42040000
 FV_SIZE = 0x10000
 
 
+FV_DRIVERS = ("Probe/Consumer.inf", "Probe/Provider.inf")
 PLATFORM_DRIVERS = (
     "Probe/Screen.inf",
     "Probe/Ramfb.inf",
@@ -22,12 +23,23 @@ PLATFORM_DRIVERS = (
     "ArmPkg/Drivers/ArmGicDxe/ArmGicV2Dxe.inf",
     "ArmPkg/Drivers/CpuDxe/CpuDxe.inf",
 )
-FV_DRIVERS = ("Probe/Consumer.inf", "Probe/Provider.inf")
+STORAGE_DRIVERS = (
+    "MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf",
+    "MdeModulePkg/Universal/Disk/DiskIoDxe/DiskIoDxe.inf",
+    "FatPkg/EnhancedFatDxe/Fat.inf",
+)
+BDS_DRIVERS = ("Probe/Bds.inf", *PLATFORM_DRIVERS[1:], *STORAGE_DRIVERS)
+BDS_FV_SIZE = 0x30000
+
+
+def heap_size(guest):
+    # The FAT12 data cache alone takes 512 KiB in the pinned Mu driver.
+    return 0x180000 if guest == "bds" else 0x100000
 
 
 def compile_core(core, out, guest):
-    fv = guest in ("fv", "platform")
-    devices = guest == "platform"
+    fv = guest in ("fv", "platform", "bds")
+    devices = guest in ("platform", "bds")
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != BASECORE:
         raise ValueError(f"DXE requires mu_basecore {BASECORE}")
     work = out / (f"workspace-{guest}" if fv else "workspace")
@@ -37,10 +49,14 @@ def compile_core(core, out, guest):
     for src in ("tests/dxe/Probe.inf", "tests/dxe/Probe.c", "boot/uefi/boot_fdt.h"):
         shutil.copy(ROOT / src, probe)
     drivers = PLATFORM_DRIVERS if devices else FV_DRIVERS
+    if guest == "bds":
+        drivers = BDS_DRIVERS
     if fv:
         files = (("Platform.dsc.inc", "Screen.c", "Screen.inf", "Virt.h", "Ramfb.c", "Ramfb.inf")
                  if devices else ("Provider.inf", "Provider.c", "Consumer.inf", "Consumer.c",
                                   "Driver.h", "Probe.dec"))
+        if guest == "bds":
+            files += ("App.c", "App.inf", "Bds.c", "Bds.inf")
         for name in (*files, "Permissions.inf", "Permissions.c", "Stallion.fdf"):
             shutil.copy(ROOT / "tests/dxe" / name, probe)
         (probe / "Drivers.fdf.inc").write_text("".join(f"INF {driver}\n" for driver in drivers))
@@ -50,6 +66,9 @@ def compile_core(core, out, guest):
       ArmMmuLib|UefiCpuPkg/Library/ArmMmuLib/ArmMmuBaseLib.inf
       PeCoffExtraActionLib|Probe/Permissions.inf""" if fv else ""
     platform += f"""
+[BuildOptions]
+  RELEASE_CLANGPDB_AARCH64_CC_FLAGS = -DVM_HEAP_LIMIT={0x44000000 + heap_size(guest):#x}
+
 [Components]
   MdeModulePkg/Core/Dxe/DxeMain.inf {{
     <LibraryClasses>
@@ -62,12 +81,16 @@ def compile_core(core, out, guest):
 """
     if fv:
         platform += "".join(f"  {driver}\n" for driver in drivers)
+    if guest == "bds":
+        platform += "  Probe/App.inf\n"
     if devices:
         platform += "!include Probe/Platform.dsc.inc\n"
     (work / "StallionDxe.dsc").write_text(platform)
     env = dict(os.environ, WORKSPACE=str(work), PACKAGES_PATH=str(core),
                EDK_TOOLS_PATH=str(core / "BaseTools"), PYTHON_COMMAND="python3")
-    options = ["-f", "Probe/Stallion.fdf"] if fv else []
+    size = BDS_FV_SIZE if guest == "bds" else FV_SIZE
+    options = ["-f", "Probe/Stallion.fdf", "-D", f"VM_FV_SIZE={size:#x}",
+               "-D", f"VM_BLOCKS={size // 4096}"] if fv else []
     with (out / f"{guest}.log").open("w") as log:
         subprocess.run(["bash", "-c", """
 source "$EDK_TOOLS_PATH/BuildEnv" || exit 1
@@ -119,13 +142,13 @@ def layout(pe):
     return bytes(image), data, entry
 
 
-def check_files(volume, files):
+def check_files(volume, files, size=FV_SIZE):
     """Verify the exact uncompressed FFS files, including their dependency order."""
-    if len(volume) != FV_SIZE or volume[40:44] != b"_FVH":
+    if len(volume) != size or volume[40:44] != b"_FVH":
         raise ValueError("invalid driver FV")
     length, = unpack_from("<Q", volume, 32)
     cursor, = unpack_from("<H", volume, 48)
-    if length != FV_SIZE or cursor != 72 or sum(unpack_from("<36H", volume)) & 0xffff:
+    if length != size or cursor != 72 or sum(unpack_from("<36H", volume)) & 0xffff:
         raise ValueError("invalid FV header length or checksum")
     for guid, dependency, pe in files:
         header = volume[cursor:cursor + 24]
@@ -134,7 +157,10 @@ def check_files(volume, files):
             raise ValueError("missing or out-of-order FV driver")
         end = cursor + int.from_bytes(header[20:23], "little")
         cursor += 24
-        for kind, expected in ((0x13, dependency), (0x10, pe)):
+        sections = [(0x10, pe)]
+        if dependency is not None:
+            sections.insert(0, (0x13, dependency))
+        for kind, expected in sections:
             section_end = cursor + 4 + len(expected)
             if (section_end > end or volume[cursor:cursor + 4] !=
                     (len(expected) + 4).to_bytes(3, "little") + bytes([kind]) or
@@ -144,7 +170,7 @@ def check_files(volume, files):
         if section_end != end:
             raise ValueError("extra sections in FV driver")
         cursor = (end + 7) & ~7
-    if volume[cursor:] != b"\xff" * (FV_SIZE - cursor):
+    if volume[cursor:] != b"\xff" * (size - cursor):
         raise ValueError("extra files in driver FV")
 
 
@@ -157,20 +183,21 @@ def check_volume(volume, consumer, provider):
     ))
 
 
-def platform_files(binaries):
+def platform_files(binaries, drivers=PLATFORM_DRIVERS):
     # Check against each module's actual build outputs before QEMU dispatch.
-    for driver in PLATFORM_DRIVERS:
+    for driver in drivers:
         folder = binaries / Path(driver).with_suffix("") / "OUTPUT"
-        dependency, = folder.glob("*.depex")
-        name = dependency.stem
-        inf = (folder / f"{name}.inf").read_text()
+        metadata, = folder.glob("*.inf")
+        name = metadata.stem
+        inf = metadata.read_text()
         guid, = [line.split("=")[1].strip() for line in inf.splitlines()
                  if line.strip().startswith("FILE_GUID ")]
-        yield guid, dependency.read_bytes(), (binaries / f"{name}.efi").read_bytes()
+        dependency = None if driver in STORAGE_DRIVERS else (folder / f"{name}.depex").read_bytes()
+        yield guid, dependency, (binaries / f"{name}.efi").read_bytes()
 
 
 def build(core, out, guest="dxe"):
-    if guest not in ("dxe", "fv", "platform"):
+    if guest not in ("dxe", "fv", "platform", "bds"):
         raise ValueError("unknown DXE test")
     artifacts = compile_core(core, out, guest)
     binaries = artifacts / "AARCH64"
@@ -178,10 +205,19 @@ def build(core, out, guest="dxe"):
     flags = ["-DSTALLION_QEMU_DXE", f"-DDXE_BASE={BASE:#x}", f"-DDXE_SIZE={len(image):#x}",
              f"-DDXE_DATA={BASE + data:#x}", f"-DDXE_ENTRY={BASE + entry:#x}"]
     offset = OFFSET
-    if guest in ("fv", "platform"):
+    if guest in ("fv", "platform", "bds"):
         volume = (artifacts / "FV/DRIVERS.Fv").read_bytes()
-        if guest == "platform":
-            check_files(volume, platform_files(binaries))
+        if guest in ("platform", "bds"):
+            if guest == "bds":
+                check_files(volume, platform_files(binaries, BDS_DRIVERS), BDS_FV_SIZE)
+                if __package__:
+                    from . import bds
+                else:
+                    import bds
+                bds.build_disks(binaries, out)
+                flags.append("-DSTALLION_QEMU_BDS")
+            else:
+                check_files(volume, platform_files(binaries))
             flags.append("-DSTALLION_QEMU_PLATFORM")
         else:
             check_volume(volume, (binaries / "StallionConsumer.efi").read_bytes(),

@@ -121,7 +121,7 @@ static void dial(void)
     label(415, 910, 6, "QEMU VM", mint);
 }
 
-static void draw(EFI_BOOT_SERVICES *bs)
+static void draw(EFI_BOOT_SERVICES *bs, BOOLEAN app)
 {
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info;
     UINTN size;
@@ -147,8 +147,13 @@ static void draw(EFI_BOOT_SERVICES *bs)
     label(822, 114, 6, "ARM64", gray);
     fill(84, 240, 912, 3, 0x29485a);
     dial();
-    label(169, 1320, 14, "UEFI TEST", white);
-    label(291, 1480, 6, "DRIVERS ONLINE", mint);
+    if (app) {
+        label(253, 1320, 14, "EFI APP", white);
+        label(291, 1480, 6, "BDS / FAT BOOT", mint);
+    } else {
+        label(169, 1320, 14, "UEFI TEST", white);
+        label(291, 1480, 6, "DRIVERS ONLINE", mint);
+    }
     const char *keys[] = {"CPU", "TIMER", "GOP"};
     const char *values[] = {el == 8 ? "EL2" : "EL1", "100 HZ", "1080 X 2424"};
     const UINTN starts[] = {860, 716, 476};
@@ -170,13 +175,20 @@ static void draw(EFI_BOOT_SERVICES *bs)
     report("GOP 1080x2424 pitch 4352 verified\n");
 }
 
-EFI_STATUS EFIAPI ScreenEntry(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st)
+EFI_STATUS RunScreen(EFI_BOOT_SERVICES *bs, BOOLEAN app)
 {
-    report("Platform driver ready\n");
-    if (EFI_ERROR(verify_timer(st->BootServices))) {
+    report(app ? "EFI application entered from FAT\n" : "Platform driver ready\n");
+    if (EFI_ERROR(verify_timer(bs))) {
         report("Timer failure\n");
         return EFI_DEVICE_ERROR;
     }
-    draw(st->BootServices);
+    draw(bs, app);
+    return EFI_SUCCESS;
+}
+
+EFI_STATUS EFIAPI ScreenEntry(EFI_HANDLE handle, EFI_SYSTEM_TABLE *st)
+{
+    EFI_STATUS status = RunScreen(st->BootServices, FALSE);
+    if (EFI_ERROR(status)) return status;
     for (;;) __asm__ volatile("wfe");
 }

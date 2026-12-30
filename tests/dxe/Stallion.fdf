@@ -1,11 +1,11 @@
 [FD.STALLION]
 BaseAddress   = 0x42040000
-Size          = 0x10000
+Size          = $(VM_FV_SIZE)
 ErasePolarity = 1
 BlockSize     = 0x1000
-NumBlocks     = 16
+NumBlocks     = $(VM_BLOCKS)
 
-0x0|0x10000
+0x0|$(VM_FV_SIZE)
 FV = DRIVERS
 
 [FV.DRIVERS]
@@ -22,5 +22,10 @@ READ_STATUS = TRUE
 [Rule.Common.DXE_DRIVER]
   FILE DRIVER = $(NAMED_GUID) {
     DXE_DEPEX DXE_DEPEX |.depex
+    PE32 PE32 $(INF_OUTPUT)/$(MODULE_NAME).efi
+  }
+
+[Rule.Common.UEFI_DRIVER]
+  FILE DRIVER = $(NAMED_GUID) {
     PE32 PE32 $(INF_OUTPUT)/$(MODULE_NAME).efi
   }

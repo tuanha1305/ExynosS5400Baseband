@@ -79,7 +79,9 @@ void SecEntry(UINTN address)
 #include "sec_fdt.h"
 #include "Sec.h"
 #include <Library/HobLib.h>
+#include <Library/PcdLib.h>
 #include <Library/PrePiLib.h>
+#include <Uefi/UefiSpec.h>
 #include <Library/ArmMmuLib.h>
 #include <AArch64Mmu.h>
 #include <Library/MemoryMapHelperLib.h>
@@ -117,7 +119,7 @@ static void dump_snapshot(const struct boot_fdt *s)
 }
 
 #define HEAP 0x44000000
-#define LENGTH 0x100000
+#define LENGTH FixedPcdGet32(PcdStallionHeapSize)
 EFI_GUID gEfiHobMemoryAllocStackGuid = EFI_HOB_MEMORY_ALLOC_STACK_GUID;
 
 INTN EFIAPI AsciiStriCmp(const CHAR8 *a, const CHAR8 *b)
@@ -301,6 +303,14 @@ static void enter_dxe(void)
     verify_page(VIRT_FB, TRUE, TRUE);
     verify_page(VIRT_FB + VIRT_FB_LENGTH - EFI_PAGE_SIZE, TRUE, TRUE);
     verify_xn(VIRT_FB, TRUE);
+#ifdef STALLION_QEMU_BDS
+    if (EFI_ERROR(ArmSetMemoryAttributes(VIRT_DISK, VIRT_DISK_SIZE, EFI_MEMORY_RO | EFI_MEMORY_XP,
+                                         EFI_MEMORY_RO | EFI_MEMORY_XP)))
+        CpuDeadLoop();
+    verify_page(VIRT_DISK, TRUE, FALSE);
+    verify_page(VIRT_DISK + VIRT_DISK_SIZE - EFI_PAGE_SIZE, TRUE, FALSE);
+    verify_xn(VIRT_DISK, TRUE);
+#endif
 #endif
     BuildFvHob(FV_BASE, FV_SIZE);
 #endif
