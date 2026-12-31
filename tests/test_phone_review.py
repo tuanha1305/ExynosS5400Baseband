@@ -1,5 +1,6 @@
 import struct
 import unittest
+from unittest.mock import Mock, patch
 
 from tools import phone_review
 
@@ -22,6 +23,59 @@ class PhoneReviewTest(unittest.TestCase):
         self.assertEqual(report["properties"]["verifiedbootstate"], "unknown")
         self.assertEqual(report["properties"]["flash.locked"], "1")
         self.assertEqual(list(report["no_map"].values()), [None] * 4)
+
+    @patch("tools.phone_review.subprocess.run")
+    def test_usb_only(self, run):
+        def reply(rows):
+            run.side_effect = [Mock(returncode=0, stdout=b"fixture\n"), Mock(returncode=0, stdout=rows)]
+
+        usb = b"fixture device product:stallion model:Pixel_10a transport_id:27\n"
+        wifi = b"host:5555 device product:stallion transport_id:15\n"
+        reply(wifi + usb)
+        self.assertEqual(phone_review.usb_target(), ("-t", "27"))
+        self.assertEqual(run.call_args_list[0].args[0], ["adb", "-d", "get-serialno"])
+        for invalid in (wifi, usb + usb, usb.replace(b"device", b"unauthorized"),
+                        usb.replace(b"stallion", b"komodo"), usb.replace(b"27", b"-1")):
+            reply(invalid)
+            with self.assertRaisesRegex(ValueError, "USB Stallion"):
+                phone_review.usb_target()
+
+    @patch("tools.phone_review.subprocess.run")
+    def test_descriptor_errors(self, run):
+        run.return_value = Mock(returncode=1, stderr=b"Permission denied")
+        self.assertIsNone(phone_review.reg("reg"))
+        run.return_value = Mock(returncode=1, stderr=b"device offline")
+        with self.assertRaises(ValueError):
+            phone_review.reg("reg")
+        run.return_value = Mock(returncode=0, stdout=bytes(16))
+        with self.assertRaisesRegex(ValueError, "reg format"):
+            phone_review.review(self.read, phone_review.reg)
+
+    @patch("tools.phone_review.ram.collect")
+    def test_stock_usb_baseline(self, collect):
+        collect.return_value = {"build": self.props["ro.build.id"]}
+        self.props.update({"sys.boot_completed": "1", "ro.boot.verifiedbootstate": "green",
+                           "ro.boot.vbmeta.device_state": "locked"})
+
+        def read(*args):
+            if args[0] == "getprop":
+                return self.read(*args)
+            return {("wm", "size"): "Physical size: 1080x2424\nOverride size: 900x2020",
+                    ("ls", "-1", "/sys/class/drm"): "card0-DSI-1",
+                    ("ls", "-1", phone_review.ram.DT): "timer\nunrelated"}[args]
+
+        result = phone_review.baseline(read, lambda p: None)
+        self.assertTrue(result["android_observations"]["physical_size_matches"])
+        self.assertFalse(result["android_observations"]["gic_node_present"])
+        self.assertNotIn("unrelated", str(result))
+        self.assertFalse(result["physical_boot_ready"])
+        for key in ("sys.boot_completed", "ro.boot.verifiedbootstate", "ro.boot.flash.locked",
+                    "ro.boot.vbmeta.device_state", "ro.boot.slot_suffix"):
+            with self.subTest(key=key), patch.dict(self.props, {key: ""}), self.assertRaises(ValueError):
+                phone_review.baseline(read, lambda p: None)
+        collect.return_value = {"build": "different"}
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            phone_review.baseline(read, lambda p: None)
 
     def test_wrong_build_stops_before_dt(self):
         for key in ("ro.build.id", "ro.bootloader", "ro.product.device", "ro.boot.dtbo_idx"):

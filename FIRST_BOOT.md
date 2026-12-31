@@ -6,7 +6,7 @@
 
 | Environment | Confirmed | Remaining boundary |
 | --- | --- | --- |
-| Prior Android observation | Stallion MP1.0, Tensor G4, 8 GiB, CP3A.261005.005, DTBO index 8, bootloader stallion-17.0-15819938 | No authorized Stallion was visible to ADB during this review. Current build, lock state and slot are unknown. |
+| Android read-only checks | The USB checker requires the pinned Stallion MP1.0, Tensor G4, 8 GiB, CP3A.261005.005, DTBO index 8 and bootloader stallion-17.0-15819938. | Keep the current lock state, slot and observations local. Recheck after any software change. |
 | [Offline Google ZIP](docs/unixnu.md#inspect-android-17-boot-partitions) | Whole-file SHA-256 matched. Four merged DTBs matched the MP overlay 0x61306 revision 0x10000 and panel profile. Header, bounds, LZ4 and AVB structure checked. | Signature acceptance and actual load addresses remain untested. |
 | [QEMU EFI](docs/efi-xnu.md) | Native XNU passed 20 checkpoints. Prelinked XNU reached root discovery. The md0 guest reached 37 checkpoints, including an EL0 PID 1 that read a fresh 32-byte test file. | The runtime used virtual GICv3, timer and ramfb devices. It did not boot Android hardware or production Apple userspace. |
 | [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
@@ -21,16 +21,17 @@ The physical modem, PCIe link, DMA, radio and storage are outside the entry diag
 3. **Observation.** The [Komodo board](https://github.com/Trijal08/UniXNU-komodo/blob/70c3ed2402575c5049cd354e51b803b848b5f9f4/board.toml) uses a [caimito platform description](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Platforms/Google/caimitoPkg/caimito.dsc) with a different RAM assumption and display geometry. Matching the Stallion 1080 x 2424 panel, Exynos UART, GICv3 and 24.576 MHz timer descriptions alone does not confirm early access. Establish an authorized debug capture or verified bootloader display handoff first. An unchanging logo, black screen, USB disconnect or watchdog reset is inconclusive.
 4. **Recovery.** Confirm a current backup, supported recovery path and matching official software before any future test. No restore or hardware reset was exercised here.
 
-## Next permitted observation
+## Repeatable Android observation
 
-With the owner present and Android already running, connect an authorized ADB cable. The following commands run on the host. Use a single authorized device or a locally selected ANDROID_SERIAL. Do not publish its serial, raw device tree or private logs.
+With Android already running and an authorized USB cable, run the following on the host. Keep any saved report under the ignored `build/` directory.
 
 ```sh
-python tools/phone_review.py --device
-python tools/ram.py
+python tools/phone_review.py --usb
 ```
 
-The first check reads selected properties and eight targeted memory descriptors. It stops on a changed build, bootloader or overlay. A null range means unreadable or unavailable. The second cross-checks bank topology and no-map names. Neither operation goes into bootloader mode. Do not infer permission to allocate memory from a readable descriptor. A changed build requires a new matching [Google release](https://developers.google.com/android/images#stallion) and a new offline review.
+The command pins the USB transport, even if wireless ADB is active. It checks Android boot completion, a locked green boot, the slot, firmware identity, bank topology and no-map names. An access denial on one of the eight targeted memory descriptors yields a null range. Unexpected lengths, disconnects or a changed baseline fail the check. The separate `--device` mode remains available for selected ADB observations without the USB baseline requirements.
+
+The display size, DSI connector and DT node names only describe Android. They cannot establish a framebuffer address, early console access, interrupt delivery or safe RAM ownership. A bootloader report of `get_unlock_ability=1` concerns permission to unlock. It establishes neither an unlocked state nor RAM boot support. A changed build requires a new matching [Google release](https://developers.google.com/android/images#stallion) and a new offline review.
 
 Stop after reporting the observations. Any change of device state requires a new explicit owner decision. If a later review needs bootloader evidence, specify exactly which read-only observations are needed and request permission before leaving Android. There is no automated boot, flash or unlock step.
 
