@@ -47,6 +47,20 @@ def check_tree(tree, size):
         raise ValueError("Stallion MP panel or touch geometry differs from the profile")
 
 
+def stock_display_handoff(tree):
+    decon = "/drmdecon@19470000"
+    if (tree.text(decon, "compatible") != "samsung,exynos-decon" or
+            tree.text("/gs-drm-connector/panel@0", "label") != "google-staea"):
+        raise ValueError("unexpected stock DECON or panel family")
+    simple = []
+    for node in tree.children("/chosen"):
+        compat = tree.prop(node, "compatible", optional=True) or b""
+        if b"simple-framebuffer" in compat.split(b"\0"):
+            simple.append(node)
+    return {"decon_memory_region_present": tree.prop(decon, "memory-region", optional=True) is not None,
+            "simple_framebuffer_nodes": len(simple), "early_scanout_verified": False}
+
+
 def check_inputs(folder, libfdt, size):
     prefix, ident, sha = inventory.TARGETS["stallion"]
     base = inventory.checked(folder / (prefix + "-zumapro-a1-ipop.dtb"), inventory.BASE)

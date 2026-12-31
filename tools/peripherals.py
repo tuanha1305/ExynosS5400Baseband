@@ -34,17 +34,10 @@ SUPPLIERS = {
 }
 
 
-def collect(read):
-    for key, value in (("ro.product.device", "stallion"), ("ro.board.platform", "zumapro"),
-                       ("ro.boot.hardware.revision", "MP1.0"), ("ro.boot.boot_devices", "13200000.ufs")):
-        if read("getprop", key) != value:
-            raise ValueError("unexpected production board property " + key)
-    build = read("getprop", "ro.build.id")
-    index = read("getprop", "ro.boot.dtbo_idx")
-    if not re.fullmatch(r"[A-Z0-9.]+", build) or not re.fullmatch(r"[0-9]+", index):
-        raise ValueError("missing build or ambiguous DTBO selection")
+def checked_bindings(read, roles):
     result = {}
-    for role, (bus, device, driver, module, node) in BINDINGS.items():
+    for role in roles:
+        bus, device, driver, module, node = BINDINGS[role]
         path = f"/sys/bus/{bus}/devices/{device}"
         expected = {"driver": f"/sys/bus/{bus}/drivers/{driver}",
                     "of_node": "/sys/firmware/devicetree/base/" + node}
@@ -61,6 +54,33 @@ def collect(read):
         result[role] = dict(bus=bus, device=device, driver=driver, node="/" + node)
         if module:
             result[role]["module"] = module
+    return result
+
+
+def display_handoff(read):
+    # The panel family is public board metadata. Never record the panel suffix.
+    checked_bindings(read, ("display", "dsi", "dphy", "panel"))
+    panel = read("getprop", "ro.boot.primary_panel_drv")
+    if not re.fullmatch(r"panel-google-staea(?:\.[0-9a-fA-F]+)?", panel):
+        raise ValueError("unexpected boot panel family")
+    props = set(read("ls", "-1", "/proc/device-tree/" + BINDINGS["display"][4]).splitlines())
+    if not {"reg", "compatible", "decon,id"} <= props:
+        raise ValueError("incomplete DECON property listing")
+    return {"panel_family_matches": True, "display_bindings_match": True,
+            "decon_memory_region_present": "memory-region" in props,
+            "early_scanout_verified": False}
+
+
+def collect(read):
+    for key, value in (("ro.product.device", "stallion"), ("ro.board.platform", "zumapro"),
+                       ("ro.boot.hardware.revision", "MP1.0"), ("ro.boot.boot_devices", "13200000.ufs")):
+        if read("getprop", key) != value:
+            raise ValueError("unexpected production board property " + key)
+    build = read("getprop", "ro.build.id")
+    index = read("getprop", "ro.boot.dtbo_idx")
+    if not re.fullmatch(r"[A-Z0-9.]+", build) or not re.fullmatch(r"[0-9]+", index):
+        raise ValueError("missing build or ambiguous DTBO selection")
+    result = checked_bindings(read, BINDINGS)
 
     touch = read("ls", "-1", "/sys/bus/spi/devices/spi20.0/input")
     if not any(re.fullmatch(r"input[0-9]+", name) for name in touch.splitlines()):

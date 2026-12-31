@@ -49,11 +49,11 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 
 | Local path | SHA-256 |
 | --- | --- |
-| `build/first-entry/entry.Image` | `8c98ac9f43c5f292cbef288e6a2795681c88be836f390aa22d5bc9a595bad836` |
-| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `cc7de1d936700abdf7c6dcbb598f659c6848d4679622aed83f4b278d4a246923` |
-| `build/uefi/StallionReview.efi` | `913378f509c1e94ba01708bdca62bde04a6b8612325c021e0de346cd4cbab105` |
-| `build/uefi/STALLION_REVIEW.Fv` | `9a5b0047ae75c43512b30d5ecc80ce5bb2b727aef3d69df61158b52dcfbd8f26` |
-| `build/bootshim/xnu.Image` | `3b5cde846c70f9432d7daead1c08b3e089053d597eebd33bc39a3a5879ab321c` |
+| `build/first-entry/entry.Image` | `62c74ac139c4407aab43c3f8ecfd41920dda4c94b8bf1cd9156dfb6fb3b32ea5` |
+| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `2be303a5b300a012522a9b5d3df6bacd1e0ded80fa1ca39b9267f7777870700f` |
+| `build/uefi/StallionReview.efi` | `cb9c29045d8248f548241925928e373dd4d376cca14240f5606a47cad05bb879` |
+| `build/uefi/STALLION_REVIEW.Fv` | `2c1bf46c047c9de8ee66684721641c6fb435c158e0f441c327649b478212677a` |
+| `build/bootshim/xnu.Image` | `a00ca099097318d02d3de3764f974951f7a8226761834c0bc28b6baa66ab4b3f` |
 | `build/bootshim/xnu.dtb` | `5ca294348517eb0af898508ded634c187b1af7f8dc0a8104fdc40f2b4cb31de0` |
 | `build/bootshim/XnuLoader.efi` | `672b948ce130a02b1008d01d15ee75271fa7c92dbc98e4540f99511976316549` |
 | `build/unixnu/stallion-native/kernel.macho` | `1e6b70803c56551df05d864346a0252cc3b7d7b1e33e51044e74415f3c66f4ac` |
@@ -61,8 +61,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 
 ## Test record
 
-The USB and entry update passed 112 host Python tests and 62 ARM64 entry runs under QEMU. The host repacked the test image after checking the updated placement evidence. The earlier EFI and XNU results below used separate binaries.
+The [display handover update](docs/uefi.md#where-the-display-address-comes-from) passed 114 host Python tests, 62 ARM64 entry runs and 164 QEMU cases across seven BootShim modes. The SEC tests include two accepted framebuffer references and nine rejected descriptions. The rebuilt EFI chain reached 20, 26 and 37 checkpoints respectively in native, prelinked and RAM disk mode, using the existing kernel builds. All three wrong-board controls and twelve malformed EFI inputs behaved as expected. The host repacked the offline diagnostic after checking the updated placement evidence.
 
-The host ran 108 Python tests, C and C++ checks, ARM64 and ARM64e link checks, the SecureDT reader and the standalone interrupt diagnostic. Clean Linux build directories were used for the Mu firmware and review volume. The runs reused the existing local XNU kernel builds. The seven previous bootshim modes passed 153 cases. The EFI XNU path passed three positive profiles and three wrong-board controls including stale map retries. Twelve malformed inputs stopped before exit. The Android entry tests and the generic EFI host tests were separate.
+The previous host review also ran C and C++ checks, ARM64 and ARM64e link checks, the SecureDT reader and the standalone interrupt diagnostic. Clean Linux build directories were used for the Mu firmware and review volume. The Android entry tests and the generic EFI host tests were separate.
 
 The independent storage profiles still mount APFS read-only as data, verify the 8193-byte file and read SystemVersion.plist from the 21H461 restore volume. The direct userspace mount remains denied. Root authentication still returns EAUTH (80) on the available APFS root probes. See [storage results](docs/storage.md) and [system root limits](docs/system-root.md). An accepted installed snapshot and corresponding authentication material remain unverified. No authentication policy was changed.

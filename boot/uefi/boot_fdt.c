@@ -76,7 +76,7 @@ static int read_reserved(const void *dt, struct boot_fdt *out)
     return node == -FDT_ERR_NOTFOUND ? 0 : -1;
 }
 
-int boot_fdt_reserved(const void *dt, uint64_t start, uint64_t end)
+static int reserved_except(const void *dt, uint64_t start, uint64_t end, int owner)
 {
     int count = fdt_num_mem_rsv(dt);
     if (count < 0 || start >= end)
@@ -92,6 +92,7 @@ int boot_fdt_reserved(const void *dt, uint64_t start, uint64_t end)
         return parent != -FDT_ERR_NOTFOUND;
     int node;
     fdt_for_each_subnode(node, dt, parent) {
+        if (node == owner) continue;
         // Preserve fixed exclusions even on disabled nodes, as in stallion.py.
         // A pool with only a size has no fixed address in this tree.
         if (!fdt_getprop(dt, node, "reg", NULL) && fdt_getprop(dt, node, "size", NULL))
@@ -105,6 +106,51 @@ int boot_fdt_reserved(const void *dt, uint64_t start, uint64_t end)
                 return 1;
     }
     return node != -FDT_ERR_NOTFOUND;
+}
+
+int boot_fdt_reserved(const void *dt, uint64_t start, uint64_t end)
+{
+    return reserved_except(dt, start, end, -1);
+}
+
+// A simple-framebuffer memory-region takes precedence over reg. Require an
+// unambiguous fixed child of /reserved-memory. Never fall back on a bad link.
+static int display_range(const void *dt, int parent, int node, struct boot_fdt *out)
+{
+    int owner = -1;
+    struct boot_range *fb = &out->framebuffer;
+    if (fdt_getprop(dt, node, "memory-region", NULL)) {
+        uint32_t handle = word(dt, node, "memory-region");
+        if (!handle || handle == ~0U) return -1;
+        int p = -1;
+        while ((p = fdt_next_node(dt, p, NULL)) >= 0) {
+            if (word(dt, p, "phandle") != handle && word(dt, p, "linux,phandle") != handle)
+                continue;
+            if (owner >= 0 || fdt_get_phandle(dt, p) != handle ||
+                (fdt_getprop(dt, p, "phandle", NULL) && word(dt, p, "phandle") != handle) ||
+                (fdt_getprop(dt, p, "linux,phandle", NULL) && word(dt, p, "linux,phandle") != handle))
+                return -1;
+            owner = p;
+        }
+        int rmem = fdt_path_offset(dt, "/reserved-memory");
+        if (p != -FDT_ERR_NOTFOUND || owner < 0 || rmem < 0 || !active(dt, rmem) ||
+            fdt_parent_offset(dt, owner) != rmem || !active(dt, owner) ||
+            fdt_getprop(dt, owner, "reusable", NULL) ||
+            ranges(dt, rmem, owner, fb, 1) != 1)
+            return -1;
+        // The review deliberately rejects contradictory duplicate descriptions.
+        if (fdt_getprop(dt, node, "reg", NULL)) {
+            struct boot_range other;
+            if (ranges(dt, parent, node, &other, 1) != 1 ||
+                other.base != fb->base || other.size != fb->size)
+                return -1;
+        }
+        for (unsigned i = 0; i < BOOT_RESERVED_COUNT; ++i)
+            if (out->reserved[i].size && out->reserved[i].base == fb->base) return -1;
+    } else if (ranges(dt, parent, node, fb, 1) != 1) {
+        return -1;
+    }
+    return reserved_except(dt, fb->base, fb->base + fb->size, owner) ? -1 : 0;
 }
 
 static int read_display(const void *dt, struct boot_fdt *out)
@@ -123,7 +169,7 @@ static int read_display(const void *dt, struct boot_fdt *out)
             return -1;
         int parent = (fdt_getprop(dt, chosen, "#address-cells", NULL) ||
                       fdt_getprop(dt, chosen, "#size-cells", NULL)) ? chosen : 0;
-        if (out->framebuffer.size || ranges(dt, parent, node, &out->framebuffer, 1) != 1)
+        if (out->framebuffer.size || display_range(dt, parent, node, out))
             return -1;
         out->width = word(dt, node, "width");
         out->height = word(dt, node, "height");

@@ -39,6 +39,28 @@ class PeripheralTest(unittest.TestCase):
         self.assertEqual(report["bindings"]["panel"]["driver"], "panel-gs-staea")
         self.assertEqual(report["dtbo_index"], 8)
 
+    def test_boot_panel_and_live_decon(self):
+        panel = ("getprop", "ro.boot.primary_panel_drv")
+        props = ("ls", "-1", "/proc/device-tree/drmdecon@19470000")
+        self.reads[panel] = "panel-google-staea.01234567"
+        self.reads[props] = "reg\ncompatible\ndecon,id"
+
+        def observe():
+            return peripherals.display_handoff(lambda *key: self.reads[key])
+
+        result = observe()
+        self.assertTrue(result["display_bindings_match"])
+        self.assertNotIn("01234567", str(result))
+        self.assertFalse(result["decon_memory_region_present"])
+        self.reads[props] += "\nmemory-region"
+        self.assertTrue(observe()["decon_memory_region_present"])
+        self.assertFalse(observe()["early_scanout_verified"])
+        for key, value in ((panel, "panel-google-km4"), (panel, "panel-google-staeaX"),
+                           (props, ""), (("readlink", "-f", "/sys/bus/mipi-dsi/devices/19440000.drmdsim.0/of_node"),
+                                         "/sys/firmware/devicetree/base/gs-drm-connector/panel@1")):
+            with self.subTest(key=key), patch.dict(self.reads, {key: value}), self.assertRaises(ValueError):
+                observe()
+
     def test_unknown_build_is_reported(self):
         self.reads["getprop", "ro.build.id"] = "CP3A.261005.005.A1"
         self.assertFalse(self.collect()["matches_reference_build_id"])

@@ -113,8 +113,12 @@ def check_images(outer, libfdt, board, build, radio, index, digest, *, boot=Fals
         size = uefi.display_profile()
         table = data["dtbo.img"]
         overlay = select_overlay(table[:struct.unpack_from(">I", table, 4)[0]], 0x61306, expected_index=8)
+        displays = []
         for base in dtbs(data["vendor_kernel_boot.img"]):
-            uefi.check_tree(Tree(libfdt, base, overlay), size)
+            merged = Tree(libfdt, base, overlay)
+            uefi.check_tree(merged, size)
+            displays.append(uefi.stock_display_handoff(merged))
+        report["display_handoff"] = displays
         if result["matched_bases"] != 4:
             raise ValueError("expected four Android 17 base trees")
         report.update(boot_layout=layout, bootloader=boot_layout.BOOTLOADER, overlay_index=8)

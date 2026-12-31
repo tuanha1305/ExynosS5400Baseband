@@ -38,3 +38,19 @@ class UefiTest(unittest.TestCase):
         with patch.object(uefi.peripherals, "collect", return_value={"display_pixels": [1344, 2992]}):
             with self.assertRaisesRegex(ValueError, "physical display"):
                 uefi.check_device(Mock(), uefi.display_profile())
+
+    def test_display_handoff_evidence(self):
+        tree = Mock()
+        tree.text.side_effect = ["samsung,exynos-decon", "google-staea"] * 2 + ["wrong"]
+        tree.children.return_value = ["/chosen/fb", "/chosen/other"]
+        tree.prop.side_effect = [b"vendor,panel\0simple-framebuffer\0", None, b"\0\0\0\1",
+                                 b"simple-framebuffer-copy\0", None, None]
+        present = uefi.stock_display_handoff(tree)
+        self.assertEqual(present["simple_framebuffer_nodes"], 1)
+        self.assertTrue(present["decon_memory_region_present"])
+        self.assertFalse(present["early_scanout_verified"])
+        absent = uefi.stock_display_handoff(tree)
+        self.assertEqual(absent["simple_framebuffer_nodes"], 0)
+        self.assertFalse(absent["decon_memory_region_present"])
+        with self.assertRaisesRegex(ValueError, "DECON"):
+            uefi.stock_display_handoff(tree)

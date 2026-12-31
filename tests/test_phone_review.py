@@ -51,8 +51,9 @@ class PhoneReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reg format"):
             phone_review.review(self.read, phone_review.reg)
 
+    @patch("tools.phone_review.peripherals.display_handoff", return_value={"early_scanout_verified": False})
     @patch("tools.phone_review.ram.collect")
-    def test_stock_usb_baseline(self, collect):
+    def test_stock_usb_baseline(self, collect, display):
         collect.return_value = {"build": self.props["ro.build.id"]}
         self.props.update({"sys.boot_completed": "1", "ro.boot.verifiedbootstate": "green",
                            "ro.boot.vbmeta.device_state": "locked"})
@@ -66,6 +67,8 @@ class PhoneReviewTest(unittest.TestCase):
 
         result = phone_review.baseline(read, lambda p: None)
         self.assertTrue(result["android_observations"]["physical_size_matches"])
+        self.assertFalse(result["display_handoff"]["early_scanout_verified"])
+        display.assert_called_once_with(read)
         self.assertFalse(result["android_observations"]["gic_node_present"])
         self.assertNotIn("unrelated", str(result))
         self.assertFalse(result["physical_boot_ready"])

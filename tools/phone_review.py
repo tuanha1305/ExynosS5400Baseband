@@ -6,11 +6,12 @@ import struct
 import subprocess
 
 if __package__:
-    from . import android, boot_layout, firmware, ram
+    from . import android, boot_layout, firmware, peripherals, ram
 else:
     import android
     import boot_layout
     import firmware
+    import peripherals
     import ram
 
 
@@ -68,6 +69,7 @@ def baseline(read, binary):
     check()
     result = review(read, binary)
     result["ram"] = ram.collect(read)
+    result["display_handoff"] = peripherals.display_handoff(read)
     nodes = set(read("ls", "-1", ram.DT).splitlines())
     # Return only membership checks, never a directory listing or display dump.
     result["android_observations"] = {

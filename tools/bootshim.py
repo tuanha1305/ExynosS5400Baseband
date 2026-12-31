@@ -314,6 +314,29 @@ def main():
     exercise("EL1", guest, "panel.dtb", memory + reservations + display)
     exercise("EL2", guest, "panel.dtb", memory + reservations + display, el2=True)
     exercise("disabled display", guest, "disabled.dtb", memory + reservations + absent)
+    if guest == "capture":
+        # Decode the very same scanout using a reserved-memory reference.
+        reg = "reg = <0 0x55000000 0x00b00000>;"
+        linked = template.replace(reg, "memory-region = <&screen>;").replace(
+            "ranges;", "ranges; screen: screen@55000000 { " + reg + " no-map; };")
+        both = linked.replace("memory-region =", reg + " memory-region =")
+        for name, text, ok in (
+            ("region", linked, True), ("matching", both, True),
+            ("conflicting", both.replace(reg, "reg = <0 0x56000000 0x00b00000>;", 1), False),
+            ("dangling", both.replace("<&screen>", "<0x123456>"), False),
+            ("multiple", both.replace("<&screen>", "<&screen &screen>"), False),
+            ("disabled-region", linked.replace("screen@55000000 {", 'screen@55000000 { status = "disabled";'), False),
+            ("dynamic", linked.replace(reg, "size = <0x00b00000>;"), False),
+            ("reusable", linked.replace(reg + " no-map;", reg + " reusable;"), False),
+            ("protected", linked.replace("screen: screen@55000000", "screen: sec_dram@55000000")
+                         .replace("sec_dram {", "other {"), False),
+            ("alias", linked.replace("0x53000000", "0x55001000"), False),
+            ("non-reserved", linked.replace("screen: screen@", "screen@")
+                             .replace("memory@40000000 {", "screen: memory@40000000 {"), False),
+        ):
+            (OUT / "region.dts").write_text(text)
+            run("dtc", "-q", "-I", "dts", "-O", "dtb", "-o", "region.dtb", "region.dts")
+            exercise(name, guest, "region.dtb", memory + reservations + display if ok else ["FDT rejected"])
     if guest in dxe.DISPLAY_MODES:
         exercise("missing ramfb", guest, "panel.dtb", memory + reservations + display, display=False)
     if guest in dxe.LOADER_MODES:

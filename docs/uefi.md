@@ -4,6 +4,16 @@ The [Mu DSC fragment](../boot/uefi/StallionDisplay.dsc.inc) supplies Pixel 10a S
 
 The [Komodo configuration](https://github.com/Trijal08/UniXNU-komodo/blob/70c3ed2402575c5049cd354e51b803b848b5f9f4/board.toml) selects caimito model 0. Its [DSC](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Platforms/Google/caimitoPkg/caimito.dsc) assumes a 16 GiB board and its [memory map](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Platforms/Google/caimitoPkg/Library/MemoryMapLib/MemoryMapLib.c) hardcodes a display reservation. The other caimito models with the same resolution as Stallion also inherit those assumptions. Do not select any of them for this device.
 
+## Where the display address comes from
+
+Komodo's [SimpleFb driver](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Silicium/SiliciumPkg/Drivers/SimpleFbDxe/SimpleFb.c) looks up a named display reservation and sets the pixel stride to the configured width. Model 0 specifies 1344 × 2992. The [legacy display build](https://github.com/Trijal08/UniXNU-komodo/blob/70c3ed2402575c5049cd354e51b803b848b5f9f4/scripts/build-gop-legacy-display.py) operates on a prelinked kernel candidate. Neither supplies a runtime scanout address for Stallion.
+
+Google's [Caimito 6.1 Exynos driver](https://android.googlesource.com/kernel/google-modules/display/samsung/+/b7ce8097a8ec334143f2ec6397c5c72e62557b27/exynos_drm_fb.c#551) looks up the display controller's first `memory-region` phandle during handover. This is a comparison with another board and kernel release. For the pinned Android 17 Stallion archive, the [offline inspection](unixnu.md#inspect-android-17-boot-partitions) now records the DECON property and counts simple framebuffers under `/chosen` separately for each merged DTB. None of the four trees supplied either description. A bootloader can modify the tree before entry.
+
+The [USB check](../FIRST_BOOT.md#repeatable-android-observation) compares the boot panel family with the expected active DSI driver and panel node, checks the DECON, DSI and PHY bindings and records only whether DECON lists `memory-region`. The Android panel and its physical dimensions do not establish the pixel layout used by the bootloader. An unreadable live `/chosen` leaves runtime handover unknown.
+
+The [shared DTB reader](../boot/uefi/boot_fdt.c) follows the [simple-framebuffer binding](https://github.com/torvalds/linux/blob/master/Documentation/devicetree/bindings/display/simple-framebuffer.yaml) when a `memory-region` reference is present. It requires one active, fixed, non-reusable reservation. The review also rejects a contradictory `reg`, a protected reservation, another overlapping reservation or a reservation-table conflict. This conservative check may reject a legitimate redundant description. The framebuffer remains excluded from firmware allocation even when the description passes.
+
 ## Build on the host
 
 Use Python 3, Clang and LLD with AArch64 COFF support. Set `CLANG` and `LLD` for versioned tools such as `clang-20` and `ld.lld-20`. The following source checkouts need no submodules or proprietary binaries.
