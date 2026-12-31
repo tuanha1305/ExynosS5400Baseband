@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from . import boot_layout, cp4a, cp4a_access, cp4a_placement as placement, cp4a_relay as relay, cp4a_runtime
-from . import entry_screen, entry_signal, first_entry, handoff_tree, inventory
+from . import entry_screen, entry_signal, first_entry, handoff_image, handoff_tree, inventory
 
 OUT = cp4a.OUT / "marker"
 
@@ -143,6 +143,7 @@ class Probe:
     control: bytes = b""
     trace: dict = None
     boot_log: BootLog = None
+    frame_bytes: int = 0
 
     def check(self, ask, layout, pointer, el):
         base = layout.image[0]
@@ -213,6 +214,12 @@ def build(folder, core, raw, *, guarded=False):
     first_entry.build(core, folder, cp4a=True, relay_token=token, virt_preflight=guarded)
     prefix = (folder / "relay-prefix.bin").read_bytes()
     image = relay.assemble(prefix, raw, guarded_vm=guarded)
+    frame_bytes = 0
+    if guarded:
+        # Exercise the host v4 parser before the VM gets a single byte. Never
+        # persist the wrapper or mix the fixture with signed Google metadata.
+        fields, image = handoff_image.decode_vm(handoff_image.encode(image), image)
+        frame_bytes = fields["end"]
     (folder / "virt-relay.bin").write_bytes(image)
     lines = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
     symbols = {s.split()[2]: int(s.split()[0], 16) for s in lines if len(s.split()) == 3}
@@ -224,7 +231,7 @@ def build(folder, core, raw, *, guarded=False):
         raise ValueError("invalid VM tree workspace")
     if guarded != ("preflight" in symbols):
         raise ValueError("wrong preflight build")
-    return Probe(folder, symbols, token, guarded=guarded)
+    return Probe(folder, symbols, token, guarded=guarded, frame_bytes=frame_bytes)
 
 
 def verify(log, record, layout, sections, el, token=None):
@@ -354,6 +361,7 @@ def run(core, capture, library, *, kernel=None, header=None):
                                            layout.image[1] + relay.OFFSET, layout.tree_window[0])
                     exercise(replace(probe, reason=cp4a_access.DENIED[fault]))
                 results[f"el{el}"].update(preflight_observed=True, rejected_before_stack=list(faults),
+                                          v4_roundtrips=2, v4_page_extents=[first.frame_bytes, probe.frame_bytes],
                                           rejected_incompatible=2,
                                           traced_prefixes=len(traces),
                                           deepest_stack_store=max(t["deepest_stack_store"] for t in traces))

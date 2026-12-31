@@ -534,6 +534,13 @@ factory exclusion profile. Only the stopped review uses the extended
 runtime ABL bound in the binary. The running guest receives QEMU devices,
 synthetic boot parameters and a synthetic initramfs.
 
+Each freshly built guarded relay is wrapped in an unsigned Android v4
+frame in host memory. The decoder requires a QEMU tag, zero padding, no
+ramdisk or signature, a bounded legacy LZ4 stream and exact payload equality.
+The VM receives the decoded bytes. The frame is never saved. The two direct
+GKI boots remain independent controls. This checks host framing and handoff
+without exercising a Pixel bootloader or the USB transport.
+
 The virtual root bus keeps two address cells and narrows the size field
 of each direct child's reg tuples from two cells to one. The runner
 decodes every converted tuple and requires the original address and
@@ -559,3 +566,50 @@ log and resources pass verification. An interrupted run retains the last
 marked boot state with `passed` false. The complete suite replaces this
 record with its aggregate report. These host checkpoints cannot survive
 a hang on a phone that has no attached debugger.
+
+## CP4A stock boot verification
+
+Use the [December stock inputs](../FIRST_BOOT.md#december-stock-recovery-files)
+and the matching local `build/cp4a/review.json`, entry and offline wrapper.
+Install OpenSSL on PATH, Python LZ4, Capstone and libfdt. Save the raw
+[AOSP avbtool.py](https://android.googlesource.com/platform/external/avb/+/761178607206f4cb2af79ed9eec52d8cbd814adb/avbtool.py)
+under the ignored recovery directory. The checker accepts SHA-256
+`e5a664a38db623da00f080219bc0ee60a640a9dc4a872803616fae4938ac749b`
+and runs a private copy of those checked bytes.
+
+```sh
+python3 -m tools.cp4a_envelope \
+    --archive .work/stallion-cp4a.261205.008.b4-factory-1286adac.zip \
+    --avbtool build/private/cp4a/recovery/avbtool.py
+```
+
+The root of this offline comparison is the pinned Google factory set. The
+checker verifies the signature on `vbmeta`, checks the two [AVB chain
+descriptors](https://android.googlesource.com/platform/external/avb/+/761178607206f4cb2af79ed9eec52d8cbd814adb/README.md)
+against the signing keys and rollback index locations for `boot` and
+`init_boot`, and verifies both child signatures. The hash descriptors for
+`vendor_boot`, `vendor_kernel_boot` and `dtbo` must match the signed root.
+Each of the five payload digests includes its descriptor salt. The test does
+not cover dynamic partitions, device trust anchors or stored rollback values.
+
+The [v4 header](https://source.android.com/docs/core/architecture/bootloader/boot-image-header)
+of this stock boot image declares zero signature bytes. Two more signed
+VBMeta blocks occupy part of the next 16 KiB after the aligned kernel.
+The verifier checks their individual scopes and the remaining zero padding.
+
+| Covered data in stock boot | Bytes |
+| --- | ---: |
+| GKI generic kernel, exact legacy LZ4 stream | 16,669,483 |
+| GKI boot, header page and padded kernel | 16,674,816 |
+| Outer boot hash, including the certificate area | 16,691,200 |
+| Whole factory file checked separately by SHA-256 | 67,108,864 |
+
+The decoded kernel has 35,772,928 bytes. Its [ARM64 Image header](https://docs.kernel.org/arch/arm64/booting.html)
+requests 36,438,016 bytes in memory. In the pinned ABL the reviewed
+zero-offset, nonzero-size path compares this field with 192 MiB plus one
+using an unsigned lower-than branch. The checker separately enforces the
+repository's smaller input bounds. Neither the memory comparison nor the
+factory file length establishes a transfer limit. The [AOSP Fastboot
+client](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fastboot/fastboot.cpp#2514)
+requests download and boot separately. Earlier CP3A observations cannot
+establish either outcome for CP4A. No test here contacts the device.

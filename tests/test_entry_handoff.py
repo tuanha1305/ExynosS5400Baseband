@@ -93,7 +93,12 @@ class HandoffTest(unittest.TestCase):
     def test_multi_block_legacy_framing(self):
         raw = fixture() + bytes(8 << 20)
         data = handoff_image.encode(raw)
-        fields = handoff_image.check(data, raw)
+        fields, decoded = handoff_image.decode_vm(data, raw)
+        self.assertEqual(decoded, raw)
+        self.assertEqual(handoff_image.check(data, raw), fields)
+        for invalid in (data[:-1], data + bytes(4096)):
+            with self.assertRaises(ValueError):
+                handoff_image.decode_vm(invalid, raw)
         self.assertEqual(fields["end"], len(data))
         self.assertEqual(fields["ramdisk"], 0)
         self.assertEqual(fields["signature"], 0)

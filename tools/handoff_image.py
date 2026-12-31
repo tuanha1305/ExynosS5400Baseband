@@ -54,15 +54,23 @@ def encode(image):
     return header.ljust(boot_layout.PAGE, b"\0") + compressed.ljust(boot_layout.align(len(compressed)), b"\0")
 
 
-def check(data, image):
+def decode_vm(data, image):
+    """Return the bytes decoded from the unsigned, QEMU-tagged v4 fixture."""
     fields = boot_layout.header(data)
     end = boot_layout.PAGE + fields["kernel"]
-    if (len(data) != fields["end"] or fields["ramdisk"] or fields["signature"] or
+    if (len(data) != fields["end"] or len(data) > 64 << 20 or not 64 <= len(image) <= 64 << 20 or
+            fields["ramdisk"] or fields["signature"] or
             any(data[12:20]) or any(data[44:boot_layout.PAGE]) or any(data[end:]) or
-            image[56:60] != b"QEMU" or
-            boot_layout.unpack_legacy(data[boot_layout.PAGE:end], len(image)) != image):
-        raise ValueError("invalid VM v4 framing or roundtrip")
-    return fields
+            image[56:60] != b"QEMU"):
+        raise ValueError("invalid VM v4 framing")
+    decoded = boot_layout.unpack_legacy(data[boot_layout.PAGE:end], len(image))
+    if decoded != image:
+        raise ValueError("invalid VM v4 roundtrip")
+    return fields, decoded
+
+
+def check(data, image):
+    return decode_vm(data, image)[0]
 
 
 def package():

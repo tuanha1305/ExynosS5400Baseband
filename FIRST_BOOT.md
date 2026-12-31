@@ -218,7 +218,9 @@ hardware action or Android recovery.
 
 **QEMU only.** The [combined handoff](docs/entry.md#guarded-cp4a-handoff-to-virtual-linux)
 passed 28 cases across EL1 and EL2. Two direct boots and four relayed
-boots reached the Linux test PID 1. Twelve invalid layouts stopped
+boots reached the Linux test PID 1. For all four relays the host decoded
+an in-memory 20,570,112-byte Android v4 test frame and checked every byte
+before loading the decoded payload into QEMU. Twelve invalid layouts stopped
 without stores, four incompatible roots stopped before reading the GKI
 header, and six stale inputs stopped without writing the tree copy.
 The deepest prefix stack store observed was 992 bytes. A separate
@@ -227,13 +229,27 @@ PID 1. Local reports under `build/cp4a/marker/guarded/` are private.
 
 | File | SHA-256 |
 | --- | --- |
-| `result.json` | `73f67c182a275c28a6e018fc22a356713d525ef56fd1f5682ef8486809c2fb52` |
+| `result.json` | `b23c9b6ebac38bcdc7d1e4f86cf3cf188746ca7bdb8cf1a40efc4b1d5eb29325` |
 | `interrupted.json` | `f2952f7250c475b4e6dae10097457d0ad09a13207fff8696190a23d527d94fc2` |
 
 The kernel here is Google's GKI with virtual hardware. Physical marker
 delivery, XNU entry on the phone, custom transport, firmware memory
 ownership and early failure output remain unverified. Keep Android
 running. No hardware recovery step is needed for this review.
+
+### December boot image checks
+
+**Offline only.** The [CP4A verifier](docs/entry.md#cp4a-stock-boot-verification)
+checked five signed VBMeta blocks and five partition payloads from the pinned
+factory files. The kernel memory size of 36,438,016 bytes fits the 192 MiB
+comparison in the reviewed ARM64 loader path. The Fastboot download limit
+on this build remains unknown. The 20 KiB diagnostic passes the size check
+only. It remains unsigned and must stay on the host.
+
+The report `build/cp4a/envelope/result.json` has SHA-256
+`ab731289a15489dc300dd2175b570d84149c8b3b550a52eb6fee47ccd4ea8668`.
+All 335 host tests passed. The 133 Linux tests covering CP4A and the
+handoff are a subset. No device command or partition change was required.
 
 ### December stock recovery files
 
