@@ -30,13 +30,21 @@ python3 -m tools.cp4a_early --edk2 .work/mu-core --capture build/private/cp4a/ru
 
 All nine cases ran at both EL1 and EL2. The capture review, null x0 and wrong-board paths recovered six fresh records. The review stopped with layout errors as expected for VM addresses. Missing cookie, damaged guard, occupied header and a previous valid record refused writes. The collector saw the old token in both stale cases and the verifier rejected it. Removing the backend or clearing the header lost the record. The report is `build/cp4a/early/result.json`. None of these tests boot XNU or establish physical retention.
 
-For an existing USB Android session the optional runtime mode of `tools.cp4a_console`
+For an existing Android session the optional runtime mode of `tools.cp4a_console`
 takes `--usb --baseline <stock-observation.json> --runtime <reviewed-folder> --init-boot <local-image>`.
 Keep the matching review JSON beside the image. This mode compares two reads of
 the same pstore file with the copy order, component sizes, padding, protected
 ranges and initrd bounds. It checks the local image and tree digests. It cannot
 prove a fresh boot, identify the loaded bytes or authorize any memory use.
 The separate `--handoff` mode still requires the exact original stock transcript.
+
+For wireless debugging over Tailscale, replace `--usb` with
+`--wireless <IPv4>:<connect-port>` after connecting ADB. Use the endpoint
+shown by `adb devices -l`. The pairing port is a separate service. The reader
+requires a single online Stallion at the exact endpoint and pins its transport
+ID for all device reads. A disconnect or transport change fails the check.
+The reader cannot pair devices, initiate connections or switch to another
+transport. Keep endpoints, pairing codes and raw logs out of the repository.
 
 ## CP4A entry output
 

@@ -72,6 +72,45 @@ class OutputTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 console.summarize(data, names)
 
+    def test_wireless_requires_exact_online_stallion(self):
+        endpoint = "192.0.2.1:34567"
+        row = endpoint + " device product:stallion device:stallion transport_id:17\n"
+        other = row.replace(endpoint, "usb-fixture").replace(":17", ":20")
+        with patch.object(console.subprocess, "run") as run:
+            for bad in ("", "host:1234", "192.0.2.1:65536", "192.0.2.1:0", endpoint + " "):
+                with self.assertRaises(ValueError):
+                    console.wireless_target(bad)
+            run.assert_not_called()
+            run.return_value = subprocess.CompletedProcess([], 0, (other + row).encode())
+            self.assertEqual(console.wireless_target(endpoint), ("-t", "17"))
+            self.assertEqual(run.call_args.args[0], ["adb", "devices", "-l"])
+            for invalid in ("", row * 2, row.replace(" device ", " offline "),
+                            row.replace("product:stallion", "product:komodo"),
+                            row.replace("device:stallion", "device:komodo"),
+                            row.replace(":17", ":0"), row.replace(":17", ":17 transport_id:18")):
+                run.return_value = subprocess.CompletedProcess([], 0, (other + invalid).encode())
+                with self.assertRaises(ValueError):
+                    console.wireless_target(endpoint)
+
+    def test_wireless_never_falls_back_to_usb(self):
+        endpoint = "192.0.2.1:34567"
+        pinned = ("-t", "17")
+        for last in (pinned, ("-t", "18")):
+            with patch.object(console, "wireless_target", side_effect=[pinned, last]), \
+                    patch.object(console.phone_review, "usb_target") as usb, \
+                    patch.object(console.phone_review, "usb_reader", return_value=lambda *_: "\n".join(ROOT)), \
+                    patch.object(console, "identity", return_value="_a"), \
+                    patch.object(console, "read_console", return_value=b"No kernel logs\n") as read:
+                if last == pinned:
+                    report = console.observe(wireless=endpoint)
+                    self.assertTrue(report["kernel_log_absent_notice"])
+                    self.assertNotIn(endpoint, json.dumps(report))
+                else:
+                    with self.assertRaises(ValueError):
+                        console.observe(wireless=endpoint)
+                read.assert_called_once_with(pinned)
+                usb.assert_not_called()
+
     def test_usb_stops_on_transport_or_slot_change_and_read_denial(self):
         target = ("-t", "123")
         for changed, slot, status in ((True, "_a", 0), (False, "_b", 0), (False, "_a", 1)):

@@ -46,7 +46,7 @@ A matching window provides geometry only. A display DMA address cannot establish
 
 **QEMU only.** The [output test](docs/ramoops.md#cp4a-entry-output) carried all six expected diagnostic values through a warm reset at EL1 and EL2. Two runs without a persistent backend recovered nothing. Two direct Linux boots rejected the unchanged placeholder. The eight instrumented runs matched the corresponding registers of the unmodified `entry.Image` on identical input trees. The local report is `build/cp4a/output/result.json`. The earlier CP3A comparison covered 68 entry signal cases and four virtual ramoops controls.
 
-The [USB reader](tools/cp4a_console.py) checks an existing Android console against a private baseline. A matching ABL record alone cannot distinguish a failed custom entry from an entry that ran and stopped. The offline image still parks before Linux and produces no persistent marker. Require an independently verified early output channel and memory ownership before proposing a hardware test. Never boot the VM harness on a phone.
+The [ADB reader](tools/cp4a_console.py) checks an existing Android console against a private baseline over USB or an explicitly selected wireless transport. A matching ABL record alone cannot distinguish a failed custom entry from an entry that ran and stopped. The offline image still parks before Linux and produces no persistent marker. Require an independently verified early output channel and memory ownership before proposing a hardware test. Never boot the VM harness on a phone.
 
 ### CP4A ramdisk handoff
 

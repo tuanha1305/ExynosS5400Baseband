@@ -1,6 +1,7 @@
 """Read-only CP4A output checks. Never print raw records, names, addresses or device IDs."""
 import argparse
 import hashlib
+import ipaddress
 import json
 from pathlib import Path
 import re
@@ -32,7 +33,7 @@ def summarize(raw, names, previous=None):
     if not 0 < len(raw) <= LIMIT:
         raise ValueError("missing or oversized console")
     if not {"chosen", "reserved-memory", "timer", "memory@80000000"} <= set(names):
-        raise ValueError("incomplete USB root listing")
+        raise ValueError("incomplete Android root listing")
     nodes = [n for n in names if n.startswith("uvm-")]
     if len(nodes) > 1 or (nodes and not NODE.fullmatch(nodes[0])):
         raise ValueError("ambiguous or invalid VM node")
@@ -63,7 +64,7 @@ def identity(read):
     if (firmware.phone_index(read, cp4a.BUILD, cp4a.RADIO) != 8 or
             read("getprop", "ro.bootloader") != cp4a.BOOTLOADER or
             read("getprop", "sys.boot_completed") != "1"):
-        raise ValueError("unexpected USB session")
+        raise ValueError("unexpected Android session")
     slot = read("getprop", "ro.boot.slot_suffix")
     if slot not in ("_a", "_b"):
         raise ValueError("unknown slot")
@@ -186,18 +187,39 @@ def _compare(raw, previous, sizes):
                 address_translation_verified=False, bootconfig_contents_verified=False)
 
 
-def usb(previous=None, *, handoff=False, runtime=None):
+def wireless_target(endpoint):
+    """Select one existing ADB transport. Never pair, connect or fall back to USB."""
+    host, _, port = endpoint.partition(":")
+    if (not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535 or
+            str(ipaddress.IPv4Address(host)) != host):
+        raise ValueError("expected an IPv4 ADB endpoint")
+    proc = subprocess.run(["adb", "devices", "-l"], capture_output=True, timeout=10)
+    rows = [line.split() for line in proc.stdout.decode("ascii").splitlines()]
+    matches = [row for row in rows if row[:1] == [endpoint]]
+    if (proc.returncode or len(matches) != 1 or matches[0][1:2] != ["device"] or
+            "product:stallion" not in matches[0] or "device:stallion" not in matches[0]):
+        raise ValueError("expected one connected Stallion endpoint")
+    ids = [field[13:] for field in matches[0] if field.startswith("transport_id:")]
+    if len(ids) != 1 or not re.fullmatch("[1-9][0-9]*", ids[0]):
+        raise ValueError("ambiguous wireless transport")
+    return "-t", ids[0]
+
+
+def observe(previous=None, *, handoff=False, runtime=None, wireless=None):
     if (handoff or runtime is not None) and (not previous or (handoff and runtime is not None)):
         raise ValueError("select one comparison and a private baseline")
-    target = phone_review.usb_target()
+    def select():
+        return phone_review.usb_target() if wireless is None else wireless_target(wireless)
+
+    target = select()
     read = phone_review.usb_reader(target)
     slot = identity(read)
     names = read("ls", "-1", "/proc/device-tree").splitlines()
     raw = read_console(target)
     if (handoff or runtime is not None) and read_console(target) != raw:
         raise ValueError("changed console during handoff check")
-    if target != phone_review.usb_target() or slot != identity(read):
-        raise ValueError("changed USB session")
+    if target != select() or slot != identity(read):
+        raise ValueError("changed Android session")
     summary = summarize(raw, names, previous)
     if handoff:
         summary["handoff"] = compare_handoff(raw, previous)
@@ -208,9 +230,15 @@ def usb(previous=None, *, handoff=False, runtime=None):
     return summary
 
 
+def usb(previous=None, *, handoff=False, runtime=None):
+    return observe(previous, handoff=handoff, runtime=runtime)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--usb", action="store_true", required=True)
+    transport = parser.add_mutually_exclusive_group(required=True)
+    transport.add_argument("--usb", action="store_true")
+    transport.add_argument("--wireless", metavar="IP:PORT", help="already connected ADB endpoint")
     parser.add_argument("--baseline", type=Path, help="optional local private observation JSON")
     parser.add_argument("--handoff", action="store_true", help="check the copy sequence against --baseline")
     parser.add_argument("--runtime", type=Path, help="private folder reviewed with cp4a_runtime")
@@ -221,6 +249,7 @@ if __name__ == "__main__":
         if bool(opts.runtime) != bool(opts.init_boot):
             raise ValueError("expected both runtime inputs")
         runtime = runtime_inputs(opts.runtime, opts.init_boot) if opts.runtime else None
-        print(json.dumps(usb(baseline, handoff=opts.handoff, runtime=runtime), indent=2))
+        print(json.dumps(observe(baseline, handoff=opts.handoff, runtime=runtime, wireless=opts.wireless),
+                         indent=2))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         parser.exit(1, "CP4A console unavailable or inconsistent. No boot inference.\n")
