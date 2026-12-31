@@ -39,11 +39,37 @@ class AccessTests(unittest.TestCase):
         self.check(header, "interrupt")
         with self.assertRaises(ValueError):
             self.check(header, "relay")
-        header[0] = 0x123
+        header = [1, 3200, 0, 0, 0, 0, 0, 0, 0, 0]
         self.check(header, "collision")
         header[4] = 1
         with self.assertRaises(ValueError):
             self.check(header, "collision")
+
+    def test_no_stores_on_preflight_rejection(self):
+        for case in (*access.DENIED, "collision"):
+            trace = [1, 4, 0, 0, 0, 0, 0, 0, 0, 0]
+            self.check(trace, case)
+            trace[3], trace[5] = 1, 16
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                self.check(trace, case)
+
+    def test_preflight_disassembly(self):
+        valid = "0: mov x0, x20\n4: cbz x2, 0x8 <preflight+0x8>\n8: ret\n"
+        access.first_entry.check_leaf(valid, 12)
+        for insn in ("stp x2, x3, [x4]", "strb w0, [x5]", "mov x3, sp", "ldr x1, [sp]",
+                     "sub wsp, wsp, #8", "mov x18, x0", "bl 0x8", "br x0", "ret x3",
+                     "b 0xc <preflight+0xc>", "b.eq 0x7 <preflight+0x7>", "msr daifset, #15"):
+            with self.subTest(insn=insn), self.assertRaises(ValueError):
+                access.first_entry.check_leaf(valid.replace("mov x0, x20", insn), 12)
+        for text in ("", valid[:-7], valid.replace("4:", "8:")):
+            with self.assertRaises(ValueError):
+                access.first_entry.check_leaf(text, 12)
+
+    def test_preflight_build_isolation(self):
+        for options in ({}, dict(cp4a=True), dict(cp4a=True, runtime_abl_end=1, screen=True),
+                        dict(cp4a=True, runtime_abl_end=1, vm_early_token="123456789abc")):
+            with self.assertRaises(ValueError):
+                access.first_entry.build(Path("."), preflight=True, **options)
 
     def test_missing_or_changed_trace(self):
         for blob in (b"", bytes(159), bytes(161), b"x"*80 + access.WORDS.pack(*self.relay)):

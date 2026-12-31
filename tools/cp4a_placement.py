@@ -170,7 +170,7 @@ def prepare(folder, layout, kernel, machine, cmd, *, dual=False):
 
 def stopped_fixture(folder, core, end, raw, layout):
     token = secrets.token_hex(6)
-    first_entry.build(core, folder, cp4a=True, runtime_abl_end=end, relay_token=token)
+    first_entry.build(core, folder, cp4a=True, runtime_abl_end=end, relay_token=token, preflight=True)
     syms = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
     symbols = {s.split()[2]: int(s.split()[0], 16) for s in syms if len(s.split()) == 3}
     prefix = (folder / "relay-prefix.bin").read_bytes()
@@ -278,8 +278,9 @@ def exercise(folder, cmd, machine, layout, offset, el, *, review=None, collision
                     raise RuntimeError("review failed to park")
                 stop = struct.unpack_from("<33QI", bytes.fromhex(ask("g")))
                 expected = "parked" if collision else "review_stop"
-                if (stop[32] != base + syms[expected] or stop[19:23] != (pointer, el*4, 0x80, 8 if collision else 0)
-                        or stop[31] != base + syms["image_end"]):
+                findings = (0x101, 6) if collision else (0x80, 0)
+                if (stop[32] != base + syms[expected] or stop[19:23] != (pointer, el*4, *findings)
+                        or stop[31] != (start[31] if collision else base + syms["image_end"])):
                     raise ValueError("unexpected stopped diagnostic result")
                 output = base + syms["vm_tree"]
                 if collision:

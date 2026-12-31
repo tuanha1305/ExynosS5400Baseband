@@ -13,7 +13,7 @@ _start:
 #endif
     .quad 10
     .quad 0, 0, 0
-#if defined(STALLION_ENTRY_SCREEN) || defined(STALLION_VM_SIGNAL) || defined(STALLION_RELAY_STOP) || defined(VM_EARLY_TOKEN)
+#if defined(STALLION_ENTRY_SCREEN) || defined(STALLION_VM_SIGNAL) || defined(STALLION_RELAY_STOP) || defined(VM_EARLY_TOKEN) || defined(STALLION_PREFLIGHT)
     // QEMU force-raw only. Never present a test fixture as a Linux Image.
     .ascii "QEMU"
 #else
@@ -37,7 +37,7 @@ el1:
     mrs x4, sctlr_el1
 check:
     tbnz x4, #0, parked
-#ifdef STALLION_RELAY
+#if defined(STALLION_RELAY) || defined(STALLION_PREFLIGHT)
     tbnz x4, #2, parked
 #endif
     orr x4, x1, x2
@@ -91,6 +91,27 @@ header:
     cmp x0, IMAGE_LIMIT
     b.lo parked
 inspect:
+#ifdef STALLION_PREFLIGHT
+    // Clang AArch64 preserve_none ABI. No incoming SP or writable RAM.
+    mov x20, x0
+    mov w21, w1
+    mov x22, x5
+    mov x23, IMAGE_LIMIT
+    bl preflight
+    mov x19, x0
+    mrs x20, CurrentEL
+    mov x21, #0x101
+    mov w22, w1
+    cbnz w22, parked
+    lsr x1, x1, #32
+    adr x5, _start
+    adrp x6, image_end
+    add x6, x6, :lo12:image_end
+#ifdef STALLION_RELAY
+    mov x8, #(GKI_OFFSET + GKI_SPAN)
+    add x8, x5, x8
+#endif
+#endif
     mov sp, x6
     mov x2, x5
     mov x3, IMAGE_LIMIT

@@ -25,9 +25,37 @@ UEFI = ROOT / "boot/uefi"
 OUT = ROOT / "build/first-entry"
 
 
+def check_leaf(listing, size):
+    """Reject spills, calls, special registers and indirect control flow before SP."""
+    safe = set(("add adds adr adrp and ands asr b bic cbnz cbz ccmp cinc cmp csel cset csinc "
+                "eor ldp ldr ldrb ldrh ldur ldurb lsl lsr mov movk msub mul mvn nop orr "
+                "ret rev sub subs tbnz tbz tst ubfx umull").split())
+    pc, returned = 0, False
+    for line in listing.splitlines():
+        insn = re.match(r"^\s*([0-9a-f]+):\s+(\S+)(.*)$", line)
+        if not insn:
+            continue
+        addr, op, args = insn.groups()
+        if (int(addr, 16) != pc or
+                (op not in safe and not re.fullmatch(r"b\.[a-z]{2}", op)) or
+                re.search(r"\b(?:w?sp|[wx](?:18|29|30)|fp|lr)\b", args) or
+                (op == "ret" and args.strip())):
+            raise ValueError("unsafe instruction in pre-stack leaf")
+        if op in ("b", "cbz", "cbnz", "tbz", "tbnz") or op.startswith("b."):
+            target = re.search(r"\b0x([0-9a-f]+)\s+<preflight(?:\+0x[0-9a-f]+)?>", args)
+            if not target or int(target[1], 16) not in range(0, size, 4):
+                raise ValueError("branch leaves pre-stack leaf")
+        pc += 4
+        returned |= op == "ret"
+    if pc != size or not returned:
+        raise ValueError("incomplete pre-stack disassembly")
+
+
 def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None, vm_lz4=False,
           vm_review=False, vm_contiguous=False, cp4a=False, relay_token=None, runtime_abl_end=None,
-          vm_early_token=None, vm_pmsg=False, vm_packed=False):
+          vm_early_token=None, vm_pmsg=False, vm_packed=False, preflight=False):
+    if preflight and (runtime_abl_end is None or not cp4a or screen or signal_token or vm_early_token):
+        raise ValueError("preflight requires a stopped CP4A runtime review")
     if vm_packed and (not screen or runtime_abl_end is None):
         raise ValueError("packed rows require a CP4A runtime screen fixture")
     signal = signal_token is not None
@@ -72,6 +100,19 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
              "-I", dtc, "-I", out, "-I", SRC, "-I", UEFI, "-I", UEFI / "StallionPkg", "-include", "Uefi.h",
              "-DMDEPKG_NDEBUG"]
     objects = ["start.o"]
+    if preflight:
+        target.append("-DSTALLION_PREFLIGHT")
+        # Limit loop-invariant hoisting to avoid register spills in this leaf.
+        subprocess.run([*target, "-std=c11", "-Os", "-ffreestanding", "-fpie", "-ffixed-x18",
+                        "-mgeneral-regs-only", "-mstrict-align", "-fno-stack-protector",
+                        "-fno-strict-aliasing", "-fomit-frame-pointer", "-fno-jump-tables",
+                        "-mllvm", "-disable-machine-licm", "-Wall", "-Wextra", "-Werror", "-I.",
+                        "-c", SRC / "Preflight.c", "-o", "preflight.o"], cwd=out, check=True)
+        nm = subprocess.check_output(["llvm-nm", "-S", "preflight.o"], cwd=out, text=True)
+        size, = re.findall(r"^0+ ([0-9a-f]+) T preflight$", nm, re.M)
+        check_leaf(subprocess.check_output(["llvm-objdump", "-d", "--no-show-raw-insn",
+                                            "preflight.o"], cwd=out, text=True), int(size, 16))
+        objects.append("preflight.o")
     if early:
         target.append(f'-DVM_EARLY_TOKEN="{vm_early_token}"')
         if vm_pmsg:
@@ -125,7 +166,7 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
     subprocess.run([os.environ.get("OBJCOPY", "llvm-objcopy"), "-O", "binary", "entry.elf",
                     filename], cwd=out, check=True)
     raw = (out / filename).read_bytes()
-    if fixture or stopped_relay or early:
+    if fixture or stopped_relay or early or preflight:
         if raw[56:60] != b"QEMU":
             raise ValueError("missing QEMU-only marker")
         size, = struct.unpack_from("<Q", raw, 16)

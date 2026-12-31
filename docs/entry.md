@@ -452,7 +452,9 @@ a running guest kernel.
 | Short DTB header | Entry only, no stack or workspace stores |
 | Diagnostic | Tree inspection, stack stores only |
 | Interrupted relay | Stop before relay measurement, recover prior checkpoints after QEMU exits |
-| Last-byte initrd collision | Reach measurement, reject before reading the GKI or copying the tree |
+| Last-byte initrd collision | Reject before setting SP, reading the GKI or copying the tree |
+| Adjacent initrd | Allow exact adjacency to the diagnostic, then run the full tree checks |
+| Conflicting placement and invalid tree cases | Reject with the expected register code and zero stores |
 | Stopped relay | Reach copy, compare the resulting DTB against the host reconstruction |
 | Synthetic negative control | Detect both stores to a disallowed byte even though its final value matches the original |
 
@@ -463,3 +465,51 @@ termination of the host process can still lose that trace. This cannot
 capture physical bootloader activity, DMA, or an access that faults before
 the callback. The observed stack depth is specific to these binaries and
 inputs. Keep the full stack allocation.
+
+### CP4A checks before the first stack store
+
+The access review and stopped placement relay compile
+[Preflight.c](../boot/entry/Preflight.c) with the captured CP4A exclusion
+profile. Both guarded binaries carry the QEMU tag. The historical runtime
+controls, plain offline diagnostic, display tests and Linux-launching virt
+relay remain separate builds. No new image is intended for the phone.
+
+After checking the supplied header and excluding direct image/DTB overlap,
+[Entry.S](../boot/entry/Entry.S) calls a read-only leaf before assigning SP.
+The input DTB and image still have to be readable and stable. This pass
+checks the complete image interval, including the alignment gap and GKI
+extent in the stopped relay. It accepts the observed version 17
+[FDT block layout](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html),
+with two address cells, one size cell, empty reserved-memory ranges and
+64-bit initrd bounds. Fixed child reservations, the FDT reservation map
+and generated firmware exclusions can veto the image. One declared
+memory range must cover the image. The ordinary libfdt review still runs
+after a pass.
+
+On a preflight rejection x21 is `0x101` and x22 holds the reason below.
+The earlier entry checks retain their original `0x100` rejection. The
+debugger checks the incoming SP at rejection. The TCG plugin independently
+requires zero stack and workspace stores, even temporary ones.
+
+| x22 | Rejection |
+| ---: | --- |
+| 1 | Image outside the modeled low DRAM bank |
+| 2 | Fixed or firmware exclusion |
+| 3 | Unsupported or malformed tree metadata |
+| 4 | Conflicting or invalid reservation map tuple |
+| 5 | Overlapping reserved-memory reg tuple |
+| 6 | Invalid ramdisk bounds or overlap with image or DTB |
+| 7 | Missing, disabled, partial or ambiguous memory coverage |
+
+The tested compiler was Clang 20.1.2 targeting bare-metal AArch64.
+Clang documents [preserve_none](https://clang.llvm.org/docs/AttributeReference.html#preserve-none)
+as an unstable calling convention. The current stub passes x20 through
+x23 and receives a pointer and packed size/reason in x0 and x1. The build
+checks the complete leaf disassembly against a limited instruction set
+and rejects stack use, stores, calls and branches outside the function.
+Run the full register and access tests again after toolchain changes.
+
+The check can only reject conflicts described by its inputs. It cannot
+recover data overwritten while loading the image or establish the
+placement of dynamic pools, active DMA, display ownership or firmware
+allocations absent from the tree. A pass does not grant writable RAM.

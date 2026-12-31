@@ -197,18 +197,22 @@ boot image, partition or recovery change was needed.
 ### CP4A diagnostic access review
 
 **QEMU only.** The [host memory trace](docs/entry.md#cp4a-diagnostic-memory-trace)
-passed ten diagnostic runs and two restored-byte controls across EL1 and EL2.
-The deepest store was 1,040 bytes below the top of the 16 KiB stack.
-Only the successful stopped relay also wrote to its embedded DTB workspace.
-A separate simulated timeout retained the entry and tree inspection
-checkpoints after the guest exited. The local summary
+passed 46 diagnostic runs and two restored-byte controls across EL1 and EL2.
+The [pre-stack checks](docs/entry.md#cp4a-checks-before-the-first-stack-store)
+rejected 38 cases with zero stores and unchanged SP. A one-byte initrd
+collision at the end of the combined image previously reached the stack.
+It now stops before the first write. The adjacent interval passed.
+The deepest store on accepted inputs remained 1,040 bytes below the top
+of the 16 KiB stack. Only the successful stopped relay also wrote to its
+embedded DTB workspace. The local summary
 `build/cp4a/access/result.json` has SHA-256
-`a9bd17162398ea3b5f97856176c0958707389e7e6c2e1187d9b5c82174eb853f`.
+`8a5e56ed4b27b65c5e9fa7c425e9fa9fdf0e40e961b9fcd3710e7c106d18016b`.
 
-**STOP** before a hardware attempt. The stack can be written before the
-diagnostic detects a conflict. The bootloader must already provide the
-whole writable image. The host trace cannot record a hang on the phone.
-This test requires no hardware action or Android recovery.
+**STOP** before a hardware attempt. Only the QEMU review builds above
+include this new filter. The bootloader must already have reserved the
+whole image before loading it. Dynamic reservations remain unresolved.
+The host trace cannot record a hang on the phone. This test requires no
+hardware action or Android recovery.
 
 ### December stock recovery files
 
