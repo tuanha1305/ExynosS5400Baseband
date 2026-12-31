@@ -45,6 +45,22 @@ The local `build/cp4a/relay/OFFLINE-ONLY-relay.Image` is a raw QEMU input of 38,
 
 On the running CP4A phone the ordinary ADB shell could list root DT nodes but was denied the raw FDT, initrd properties, iomem and bootconfig. Privileged visibility under Android policy remains untested. A runtime snapshot could help check reserved regions. The input DTB pointer, original entry state, writable workspace and early failure channel still require independent evidence. Leave the phone on stock Android.
 
+### December stock recovery files
+
+Use the [stock file checker](tools/cp4a_recovery.py) before reviewing any change to the installed Android system. It extracts only eight pinned factory images under the ignored `build/private/cp4a/recovery/` directory. It never replaces an existing file. Keep the original ZIP and a separate backup of personal data.
+
+```sh
+python -m tools.cp4a_recovery --archive .work/stallion-cp4a.261205.008.b4-factory-1286adac.zip
+python -m tools.cp4a_recovery
+python -m tools.cp4a_recovery --usb
+```
+
+The first two commands run offline. The optional USB check requires an already authorized, fully booted device with the expected unlocked baseline. It compares the reported VBMeta digest with the result of AOSP avbtool on the pinned factory chain. It rejects a changed transport or slot during the check. A match cannot establish installed partition contents or successful recovery. Never use a previous slot observation to select a write target.
+
+The generic ramdisk is in the 8 MiB `init_boot.img` with SHA-256 `3707cab1ac9509e4a90d894f3876b31efbbed1bb13f5bd264ebc9315369fc550`. The kernel resides in `boot.img`. Separate offline checks using AOSP avbtool verified both embedded signatures and their payload hashes. The Python checker compares the original files by digest. A modified copy failed the clean extraction test's subsequent readback.
+
+If a later authorized test changes only the generic ramdisk partition, record the exact build and affected slot before the change. Stop on failed startup. Reconfirm product, bootloader, affected slot and the original image digest before seeking separate approval for a targeted restore. Do not switch slots, relock, change verification settings or run a full factory restore as part of this check. Recovery on the phone remains untested.
+
 ### Reproduce the offline checks
 
 Use the pinned [Mu toolchain](docs/uefi.md#build-the-stallion-review-volume) with Python LZ4, device-tree-compiler, libfdt, QEMU and AAVMF. Run from the repository root. The preparation step can run on a separate host with `--libfdt` pointing to its local library. Copy only the ignored `build/cp4a/inputs/` directory and the private observation summary to the local build environment.
