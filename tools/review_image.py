@@ -7,9 +7,10 @@ import struct
 import zipfile
 
 if __package__:
-    from . import boot_layout, firmware, inventory, stock
+    from . import boot_layout, bootloader, firmware, inventory, stock
 else:
     import boot_layout
+    import bootloader
     import firmware
     import inventory
     import stock
@@ -74,11 +75,14 @@ def package(report):
     entry = json.loads((OUT / "entry.json").read_text())
     raw = (OUT / "entry.Image").read_bytes()
     stock_boot = reference["boot_layout"]["boot.img"]
+    package = reference.get("bootloader_package")
     if (reference["factory_sha256"] != FACTORY or stock_boot["sha256"] != BOOT or
+            not isinstance(package, dict) or package.get("image_sha256") != bootloader.IMAGE_SHA or
+            package.get("version") != boot_layout.BOOTLOADER or package.get("gcf") != bootloader.expected_profile() or
             reference["bootloader"] != boot_layout.BOOTLOADER or reference["overlay_index"] != 8 or
             reference["stock_tree"]["matched_bases"] != 4 or entry["sha256"] != sha(raw) or
-            entry.get("placement_cases") != 34 or entry.get("uart_cases") != 8 or
-            entry.get("display_cases") != 24 or entry.get("qemu_cases") != 94 or
+            entry.get("placement_cases") != 46 or entry.get("uart_cases") != 8 or
+            entry.get("display_cases") != 28 or entry.get("qemu_cases") != 110 or
             len(set(entry["stock_inputs"])) != 4 or
             entry["stock_inputs"] != [sha((OUT / "inputs" / f"mp-{i}.dtb").read_bytes()) for i in range(4)]):
         raise ValueError("missing Android 17 or entry test evidence")
@@ -91,7 +95,8 @@ def package(report):
     if image.read_bytes() != data:
         raise ValueError("failed image readback")
     result = dict(name=image.name, sha256=sha(data), bytes=len(data), layout=fields,
-                  entry=entry, stock_boot_sha256=BOOT, physical_boot_ready=False,
+                  entry=entry, stock_boot_sha256=BOOT, bootloader_sha256=package["image_sha256"],
+                  gcf=package["gcf"], physical_boot_ready=False,
                   unverified=["current device build and lock state", "temporary boot support",
                               "load and DTB placement", "physical observation and recovery"],
                   absent=["GKI signature region", "AVB footer", "EFI stub", "XNU"])

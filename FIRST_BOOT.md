@@ -11,7 +11,7 @@
 | [QEMU EFI](docs/efi-xnu.md) | Native XNU passed 20 checkpoints. Prelinked XNU reached root discovery. The md0 guest reached 37 checkpoints, including an EL0 PID 1 that read a fresh 32-byte test file. | The runtime used virtual GICv3, timer and ramfb devices. It did not boot Android hardware or production Apple userspace. |
 | [QEMU text console](docs/efi-xnu.md#gop-to-xnu-text-console) | XNU mapped the EFI framebuffer, preserved its padded stride and rendered recognizable kernel text in all three profiles. Three wrong-board controls preserved the EFI card. | This does not establish an address, pixel layout, display routing or cache policy on the Pixel. |
 | [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
-| [ARM64 entry](docs/entry.md) | 94 QEMU cases. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
+| [ARM64 entry](docs/entry.md) | 110 QEMU cases including bootloader memory conflicts. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
 | [QEMU Linux ramoops](docs/ramoops.md) | The original Google kernel recovered console and pmsg markers across a virtual reset in three independent trials. | The virtual machine used a synthetic DTB and test initramfs. Pixel RAM retention and an authorized way to recover early firmware logs remain unverified. |
 
 The physical modem, PCIe link, DMA, radio and storage are outside the entry diagnostic. The EFI and Android samples are separate. The Android v4 file contains a DTB reader only. It cannot launch EFI or XNU.
@@ -19,7 +19,7 @@ The physical modem, PCIe link, DMA, radio and storage are outside the entry diag
 ## What blocks a first attempt
 
 1. **Transport and trust.** The [AOSP fastboot protocol](https://android.googlesource.com/platform/system/core/+/main/fastboot/README.md) describes a RAM boot command. This does not establish support on Stallion bootloader 17.0-15819938. The [Android device state rules](https://source.android.com/docs/security/features/verifiedboot/device-state) require a trusted signature when locked. The offline sample has no GKI signature, AVB footer or PE stub. Never use it as a transport test. A lock-state change can erase user data under the [Android unlock flow](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking) and is outside this review.
-2. **Memory ownership.** Stock DTBs show only the low 2 GiB bank. Earlier Android observations imply 8 GiB in four banks, with holes. The live extents of ABL, pKVM guest firmware, secure DRAM and secure page tables are unknown. Dynamic pool placement, the bootloader's image and DTB placement, initrd and the active framebuffer must be accounted for before assigning the firmware, stack, heap or XNU memory. No address from QEMU or Komodo is a substitute.
+2. **Memory ownership.** Stock DTBs show only the low 2 GiB bank. Earlier Android observations imply 8 GiB in four banks, with holes. The [factory GCF](docs/entry.md#bootloader-memory-evidence) describes a 4 MiB ABL candidate. The reviewer excludes it even when absent from the input tree. The live extents of ABL, pKVM guest firmware, secure DRAM and secure page tables are unknown. Dynamic pool placement, the bootloader's image and DTB placement, initrd and the active framebuffer must be accounted for before assigning the firmware, stack, heap or XNU memory. No address from QEMU or Komodo is a substitute.
 3. **Observation.** The [Komodo board](https://github.com/Trijal08/UniXNU-komodo/blob/70c3ed2402575c5049cd354e51b803b848b5f9f4/board.toml) uses a [caimito platform description](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Platforms/Google/caimitoPkg/caimito.dsc) with a different RAM assumption and display geometry. Matching the Stallion 1080 x 2424 panel, Exynos UART, GICv3 and 24.576 MHz timer descriptions alone does not confirm early access. Establish an authorized debug capture or verified bootloader display handoff first. An unchanging logo, black screen, USB disconnect or watchdog reset is inconclusive.
 4. **Recovery.** Confirm a current backup, supported recovery path and matching official software before any future test. No restore or hardware reset was exercised here.
 
@@ -60,10 +60,10 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | Local path | SHA-256 |
 | --- | --- |
 | `build/ramoops/gki.Image` | `64b06bf6d4425ac8fafb6a9389c5a68d6abefc05f8bf855b620a5b5751cc0e72` |
-| `build/first-entry/entry.Image` | `e95de0e00acf04124a3a3182101f664664ca1c332094ca89f615837a41227df0` |
-| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `507a4d63e034b8b01ad148c16de49724ec0132bec7c79947f2b031881b7dc10b` |
-| `build/uefi/StallionReview.efi` | `d9cecd158edf297320b57ce7e9a13b5eef1aaa9d5687efc06c9966222d1136ef` |
-| `build/uefi/STALLION_REVIEW.Fv` | `e8fffffce7448a23ea4e46ef47db66ae8bd09ea1603dfdc87a89a9571cb26a6f` |
+| `build/first-entry/entry.Image` | `d6455bf991008d3240c5b4b843fde6b83af63e7a33381b151feeba2d010ddf80` |
+| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `ff8aed0f3bdc52f8f00c9c99c8659938c80b54666c6d554bad0815b2cfff9141` |
+| `build/uefi/StallionReview.efi` | `766ae2d745e44394148737f9fe0098a3480f1e60c483769c21b02d81f121e2a3` |
+| `build/uefi/STALLION_REVIEW.Fv` | `7af71eee7af1d0a662ff44e63fbb1ad26718e010722fa3e96067a284cfd3b13f` |
 | `build/bootshim/xnu.Image` | `6ad45400d845a6c65ae39cb4cc0d6ba3b3412828a5c6b37b171aad19808f72e5` |
 | `build/bootshim/xnu.dtb` | `5ca294348517eb0af898508ded634c187b1af7f8dc0a8104fdc40f2b4cb31de0` |
 | `build/bootshim/XnuLoader.efi` | `ff76b1e21bfd86d89a9449b341955f76b67dfc03b17b30bb86144e0b480f694c` |
@@ -71,6 +71,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
 
 ## Test record
+
+The factory bootloader review passed 151 Python tests, the EFI C checks, fresh ARM64 and Mu review builds, four generic EFI checks and 110 ARM64 entry runs. The 16 additional runs cover initrd and display ranges around firmware reservations at EL1 and EL2. A one-byte initrd overlap with ABL raised the conflict bit. Exact adjacency passed. The offline packer checked the updated report against the pinned Android 17 ZIP and verified the v4 round trip. These tests exercise the diagnostic only.
 
 The EFI console change passed 146 Python tests, the C suite, ARM64 and ARM64e link checks, the separate ARM64 handoff diagnostic and 164 QEMU cases across seven BootShim modes. A clean firmware build used the existing native and prelinked kernel binaries. The three EFI runs reached 20, 26 and 37 checkpoints. Each passed the debugger mapping checks and the independent QMP kernel text check. All 18 malformed EFI inputs were rejected before exit. Keep the screen captures local alongside the debug reports.
 

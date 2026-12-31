@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools import boot_layout, review_image
+from tools import boot_layout, bootloader, review_image
 
 try:
     import lz4.block
@@ -60,14 +60,22 @@ class ReviewImageTest(unittest.TestCase):
                 (out / "inputs" / f"mp-{i}.dtb").write_bytes(data)
                 inputs.append(review_image.sha(data))
             report = out / "stock.json"
-            report.write_text(json.dumps({
+            stock = {
                 "factory_sha256": review_image.FACTORY, "bootloader": boot_layout.BOOTLOADER,
                 "boot_layout": {"boot.img": {"sha256": review_image.BOOT, "bytes": 1 << 20}},
                 "overlay_index": 8, "stock_tree": {"matched_bases": 4},
-            }))
+            }
             entry = dict(sha256=review_image.sha(self.raw), stock_inputs=inputs, qemu_cases=28)
             record = out / "entry.json"
-            complete = entry | {"placement_cases": 34, "uart_cases": 8, "display_cases": 24, "qemu_cases": 94}
+            complete = entry | {"placement_cases": 46, "uart_cases": 8, "display_cases": 28, "qemu_cases": 110}
+            record.write_text(json.dumps(complete))
+            package = dict(image_sha256=bootloader.IMAGE_SHA, version=boot_layout.BOOTLOADER,
+                           gcf=bootloader.expected_profile())
+            for bad in (None, package | {"gcf": {}}, package | {"image_sha256": "old"}):
+                report.write_text(json.dumps(stock | {"bootloader_package": bad}))
+                with self.assertRaisesRegex(ValueError, "test evidence"):
+                    review_image.package(report)
+            report.write_text(json.dumps(stock | {"bootloader_package": package}))
             for evidence in (entry, entry | {"placement_cases": 34, "uart_cases": 8, "qemu_cases": 70},
                              complete | {"placement_cases": 32}, complete | {"uart_cases": 6},
                              complete | {"display_cases": 22}, complete | {"qemu_cases": 92}):

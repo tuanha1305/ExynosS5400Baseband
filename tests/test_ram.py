@@ -74,4 +74,6 @@ Node 0, zone Movable
         self.assertIn("{0x880000000ULL, 0xa00000000ULL}", header)
         self.assertIn("{0xea400000ULL, 0xeb000000ULL}", header)
         self.assertNotIn("0xfac00000", header)
-        self.assertNotIn("0xf8800000", header)
+        fixed, firmware = header.split("firmware_exclusions")
+        self.assertNotIn("0xf8800000", fixed)
+        self.assertIn("{0xf8800000ULL, 0xf8c00000ULL}", firmware)

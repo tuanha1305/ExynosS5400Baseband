@@ -128,6 +128,12 @@ def placement_cases(image, parked, dt):
         ("edge", (8, 0x3ffff000), (8, 0x40000000), 0),
         ("too-far", (8, 0x3ffff000), (8, 0x40000001), 16),
         ("memreserve", (0x45000000,), (0x45001000,), 8),
+        ("before-abl", (0xf87ff000,), (0xf8800000,), 0),
+        ("cross-abl", (0xf87ff000,), (0xf8800001,), 8),
+        ("inside-abl", (0xf8bff000,), (0xf8c00000,), 8),
+        ("after-abl", (0xf8c00000,), (0xf8c01000,), 0),
+        ("nested-gcf", (0xa0200000,), (0xa0201000,), 8),
+        ("merged-gcf", (0xbffff000,), (0xc0000000,), 8),
         ("fixed", None, None, 1),
         ("scanout", None, None, 2),
     ]
@@ -153,7 +159,8 @@ def placement_cases(image, parked, dt):
             compatible = "google,ZUMA PRO STALLION";
             #address-cells = <2>; #size-cells = <1>;
             memory@40000000 {{
-                device_type = "memory"; reg = <0 0x40000000 0x20000000 8 0 0x50000000>;
+                device_type = "memory"; reg = <0 0x40000000 0x20000000
+                                                0 0x80000000 0x80000000 8 0 0x50000000>;
             }};
             reserved-memory {{ #address-cells = <2>; #size-cells = <1>; ranges; {fixed} }};
             chosen {{ #address-cells = <2>; #size-cells = <1>;
@@ -169,8 +176,8 @@ def placement_cases(image, parked, dt):
 
 
 def display_cases(image, parked, dt, source):
-    # Synthetic descriptions in a temporary tree. Neither candidate address
-    # is mapped in QEMU's 512 MiB of RAM. Any pixel access would be a bug.
+    # Synthetic descriptions in a temporary tree. The candidate addresses
+    # are outside QEMU's 512 MiB of RAM. Any pixel access would be a bug.
     dt.write_bytes(source)
     fb = "/chosen/framebuffer@82000000"
     owner = "/reserved-memory/display@82000000"
@@ -198,6 +205,10 @@ def display_cases(image, parked, dt, source):
     # 0x60 still reports the incomplete RAM and bootloader exclusions.
     run("direct padded stride", 0x60)
     direct = dt.read_bytes()
+    put("x", fb, "reg", "0", "f7d00000", "b00000")
+    run("ends at firmware exclusion", 0x60)
+    put("x", fb, "reg", "0", "f7d01000", "b00000")
+    run("overlaps firmware exclusion by one page", 0xe0)
     put("x", fb, "reg", "0", "82000001", "b00000")
     run("unaligned pixels", 0xe0)
     dt.write_bytes(direct)

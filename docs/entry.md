@@ -32,6 +32,14 @@ The reviewer requires each interval to fit within one unambiguous bank below the
 
 The CPU has already entered the image and used the private stack when x22 becomes available. This retrospective check cannot prevent a loader from placing them incorrectly. Zero indicates metadata consistency only. Dynamic pools without addresses, physical RAM ownership, peripheral behavior and temporary boot support remain unverified.
 
+## Bootloader memory evidence
+
+For CP3A.261005.005, [the offline reader](../tools/bootloader.py) checks the bootloader image digest, the 17-member FBPK v2 table and the GCF digest. It validates the two embedded trees with libfdt and follows the registry reference to `/mem-co`. The 12 low-bank records merge into four half-open intervals totaling 172,494,848 bytes. These intervals may overlap existing Android reservations. The total cannot be subtracted from the Android memory map to infer usable RAM.
+
+The ARM64 placement and EFI display reviewers reject intersections with these intervals even if the incoming tree omits them. The GCF entry for ABL spans `[0xf8800000, 0xf8c00000)`. The USB review compares the actual `reg` property when readable. An inaccessible property leaves `abl_reg_matches_gcf` null. A matching node name alone supplies no length. Even a match leaves the boot-time owner and the lifetime of each reservation unresolved.
+
+ABL contains splash labels for multiple resolutions as well as `boot` and fastboot protocol strings. These labels establish neither the active scanout nor the availability or authorization of a temporary boot command. The offline packer requires the pinned bootloader report and the complete test record. All extracted components stay local.
+
 ## Host reproduction
 
 Use the same Linux environment as the [EFI tests](efi-xnu.md), Python 3.10+, Python lz4, dtc, fdtput, libfdt and the [pinned MP inputs](uefi.md). The commands below assume the local factory ZIP and reference DT files are in `.work`. Supply a different libfdt path when needed. The Android ZIP must match the pinned digest before either tool uses any members.
@@ -45,9 +53,9 @@ python3 tools/first_entry.py --edk2 .work/mu-core --inputs .work --stock build/f
 python3 tools/review_image.py --package build/uefi/stock-boot.json
 ```
 
-The 94 QEMU boots include 17 synthetic layouts and 12 display descriptions at both exception levels, 12 baseline and invalid-input checks, eight UART controls and 16 boots with the four merged stock DTBs. The layout cases exercise stack, DTB, framebuffer and reservation conflicts, invalid initrd properties, exact adjacency and the ARM64 window boundary. The display tests also require `fdtget`.
+The 110 QEMU boots include 23 synthetic layouts and 14 display descriptions at both exception levels, 12 baseline and invalid-input checks, eight UART controls and 16 boots with the four merged stock DTBs. The layout cases exercise stack, DTB, framebuffer and reservation conflicts, invalid initrd properties, exact adjacency and the ARM64 window boundary. The display tests also require `fdtget`.
 
-The [display checks](uefi.md#checking-stallion-display-ownership) use temporary copies of a reference tree. Direct padded rows, a dedicated reservation and a matching DECON reference each yield `0x60`. That result still flags incomplete memory evidence. The other nine descriptions yield `0xe0`, including unaligned pixels, a missing fixed exclusion, competing references and incorrect panel or controller data. The virtual CPU never accesses the proposed framebuffer. The offline packer rejects old test records missing these 24 runs.
+The [display checks](uefi.md#checking-stallion-display-ownership) use temporary copies of a reference tree. Direct padded rows, a dedicated reservation, a matching DECON reference and a buffer ending exactly at the ABL boundary each yield `0x60`. That result still flags incomplete memory evidence. The other ten descriptions yield `0xe0`, including a one-page ABL overlap, unaligned pixels, a missing fixed exclusion, competing references and incorrect panel or controller data. The virtual CPU never accesses the proposed framebuffer. The offline packer rejects old test records missing these 28 display runs.
 
 The UART controls change the status, alias, baud or debug-channel flag in separate temporary DTBs. Each case returns x21 = `0xe4` at both EL1 and EL2. Bit `0x04` records a metadata mismatch. This diagnostic never opens a serial port or reads UART registers. See [console evidence](uefi.md#uart0-and-console-evidence).
 

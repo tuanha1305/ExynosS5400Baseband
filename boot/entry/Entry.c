@@ -1,5 +1,6 @@
 #include <libfdt.h>
 #include "Review.h"
+#include "display_ranges.h"
 #include "FdtSupport.h"
 
 // These findings describe the supplied layout, never ownership or permission
@@ -9,7 +10,7 @@ enum { IMAGE_CONFLICT = 1, DTB_CONFLICT = 2, INITRD_INVALID = 4, INITRD_CONFLICT
 
 static int conflict(const void *dt, const struct boot_fdt *s, uint64_t lo, uint64_t hi)
 {
-    if (lo >= hi || hi > (1ULL << 48)) return 1;
+    if (lo >= hi || hi > (1ULL << 48) || excluded_by_profile(lo, hi)) return 1;
     unsigned banks = 0;
     for (unsigned i = 0; i < s->count; ++i) {
         struct boot_range r = s->memory[i];

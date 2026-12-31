@@ -45,6 +45,19 @@ def select_overlay(image, board_id, *, expected_index=None):
 
 
 class Tree:
+    @classmethod
+    def standalone(cls, library, data):
+        """Read a complete, unmodified DTB with no overlay or trailing data."""
+        if len(data) < 40 or struct.unpack_from(">II", data) != (0xd00dfeed, len(data)):
+            raise ValueError("invalid standalone DTB extent")
+        tree = cls.__new__(cls)
+        tree.lib = c.CDLL(library)
+        tree.lib.fdt_getprop.restype = c.c_void_p
+        tree.buf = c.create_string_buffer(data, len(data))
+        if tree.lib.fdt_check_full(tree.buf, c.c_size_t(len(data))):
+            raise ValueError("invalid standalone DTB")
+        return tree
+
     def __init__(self, library, base, overlay):
         self.lib = c.CDLL(library)
         self.lib.fdt_getprop.restype = c.c_void_p

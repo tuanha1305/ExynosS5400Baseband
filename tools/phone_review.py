@@ -6,11 +6,12 @@ import struct
 import subprocess
 
 if __package__:
-    from . import android, boot_layout, boot_logs, debug_logs, firmware, peripherals, ram, ramoops, typec, uart
+    from . import android, boot_layout, boot_logs, bootloader, debug_logs, firmware, peripherals, ram, ramoops, typec, uart
 else:
     import android
     import boot_layout
     import boot_logs
+    import bootloader
     import debug_logs
     import firmware
     import peripherals
@@ -119,6 +120,7 @@ def review(read, binary):
         evidence[key] = value if value in choices else "unknown"
     banks = {}
     exclusions = {}
+    abl_match = None
     for node in [*(f"memory@{base:x}" for base in ram.BANKS), *sorted(ram.EXTRA)]:
         memory = node.startswith("memory@")
         prefix = ram.DT if memory else ram.RESERVED
@@ -134,12 +136,16 @@ def review(read, binary):
             raise ValueError("range outside the inferred RAM banks")
         if memory and (node != f"memory@{addr:x}" or size != ram.BANK_BYTES):
             raise ValueError("unexpected memory bank extent")
+        if node.startswith("abl@"):
+            abl_match = (addr, addr + size) == bootloader.ABL
+            if not abl_match:
+                raise ValueError("live ABL extent differs from the offline GCF candidate")
         target[node] = [hex(addr), hex(size)]
     if read("getprop", "ro.build.id") != build:
         raise ValueError("build changed during observation")
     return dict(board="stallion", build=build, overlay_index=8, bootloader=boot_layout.BOOTLOADER,
                 properties=evidence, memory_nodes=banks, no_map=exclusions,
-                temporary_boot="unverified", physical_boot_ready=False)
+                abl_reg_matches_gcf=abl_match, temporary_boot="unverified", physical_boot_ready=False)
 
 
 if __name__ == "__main__":

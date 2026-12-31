@@ -5,9 +5,9 @@ import re
 import subprocess
 
 if __package__:
-    from . import android, stallion
+    from . import android, bootloader, stallion
 else:
-    import android, stallion
+    import android, bootloader, stallion
 
 # Address coverage only. Never publish these intervals as free UEFI memory.
 BANKS = (0x80000000, 0x880000000, 0x900000000, 0x980000000)
@@ -102,7 +102,8 @@ def header():
         items = "".join(f"    {{0x{a:x}ULL, 0x{b:x}ULL}},\n" for a, b in intervals)
         return f"static const struct interval {name}[] = {{\n{items}}};\n"
 
-    return array("dram", RANGES) + array("fixed_reservations", sorted(fixed))
+    return (array("dram", RANGES) + array("fixed_reservations", sorted(fixed)) +
+            array("firmware_exclusions", bootloader.EXCLUSIONS))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ Google's [reference DECON check](https://android.googlesource.com/kernel/google-
 
 The [Stallion reviewer](../boot/uefi/StallionPkg/Review.c) requires the expected active DECON 0 and Staea panel descriptions. A DECON link without a simple framebuffer supplies insufficient pixel metadata. When DECON declares a memory region, it must reference the same single reservation as the framebuffer. Another DT client referencing that buffer, even a disabled one, blocks acceptance. Without a DECON link the reviewer can check a direct range or a dedicated framebuffer reservation. Each path requires aligned pixels, the expected BGR layout, a complete byte pitch and a range within one declared RAM bank.
 
-The [fixed exclusions](../boot/uefi/display_ranges.h) are generated from the Stallion profile for both ARM64 and EFI builds. They continue to block known reservations even if the input DTB omits one. A matching description leaves actual display ownership, live IOMMU mappings, cache policy and scanout unverified. Neither diagnostic writes pixels. A bootloader-provided description and independent observation of output are still required.
+The [fixed exclusions](../boot/uefi/display_ranges.h) are generated from the Stallion profile and [factory bootloader memory records](entry.md#bootloader-memory-evidence) for both ARM64 and EFI builds. They continue to block known reservations even if the input DTB omits one. A matching description leaves actual display ownership, live IOMMU mappings, cache policy and scanout unverified. Neither diagnostic writes pixels. A bootloader-provided description and independent observation of output are still required.
 
 ### Reusing the display across EFI exit
 
@@ -75,7 +75,7 @@ The default build with just `--edk2` produces `build/uefi/probe.efi`. It reads t
 
 A mode match requires BGRX8 as reported by [Mu SimpleFb](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Silicium/SiliciumPkg/Drivers/SimpleFbDxe/SimpleFb.c) at 32 bits, an aligned nonzero base and a non-wrapping range covering every scanline including padding. This checks what firmware advertises. SimpleFb itself assumes stride equals width, so a match cannot prove the display controller is reading that layout.
 
-After a mode match, the [probe](../boot/uefi/probe.c) checks the entire GOP allocation against the inferred Stallion address ranges and the fixed exclusions in the [reference tree](../boards/stallion-memory.json). It calls `GetMemoryMap` and requires one `EfiReservedMemoryType` descriptor covering the allocation, with no overlapping descriptor. This matches the reservation type expected by the Mu port. A reserved descriptor alone cannot identify the owner. The probe never authorizes a write.
+After a mode match, the [probe](../boot/uefi/probe.c) checks the entire GOP allocation against the inferred Stallion address ranges and exclusions from both the [reference tree](../boards/stallion-memory.json) and the factory GCF. It calls `GetMemoryMap` and requires one `EfiReservedMemoryType` descriptor covering the allocation, with no overlapping descriptor. This matches the reservation type expected by the Mu port. A reserved descriptor alone cannot identify the owner. The probe never authorizes a write.
 
 Two independent optional checks run before compilation.
 

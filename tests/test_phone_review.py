@@ -23,6 +23,18 @@ class PhoneReviewTest(unittest.TestCase):
         self.assertEqual(report["properties"]["verifiedbootstate"], "unknown")
         self.assertEqual(report["properties"]["flash.locked"], "1")
         self.assertEqual(list(report["no_map"].values()), [None] * 4)
+        self.assertIsNone(report["abl_reg_matches_gcf"])
+
+    def test_abl_observation_is_independent_of_offline_exclusion(self):
+        def inspect(size):
+            return phone_review.review(self.read, lambda p: struct.pack(">QI", 0xf8800000, size)
+                                       if "/abl@" in p else None)
+
+        report = inspect(4 << 20)
+        self.assertTrue(report["abl_reg_matches_gcf"])
+        self.assertFalse(report["physical_boot_ready"])
+        with self.assertRaisesRegex(ValueError, "live ABL"):
+            inspect(5 << 20)
 
     @patch("tools.phone_review.subprocess.run")
     def test_usb_only(self, run):

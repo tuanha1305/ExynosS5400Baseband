@@ -35,6 +35,11 @@ static EFI_STATUS exercise_ranges(EFI_BOOT_SERVICES *bs, UINTN pages)
         plausible_display_range(0x100000000ULL, EFI_PAGE_SIZE) ||
         plausible_display_range(0xea3ff000, EFI_PAGE_SIZE + 1) ||
         plausible_display_range(0xf6200000, EFI_PAGE_SIZE) ||
+        !plausible_display_range(0xf87ff000, EFI_PAGE_SIZE) ||
+        plausible_display_range(0xf87ff000, EFI_PAGE_SIZE + 1) ||
+        plausible_display_range(0xf8bfffff, 1) ||
+        !plausible_display_range(0xf8c00000, EFI_PAGE_SIZE) ||
+        plausible_display_range(0xe0000000, EFI_PAGE_SIZE) ||
         plausible_display_range(MAX_UINT64 - 3, 4))
         return EFI_DEVICE_ERROR;
 
