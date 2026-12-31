@@ -48,7 +48,10 @@ def reservations(tree):
     return intervals
 
 
-def inspect_tree(tree):
+def inspect_tree(tree, *, runtime_abl_end=None):
+    expected_abl = bootloader.ABL
+    if runtime_abl_end is not None:
+        expected_abl = (bootloader.ABL[0], ram.checked_abl_end(runtime_abl_end))
     if (tree.prop("/", "model") != b"ZUMA PRO STALLION MP on ZUMA PRO\0" or
             tree.prop("/", "compatible") != b"google,ZUMA PRO STALLION\0google,ZUMA PRO\0"):
         raise ValueError("wrong MP board")
@@ -108,8 +111,8 @@ def inspect_tree(tree):
                     not any(base in banks and base <= lo < hi <= base + ram.BANK_BYTES for base in ram.BANKS) or
                     any(a < hi and lo < b for a, b in extra.values())):
                 raise ValueError("invalid additional reservation")
-            if name.startswith("abl@") and (lo, hi) != bootloader.ABL:
-                raise AblMismatch("ABL differs from GCF")
+            if name.startswith("abl@") and (lo, hi) != expected_abl:
+                raise AblMismatch("ABL differs from selected exclusion")
             extra[name] = (lo, hi)
         else:
             unknown += 1

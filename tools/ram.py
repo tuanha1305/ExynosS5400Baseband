@@ -107,7 +107,16 @@ def cp4a_secure():
     return dram, (pt[0], pt[0] + (56 << 20))
 
 
-def header(*, cp4a=False):
+def checked_abl_end(end):
+    """An offline runtime profile may only extend the pinned ABL deny range."""
+    start, minimum = bootloader.ABL
+    if (type(end) is not int or end < minimum or end % 4096 or end > BANKS[0] + BANK_BYTES or
+            any(start < b and a < end for a, b in fixed_reservations())):
+        raise ValueError("invalid runtime ABL exclusion")
+    return end
+
+
+def header(*, cp4a=False, runtime_abl_end=None):
     """Generate deny checks for the EFI diagnostic, never a firmware allocation map."""
 
     def array(name, intervals):
@@ -115,6 +124,10 @@ def header(*, cp4a=False):
         return f"static const struct interval {name}[] = {{\n{items}}};\n"
 
     abl, end = bootloader.ABL
+    if runtime_abl_end is not None:
+        if not cp4a:
+            raise ValueError("runtime review requires CP4A")
+        end = checked_abl_end(runtime_abl_end)
     node = f"abl@{abl:x}"
     if node not in EXTRA or bootloader.ABL not in bootloader.EXCLUSIONS:
         raise ValueError("inconsistent ABL exclusion profile")
@@ -126,6 +139,7 @@ def header(*, cp4a=False):
         if not exclusions[2][1] <= pt[1] <= abl:
             raise ValueError("invalid CP4A page table exclusion")
         exclusions = (*exclusions[:2], pt, *exclusions[3:])
+        exclusions = tuple((abl, end) if item == bootloader.ABL else item for item in exclusions)
         for label, (lo, hi) in (("DRAM", dram), ("PT", pt)):
             secure += (f"#define STALLION_SEC_{label}_START 0x{lo:x}ULL\n"
                        f"#define STALLION_SEC_{label}_BYTES 0x{hi-lo:x}ULL\n")

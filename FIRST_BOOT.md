@@ -43,7 +43,21 @@ Use the read-only `--handoff` comparison to distinguish copy events from final i
 
 The local `build/cp4a/relay/OFFLINE-ONLY-relay.Image` is a raw QEMU input of 38,535,168 bytes. This run produced SHA-256 `aa1a66b2ef4dea745c09a019e73fe3f85a6a8b862151fa3ccf3679c989bc09f0`. A fresh marker changes the digest each build. Keep the image and logs private. There is no Android packaging, signature or hardware authorization for this input.
 
-On the running CP4A phone the ordinary ADB shell could list root DT nodes but was denied the raw FDT, initrd properties, iomem and bootconfig. Privileged visibility under Android policy remains untested. A runtime snapshot could help check reserved regions. The input DTB pointer, original entry state, writable workspace and early failure channel still require independent evidence. Leave the phone on stock Android.
+The ordinary CP4A ADB shell could list root DT nodes but was denied the raw FDT, initrd properties, iomem and bootconfig. A separate privileged capture enabled a comparison of boot-time exclusions. A modified Android boot does not establish custom loader entry. The input DTB pointer, original entry state, writable workspace and early failure channel still require independent evidence.
+
+### Private CP4A runtime replay
+
+The [runtime checker](tools/cp4a_runtime.py) uses an existing local snapshot and has no device transport. Keep the DTB and report private. Run on a trusted Linux host with the same pinned Mu source, libfdt, dtc, LLVM and QEMU as the other entry tests.
+
+```sh
+python3 -m tools.cp4a_runtime --edk2 .work/mu-core --capture build/private/cp4a/runtime-magisk
+```
+
+The directory must contain `handoff.dtb` and `runtime.json` from the same boot. Check the binary against the source SHA-256 before use. Terminal line-ending translation can corrupt a raw DTB. Bind the tree to the report with `dt_sha256`. The report also records the build, privileged capture and modified Android boot indicators, bootconfig comparison booleans, the two chosen initrd values and filtered iomem records in half-open intervals. The tool checks consistency only. A saved JSON record cannot authenticate a device.
+
+The original GCF check remains strict. For this replay the runtime ABL reservation must start at the GCF base and cover a larger, page-aligned extent corroborated by iomem. The review checks the pKVM binding, secure exclusions, RAM banks and initrd. It expands only a temporary stopped diagnostic's deny range. No addresses from the snapshot are shipped in the default builds.
+
+Eight stopped QEMU cases covered EL1 and EL2. The default profile detected an ABL mismatch. The extended profile retained the missing-display finding. An understated ABL node was rejected, including when an initrd touched the last protected byte. The VM placements deliberately fall outside the board banks. No phone image, physical placement or usable memory follows from these tests.
 
 ### December stock recovery files
 

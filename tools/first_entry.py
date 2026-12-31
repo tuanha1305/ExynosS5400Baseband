@@ -26,7 +26,7 @@ OUT = ROOT / "build/first-entry"
 
 
 def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None, vm_lz4=False,
-          vm_review=False, vm_contiguous=False, cp4a=False, relay_token=None):
+          vm_review=False, vm_contiguous=False, cp4a=False, relay_token=None, runtime_abl_end=None):
     signal = signal_token is not None
     relay = relay_token is not None
     if relay and (not cp4a or screen or signal or not re.fullmatch("[0-9a-f]{12}", relay_token)):
@@ -42,12 +42,16 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
                                         not 0 < vm_initrd_bytes <= limit):
         raise ValueError("invalid VM handoff size or mode")
     fixture = screen or signal
+    if runtime_abl_end is not None and (not cp4a or fixture or relay or
+                                         out.resolve() in (OUT.resolve(), (ROOT / "build/cp4a").resolve())):
+        raise ValueError("runtime ABL review requires a separate stopped CP4A build")
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != dxe.BASECORE:
         raise ValueError("expected pinned Mu Basecore")
     if (fixture or relay) and out.resolve() == OUT.resolve():
         raise ValueError("keep VM fixture outside the packer input directory")
     out.mkdir(parents=True, exist_ok=True)
-    (out / "stallion_ranges.inc").write_text(ram.header(cp4a=cp4a), encoding="ascii")
+    (out / "stallion_ranges.inc").write_text(ram.header(cp4a=cp4a, runtime_abl_end=runtime_abl_end),
+                                            encoding="ascii")
     inc = core / "MdePkg/Include"
     fdt = core / "MdePkg/Library/BaseFdtLib"
     dtc = fdt / "libfdt/libfdt"
