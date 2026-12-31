@@ -20,7 +20,7 @@ The first command builds `xnu.Image`, `xnu.dtb` and `XnuLoader.efi` in `build/bo
 
 The [reader](../tests/dxe/Kernel.h) checks the command table and thread state, bounds file and memory extents, rejects overlaps and permits entry only in file-backed executable code. It copies each segment, zeroes the remainder and protects read-only segments. Kernel memory stays execute-never under EFI. The upper 2 MiB contains boot arguments, the ADT and any selected guest fixtures. The loader verifies the EFI memory map before installation, reacquires it after changing mappings and checks it again after exit. The physical entry path requires EL1, masks interrupts, synchronizes caches and disables EFI translation before branching. XNU establishes its own mappings.
 
-The [debugger](../tools/xnu_virt.py) checks the entry PC, x0, x1 through x3, SP and DAIF. It compares the first 4096 image bytes, 64 entry bytes, the entire argument block and ADT to the independent direct runner. It checks execution through high virtual addresses in `arm_init`, `SecureDTInit`, `arm_vm_init` and `kernel_bootstrap`. The board probe must return disabled. The wrong-ID control also invalidates the EFI map key once and must report a board mismatch.
+The [debugger](../tools/xnu_virt.py) checks the entry PC, x0, x1 through x3, SP and DAIF. It compares the first 4096 image bytes, 64 entry bytes, the entire argument block and ADT to an independent reference. That reference uses the direct runner's bytes with the six expected VM video fields filled in separately. It checks execution through high virtual addresses in `arm_init`, `SecureDTInit`, `arm_vm_init` and `kernel_bootstrap`. The board probe must return disabled. The wrong-ID control also invalidates the EFI map key once and must report a board mismatch.
 
 | Clean EFI run | Entry PC | x0 | Checkpoints | Last observed result |
 | --- | --- | --- | ---: | --- |
@@ -28,6 +28,21 @@ The [debugger](../tools/xnu_virt.py) checks the entry PC, x0, x1 through x3, SP 
 | Prelinked | `0x83414488` | `0x84800000` | 26 | Sampled root discovery wait |
 | Prelinked with md0 | `0x83414488` | `0x84800000` | 37 | EL0 PID 1 read the expected fresh 32-byte probe and closed it |
 
-The RAM disk profile retains the two pinned original trust caches and the existing VM-only trust entry for the locally built test program. It verifies Image4, policy state, timer interrupts and the mockfs mount. It makes no claim about a production APFS root, an Apple userspace boot or phone peripherals. The [twelve malformed input checks](../tests/efi_reject.py) must all stop inside EFI before exit.
+The RAM disk profile retains the two pinned original trust caches and the existing VM-only trust entry for the locally built test program. It verifies Image4, policy state, timer interrupts and the mockfs mount. It makes no claim about a production APFS root, an Apple userspace boot or phone peripherals. All [18 malformed input checks](../tests/efi_reject.py) must stop inside EFI before exit. Six of these supply a nonzero field in the disk's video block.
+
+## GOP to XNU text console
+
+The QEMU firmware publishes its own 11 MiB ramfb as a reserved resource. The VM's sample DTB contains a separate synthetic framebuffer used for SEC parser tests. The actual GOP base is `0x4c000000` on this VM. Never use either address on a Pixel. The EFI map must cover the whole ramfb reservation in one non-runtime reserved descriptor, including when retrying a stale map key. SEC still checks the RAM bounds and all incoming DTB exclusions.
+
+The [mode check](../tests/dxe/BootVideo.h) uses the active GOP that passed the EFI color readback. In this mode each 1080-pixel row occupies 1088 pixels in memory. The loader passes 4352 bytes per row, 2424 rows and 32-bit BGR pixels. The disk must leave the [ARM64 video fields](https://github.com/apple-oss-distributions/xnu/blob/xnu-10063.141.1/pexpert/pexpert/arm64/boot.h#L31) zeroed. Only the loader fills them before exit. It selects text mode for the verbose VM. In a graphics-mode control the kernel received the same geometry but the EFI card stayed visible at the final checkpoint.
+
+The checks separate passing metadata from rendering output.
+
+1. At kernel entry, QMP captures the EFI card and checks its title, EL1 indicator, edges and color bars. The debugger separately checks the argument bytes.
+2. At [PE_create_console](https://github.com/apple-oss-distributions/xnu/blob/xnu-10063.141.1/pexpert/arm/pe_init.c#L489), the debugger checks the translated platform video structure, including pixel order, scale and rotation.
+3. At `kernel_bootstrap`, the debugger checks the saved argument block and the [console mapping](https://github.com/apple-oss-distributions/xnu/blob/xnu-10063.141.1/osfmk/console/video_console.c#L2683). It reads all six EFI color bars through the kernel's high virtual address using the padded row pitch.
+4. At the last stop, [the host](../tools/efi_xnu.py) matches the Darwin version label and the screen initialization line with the expected VM base, pixel by pixel, using the running kernel's 8 × 16 ASCII glyphs. The three wrong-board controls stop before console creation and must preserve the original EFI frame byte for byte.
+
+Use local Linux QEMU with QMP, PNG and ramfb support. The runner uses a private Unix socket in its temporary directory. Successful runs keep the last frame as `efi-checkpoint.png`, `efi-prelink-checkpoint.png` and `efi-ramdisk-checkpoint.png` in `build/xnu-virt`. The images establish a working kernel text console on QEMU. The PID 1 result comes from the debugger and file readback.
 
 Inspect the private `efi-*.json`, `efi-*.uart` and `efi-*.log` files under `build/xnu-virt`. The JSON includes the kernel digest and register evidence. The UART trace covers firmware and the log comes from the XNU message buffer. Keep these and the build artifacts local.

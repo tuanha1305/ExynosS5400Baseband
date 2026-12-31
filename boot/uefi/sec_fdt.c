@@ -3,6 +3,9 @@
 #include <Library/HobLib.h>
 #include <Library/PcdLib.h>
 #include <Library/MemoryMapLib.h>
+#ifdef STALLION_QEMU_XNU
+#include "Virt.h"
+#endif
 
 // Private ABI v1. The HOB contains a copy, never the address of a temporary DTB.
 static const EFI_GUID snapshot_guid = STALLION_FDT_HOB_GUID;
@@ -61,7 +64,13 @@ EFI_STATUS stallion_prepare(UINTN address, UINT64 heap, UINT64 length, struct bo
                     return EFI_ACCESS_DENIED;
             continue;
         }
-        if (map[i].ResourceType != SYS_MEM || !stallion_range_in_ram(s, start, bytes) ||
+        BOOLEAN expected = map[i].ResourceType == SYS_MEM;
+#ifdef STALLION_QEMU_XNU
+        if (start == VIRT_FB)
+            expected = bytes == VIRT_FB_LENGTH && map[i].ResourceType == MEM_RES &&
+                       map[i].MemoryType == EfiReservedMemoryType;
+#endif
+        if (!expected || !stallion_range_in_ram(s, start, bytes) ||
             overlaps(start, end, address, fdt_totalsize(dt)) || boot_fdt_reserved(dt, start, end))
             return EFI_ACCESS_DENIED;
     }

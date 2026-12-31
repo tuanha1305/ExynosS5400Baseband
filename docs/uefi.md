@@ -24,6 +24,12 @@ The [Stallion reviewer](../boot/uefi/StallionPkg/Review.c) requires the expected
 
 The [fixed exclusions](../boot/uefi/display_ranges.h) are generated from the Stallion profile for both ARM64 and EFI builds. They continue to block known reservations even if the input DTB omits one. A matching description leaves actual display ownership, live IOMMU mappings, cache policy and scanout unverified. Neither diagnostic writes pixels. A bootloader-provided description and independent observation of output are still required.
 
+### Reusing the display across EFI exit
+
+Komodo's [legacy display code](https://github.com/Trijal08/UniXNU-komodo/blob/70c3ed2402575c5049cd354e51b803b848b5f9f4/package/LegacyDisplayProbe.cpp#L463) queries the console that XNU already knows about. It checks depth, rotation, dimensions and row bytes before using that mapping. This is downstream of firmware discovery. It cannot recover a missing physical address from the panel model. Copying the caimito memory map would introduce an unverified address, and assuming tightly packed pixels would discard row padding.
+
+The [QEMU text console](efi-xnu.md#gop-to-xnu-text-console) now exercises the handoff with a known GOP, independent EFI reservation and real XNU. The reusable part is the sequence of ownership, mode, mapping and pixel checks. The virtual ramfb driver and its addresses remain confined to the guest. The phone review still has no pixel writes.
+
 ## UART0 and console evidence
 
 The [Google Zuma Pro DTS](https://android.googlesource.com/kernel/devices/google/zumapro/+/915d1f0ccf770fc1d9af1ae5223331c13029d51b/dts/zumapro.dtsi#226) names a debug UART. Google's [Exynos driver](https://android.googlesource.com/kernel/google-modules/soc/gs/+/3045cdcfebf91dc1d3bb3170967d23169d3b65af/drivers/tty/serial/exynos_tty.c#2633) uses the UART alias to select a port number. Those sources are Caimito references. The [Mu Samsung serial library](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Samsung/S5P9875Pkg/Library/SerialPortLib/SerialPortLib.c) polls the controller directly and assumes it is configured. The Stallion entry diagnostic keeps serial I/O disabled.

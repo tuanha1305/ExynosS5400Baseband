@@ -37,7 +37,10 @@ def cases(image, metadata):
         invalid = bytearray(image)
         struct.pack_into("<" + fmt, invalid, position, value)
         yield label, invalid, metadata
-    for label, offset in (("wrong physical base", 16), ("bad ADT pointer", 96)):
+    for label, offset in (("wrong physical base", 16), ("bad ADT pointer", 96),
+                          ("injected display address", 40), ("injected graphics flag", 48),
+                          ("injected pitch", 56), ("injected width", 64),
+                          ("injected height", 72), ("injected depth", 80)):
         invalid = bytearray(metadata)
         invalid[offset] ^= 1
         yield label, image, invalid

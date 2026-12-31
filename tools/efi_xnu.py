@@ -1,15 +1,112 @@
 """QEMU-only FAT delivery for trusted locally built Stallion kernels."""
+import hashlib
+import json
 from pathlib import Path
+import socket
 import struct
 import subprocess
+
+if __package__:
+    from . import ramfb
+else:
+    import ramfb
 
 MEDIA = 64 << 20
 ADDRESS = 0x60000000
 BOOT = Path(__file__).resolve().parents[1] / "build/bootshim"
 MARKERS = ("EL1", "FDT HOB captured", "DXE Boot Services verified", "BDS FAT mounted",
            "EFI application entered from FAT", "Timer callbacks verified",
+           "GOP 1080x2424 pitch 4352 verified", "GOP boot video captured",
            "XNU segments and boot metadata installed", "Loader memory map verified",
            "ExitBootServices complete", "Entering physical XNU at EL1")
+
+
+# Independent oracle for QEMU's dedicated ramfb. Boot_Video and PE_Video
+# have different field orders. Do not derive either from the guest's values.
+VIDEO = struct.pack("<6Q", 0x4c000000, 0, 4352, 1080, 2424, 32)
+
+
+def check_pe_video(state):
+    """Check the pinned ARM64 PE_state at PE_create_console before remapping."""
+    if len(state) != 138 or struct.unpack_from("<I", state)[0] != 1:
+        raise RuntimeError("XNU platform state unavailable")
+    base, pitch, width, height, depth, graphics = struct.unpack_from("<6Q", state, 8)
+    if ((base, pitch, width, height, depth, graphics) != (0x4c000000, 4352, 1080, 2424, 32, 0) or
+            state[56:81] != b"BBBBBBBBGGGGGGGGRRRRRRRR\0" or state[136:138] != b"\x00\x01"):
+        raise RuntimeError("XNU platform video does not match the VM GOP")
+    return dict(base=hex(base), pitch=pitch, width=width, height=height, depth=depth, graphics=graphics)
+
+
+def check_console(info, read):
+    """Check ARM64 vc_info and sample six EFI color bars through XNU's virtual alias."""
+    height, width, depth, pitch, virt = struct.unpack_from("<4IQ", info)
+    physical, = struct.unpack_from("<Q", info, 64)
+    if ((height, width, depth, pitch, physical) != (2424, 1080, 32, 4352, 0x4c000000) or
+            virt < 0xffff000000000000 or virt % 4096 or virt + pitch * height > 1 << 64):
+        raise RuntimeError("unexpected XNU console mapping")
+    for i, color in enumerate((0x61efd0, 0x44bafa, 0x8b93ff, 0xe385bf, 0xff8875, 0xffd477)):
+        offset = 2252 * pitch + (160 + 152 * i) * 4
+        if read(virt + offset, 3) != color.to_bytes(3, "little"):
+            raise RuntimeError("XNU console pixel mismatch")
+    return dict(virtual=hex(virt), physical=hex(physical), color_bars=6)
+
+
+def console_markers(rgb, font):
+    """Match exact 8x16 glyphs from the running kernel, without exporting console text."""
+    if len(rgb) != 1080 * 2424 * 3 or len(font) != 128 * 16:
+        raise ValueError("invalid VM raster or font")
+    markers = {"darwin": b"Darwin Kernel Version", "screen": b"initialize_screen: b=4C000000"}
+    stride = 1080 * 3
+    results = {}
+    for key, label in markers.items():
+        rows = [b"".join(b"\xff\xff\xff" if font[16 * c + line] & (1 << x) else b"\0\0\0"
+                         for c in label for x in range(8)) for line in range(16)]
+        anchor = max(range(16), key=lambda line: rows[line].count(255))
+        if b"\xff" not in rows[anchor]:
+            raise ValueError("empty XNU font")
+        pos = rgb.find(rows[anchor])
+        while pos != -1:
+            start = pos - anchor * stride
+            if (start >= 0 and start % stride % 24 == 0 and start // stride % 16 == 0 and
+                    start % stride + len(rows[anchor]) <= stride and
+                    all(rgb.startswith(row, start + line * stride) for line, row in enumerate(rows))):
+                results[key] = True
+                break
+            pos = rgb.find(rows[anchor], pos + 1)
+        else:
+            raise RuntimeError(f"missing {key} marker on QEMU console")
+    return results
+
+
+def scanout(folder, stage, png=None):
+    """Capture the paused VM through its private QMP socket, independently of GDB."""
+    target = folder / (stage + ".ppm")
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(4)
+        client.connect(str(folder / "qmp"))
+        with client.makefile("rb") as replies:
+            if "QMP" not in json.loads(replies.readline()):
+                raise RuntimeError("no QMP greeting")
+            commands = [{"execute": "qmp_capabilities"},
+                        {"execute": "screendump", "arguments": {"filename": str(target), "format": "ppm"}}]
+            if png:
+                commands.append({"execute": "screendump", "arguments": {"filename": str(png), "format": "png"}})
+            for cmd in commands:
+                client.sendall(json.dumps(cmd).encode() + b"\n")
+                while True:
+                    reply = json.loads(replies.readline())
+                    if "event" not in reply:
+                        break
+                if "return" not in reply:
+                    raise RuntimeError("VM display capture failed")
+    ppm = target.read_bytes()
+    if stage == "entry":
+        ramfb.check_screen(ppm, False, application=True)
+    else:
+        header = b"P6\n1080 2424\n255\n"
+        if not ppm.startswith(header) or len(ppm) != len(header) + 1080 * 2424 * 3:
+            raise RuntimeError("VM display changed geometry")
+    return hashlib.sha256(ppm).hexdigest()
 
 
 def samples(layout, ram, entry):
@@ -21,8 +118,12 @@ def samples(layout, ram, entry):
         return ram[off:off + length]
 
     tree_size, = struct.unpack("<I", block(layout.args + 104, 4))
+    args = bytearray(block(layout.args, 0x480))
+    if any(args[40:88]):
+        raise ValueError("the EFI disk must not supply boot video")
+    args[40:88] = VIDEO
     return {layout.image: block(layout.image, 4096), entry: block(entry, 64),
-            layout.args: block(layout.args, 0x480), layout.tree: block(layout.tree, tree_size)}
+            layout.args: bytes(args), layout.tree: block(layout.tree, tree_size)}
 
 
 def make_disk(path, kernel, metadata, *, retry=False):

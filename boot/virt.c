@@ -5,6 +5,13 @@
 #include "S5400Early.h"
 #include "S5400StallionBoot.h"
 
+// The EFI loader populates these six words after validating the VM GOP.
+_Static_assert(offsetof(boot_args, Video) == 40 && sizeof(Boot_Video) == 48 &&
+               offsetof(Boot_Video, v_baseAddr) == 0 && offsetof(Boot_Video, v_display) == 8 &&
+               offsetof(Boot_Video, v_rowBytes) == 16 && offsetof(Boot_Video, v_width) == 24 &&
+               offsetof(Boot_Video, v_height) == 32 && offsetof(Boot_Video, v_depth) == 40,
+               "unexpected XNU Boot_Video layout");
+
 #define PA 0x80000000ull
 #define VA 0xffffff8000000000ull
 #define WINDOW 0x10000000ull

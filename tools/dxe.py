@@ -85,7 +85,7 @@ def compile_core(core, out, guest):
         if guest in LOADER_MODES:
             files += ("Loader.c", "Loader.inf", "LoaderMap.h", "Payload.h")
             if guest == "xnu":
-                files += ("Kernel.h",)
+                files += ("Kernel.h", "BootVideo.h")
                 (probe / "LoaderData.h").write_text("// XNU metadata is read from FAT.\n")
             else:
                 stage_handoff(probe)

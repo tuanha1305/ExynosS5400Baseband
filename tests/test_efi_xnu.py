@@ -1,3 +1,4 @@
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,12 +29,73 @@ class EfiXnuTest(unittest.TestCase):
         ram[t:t + len(tree)] = tree
         entry = layout.image + 0x4000
         samples = efi_xnu.samples(layout, ram, entry)
-        self.assertEqual(samples[layout.args], args)
+        video = struct.pack("<6Q", 0x4c000000, 0, 4352, 1080, 2424, 32)
+        self.assertEqual(samples[layout.args], args[:40] + video + args[88:])
+        self.assertEqual(ram[a:a + len(args)], args)
+        for offset in range(40, 88, 8):
+            ram[a + offset] = 1
+            with self.assertRaisesRegex(ValueError, "boot video"):
+                efi_xnu.samples(layout, ram, entry)
+            ram[a + offset] = 0
         self.assertEqual(samples[layout.tree], tree)
         self.assertNotIn(layout.physical, samples)
         ram[a + 104:a + 108] = b"\xff" * 4
         with self.assertRaises(ValueError):
             efi_xnu.samples(layout, ram, entry)
+
+    def test_platform_expert_video(self):
+        data = bytearray(138)
+        struct.pack_into("<I4x6Q", data, 0, 1, 0x4c000000, 4352, 1080, 2424, 32, 0)
+        data[56:81] = b"BBBBBBBBGGGGGGGGRRRRRRRR\0"
+        data[137] = 1
+        self.assertEqual(efi_xnu.check_pe_video(data)["pitch"], 4352)
+        for offset in (0, 8, 16, 24, 32, 40, 48, 56, 80, 136, 137):
+            data[offset] ^= 1
+            with self.assertRaises(RuntimeError):
+                efi_xnu.check_pe_video(data)
+            data[offset] ^= 1
+
+    def test_virtual_mapping_and_padded_row(self):
+        virt = 0xfffffff001000000
+        info = bytearray(struct.pack("<4IQ40xQ", 2424, 1080, 32, 4352, virt, 0x4c000000))
+        bars = ("61efd0", "44bafa", "8b93ff", "e385bf", "ff8875", "ffd477")
+        pixels = {virt + 2252 * 4352 + 4 * (160 + 152 * i): bytes.fromhex(color)[::-1]
+                  for i, color in enumerate(bars)}
+
+        def read(addr, size):
+            return pixels.get(addr, b"")[:size]
+
+        self.assertEqual(efi_xnu.check_console(info, read)["color_bars"], 6)
+        for offset in (0, 4, 8, 12, 16, 64):
+            info[offset] ^= 1
+            with self.assertRaisesRegex(RuntimeError, "mapping"):
+                efi_xnu.check_console(info, read)
+            info[offset] ^= 1
+        pixels.popitem()
+        with self.assertRaisesRegex(RuntimeError, "pixel mismatch"):
+            efi_xnu.check_console(info, read)
+
+    def test_guest_raster_requires_both_markers_at_character_boundaries(self):
+        font = bytearray(128 * 16)
+        # Synthetic glyphs with seven independently positioned bits.
+        for c in range(128):
+            font[16 * c + 2] = c
+        rgb = bytearray(1080 * 2424 * 3)
+        for row, text in enumerate((b"Darwin Kernel Version", b"initialize_screen: b=4C000000")):
+            start = ((16 * row + 2) * 1080 + 8) * 3
+            for i, c in enumerate(text):
+                for x in range(8):
+                    off = start + (8 * i + x) * 3
+                    if c & (1 << x):
+                        rgb[off:off + 3] = b"\xff" * 3
+        self.assertEqual(efi_xnu.console_markers(rgb, font), {"darwin": True, "screen": True})
+        with self.assertRaisesRegex(RuntimeError, "darwin"):
+            efi_xnu.console_markers(rgb[3:] + bytes(3), font)
+        rgb[start] ^= 1
+        with self.assertRaisesRegex(RuntimeError, "screen"):
+            efi_xnu.console_markers(rgb, font)
+        with self.assertRaises(ValueError):
+            efi_xnu.console_markers(rgb, bytes(len(font)))
 
     def test_firmware_trace(self):
         with tempfile.TemporaryDirectory() as folder:

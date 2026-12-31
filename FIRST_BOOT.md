@@ -9,6 +9,7 @@
 | Android read-only checks | The USB checker requires the pinned Stallion MP1.0, Tensor G4, 8 GiB, CP3A.261005.005, DTBO index 8 and bootloader stallion-17.0-15819938. | Keep the current lock state, slot and observations local. Recheck after any software change. |
 | [Offline Google ZIP](docs/unixnu.md#inspect-android-17-boot-partitions) | Whole-file SHA-256 matched. Four merged DTBs matched the MP overlay 0x61306 revision 0x10000 and panel profile. Header, bounds, LZ4 and AVB structure checked. | Signature acceptance and actual load addresses remain untested. |
 | [QEMU EFI](docs/efi-xnu.md) | Native XNU passed 20 checkpoints. Prelinked XNU reached root discovery. The md0 guest reached 37 checkpoints, including an EL0 PID 1 that read a fresh 32-byte test file. | The runtime used virtual GICv3, timer and ramfb devices. It did not boot Android hardware or production Apple userspace. |
+| [QEMU text console](docs/efi-xnu.md#gop-to-xnu-text-console) | XNU mapped the EFI framebuffer, preserved its padded stride and rendered recognizable kernel text in all three profiles. Three wrong-board controls preserved the EFI card. | This does not establish an address, pixel layout, display routing or cache policy on the Pixel. |
 | [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
 | [ARM64 entry](docs/entry.md) | 94 QEMU cases. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
 | [QEMU Linux ramoops](docs/ramoops.md) | The original Google kernel recovered console and pmsg markers across a virtual reset in three independent trials. | The virtual machine used a synthetic DTB and test initramfs. Pixel RAM retention and an authorized way to recover early firmware logs remain unverified. |
@@ -63,13 +64,15 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `507a4d63e034b8b01ad148c16de49724ec0132bec7c79947f2b031881b7dc10b` |
 | `build/uefi/StallionReview.efi` | `d9cecd158edf297320b57ce7e9a13b5eef1aaa9d5687efc06c9966222d1136ef` |
 | `build/uefi/STALLION_REVIEW.Fv` | `e8fffffce7448a23ea4e46ef47db66ae8bd09ea1603dfdc87a89a9571cb26a6f` |
-| `build/bootshim/xnu.Image` | `a00ca099097318d02d3de3764f974951f7a8226761834c0bc28b6baa66ab4b3f` |
+| `build/bootshim/xnu.Image` | `6ad45400d845a6c65ae39cb4cc0d6ba3b3412828a5c6b37b171aad19808f72e5` |
 | `build/bootshim/xnu.dtb` | `5ca294348517eb0af898508ded634c187b1af7f8dc0a8104fdc40f2b4cb31de0` |
-| `build/bootshim/XnuLoader.efi` | `672b948ce130a02b1008d01d15ee75271fa7c92dbc98e4540f99511976316549` |
+| `build/bootshim/XnuLoader.efi` | `ff76b1e21bfd86d89a9449b341955f76b67dfc03b17b30bb86144e0b480f694c` |
 | `build/unixnu/stallion-native/kernel.macho` | `1e6b70803c56551df05d864346a0252cc3b7d7b1e33e51044e74415f3c66f4ac` |
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
 
 ## Test record
+
+The EFI console change passed 146 Python tests, the C suite, ARM64 and ARM64e link checks, the separate ARM64 handoff diagnostic and 164 QEMU cases across seven BootShim modes. A clean firmware build used the existing native and prelinked kernel binaries. The three EFI runs reached 20, 26 and 37 checkpoints. Each passed the debugger mapping checks and the independent QMP kernel text check. All 18 malformed EFI inputs were rejected before exit. Keep the screen captures local alongside the debug reports.
 
 The [Stallion display review](docs/uefi.md#checking-stallion-display-ownership) passed 143 Python tests, a fresh Mu review volume build, four generic EFI checks and 94 ARM64 entry cases. The new 24 runs check framebuffer metadata only. The pinned factory ramdisk contains the expected handover markers. All four original merged trees still lack both a DECON buffer reference and a chosen simple framebuffer. The updated offline diagnostic cannot display a result on the phone.
 

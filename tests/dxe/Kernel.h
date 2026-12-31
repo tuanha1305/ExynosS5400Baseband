@@ -2,10 +2,13 @@
 // QEMU only. Load a trusted local ARM64 XNU executable from the read-only disk.
 #include <Library/ArmMmuLib.h>
 #include <Library/CacheMaintenanceLib.h>
+#include "BootVideo.h"
 
 #define KERNEL_MAX (60 * 1024 * 1024)
 #define META_SIZE 0x200000
 #define KERNEL_VA 0xfffffff007004000ULL
+
+const EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE *ActiveScreenMode(void);
 
 typedef struct {
     UINT32 cmd, size;
@@ -102,7 +105,15 @@ static BOOLEAN install_kernel(EFI_FILE_PROTOCOL *file, EFI_FILE_PROTOCOL *meta)
         !(UINT32)args[13] || (UINT32)args[13] > 0xf0000 ||
         args[ARRAY_SIZE(args)-1] != VIRT_WINDOW_SIZE || !kernel_plan(length, args))
         return FALSE;
-    if (!read_at(meta, 0, (VOID *)plan.args, META_SIZE)) return FALSE;
+    // ARM64 boot_args.Video occupies six 64-bit fields at offset 40.
+    // The disk cannot specify a physical console or override the active mode.
+    for (UINTN i = 5; i < 11; ++i)
+        if (args[i]) return FALSE;
+    if (!read_at(meta, 0, (VOID *)plan.args, META_SIZE) ||
+        CompareMem((VOID *)plan.args, args, sizeof(args)) ||
+        !capture_boot_video(ActiveScreenMode(), (UINT64 *)plan.args + 5))
+        return FALSE;
+    serial("GOP boot video captured\n");
     for (UINTN i = 0; i < plan.count; ++i) {
         const KERNEL_SEGMENT *s = &plan.segments[i];
         UINTN base = s->va - plan.alias;

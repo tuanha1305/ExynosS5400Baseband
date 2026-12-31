@@ -23,6 +23,9 @@ static BOOLEAN valid_map(const HANDOFF *h)
         return FALSE;
 
     UINTN windows = 0, buffers = 0;
+#ifdef STALLION_QEMU_XNU
+    UINTN displays = 0;
+#endif
     for (UINTN offset = 0; offset < h->size; offset += h->stride) {
         const EFI_MEMORY_DESCRIPTOR *d = (const VOID *)(map + offset);
         UINT64 start = d->PhysicalStart;
@@ -30,6 +33,14 @@ static BOOLEAN valid_map(const HANDOFF *h)
             d->NumberOfPages > ((MAX_UINT64 - start) >> EFI_PAGE_SHIFT))
             return FALSE;
         UINT64 end = start + (d->NumberOfPages << EFI_PAGE_SHIFT);
+#ifdef STALLION_QEMU_XNU
+        if (start < VIRT_FB + VIRT_FB_LENGTH && end > VIRT_FB) {
+            if (d->Type != EfiReservedMemoryType || (d->Attribute & EFI_MEMORY_RUNTIME) ||
+                start > VIRT_FB || end < VIRT_FB + VIRT_FB_LENGTH)
+                return FALSE;
+            ++displays;
+        }
+#endif
         BOOLEAN owned = d->Type == EfiLoaderData && !(d->Attribute & EFI_MEMORY_RUNTIME);
         if (start < map + h->size && end > map) {
             if (!owned || start > map || end < map + h->size) return FALSE;
@@ -41,5 +52,8 @@ static BOOLEAN valid_map(const HANDOFF *h)
             ++windows;
         }
     }
+#ifdef STALLION_QEMU_XNU
+    if (displays != 1) return FALSE;
+#endif
     return windows == 1 && buffers == 1;
 }

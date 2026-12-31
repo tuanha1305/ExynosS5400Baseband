@@ -173,7 +173,7 @@ def storage_state(ask, syms):
     return state
 
 
-def trace(p, syms, mode, report, layout, steps, reference=None, staged=None):
+def trace(p, syms, mode, report, layout, steps, reference=None, staged=None, display=None):
     def ask(cmd):
         return packet(p, cmd)
 
@@ -321,6 +321,18 @@ def trace(p, syms, mode, report, layout, steps, reference=None, staged=None):
                 if read_memory(ask, address, len(block)) != block:
                     raise RuntimeError(f"EFI readback mismatch at {address:#x}")
             report["entry_bytes_checked"] = sum(map(len, staged.values()))
+            report["entry_ppm_sha256"] = efi_xnu.scanout(display, "entry")
+        if name == "_PE_create_console" and report.get("efi"):
+            report["pe_video"] = efi_xnu.check_pe_video(read_memory(ask, syms["_PE_state"], 138))
+        if name == "_kernel_bootstrap" and report.get("efi"):
+            copied = read_memory(ask, syms["_const_boot_args"] + 40, 48)
+            if copied != efi_xnu.VIDEO or "pe_video" not in report:
+                raise RuntimeError("XNU did not retain the EFI boot video")
+            report["boot_video_retained"] = True
+            info = read_memory(ask, syms["_vinfo"], 72)
+            report["console"] = efi_xnu.check_console(info, lambda addr, size: read_memory(ask, addr, size))
+            # Copy only the ASCII glyphs while kernel translation is active.
+            (display / "font").write_bytes(read_memory(ask, syms["_iso_font"], 128 * 16))
         if name in expected_x0 and regs[0] != expected_x0[name]:
             raise RuntimeError(f"{name} x0 mismatch: {regs[0]:#x}")
         if name in ("_s5400_stallion_kernel_entry", "_arm_vm_init"):
@@ -391,14 +403,28 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=
     if report.get("efi"):
         serial = OUT / (report["prefix"] + ".uart")
         serial.unlink(missing_ok=True)
-        cmd = [*efi_xnu.command(path, serial), "-S", "-gdb", "stdio"]
+        screen = OUT / (report["prefix"] + ".png")
+        screen.unlink(missing_ok=True)
+        cmd = [*efi_xnu.command(path, serial), "-S", "-gdb", "stdio",
+               "-qmp", f"unix:{path.parent / 'qmp'},server=on,wait=off"]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
         watchdog = threading.Timer(35, p.kill)
         watchdog.start()
         try:
-            trace(p, syms, mode, report, layout, steps, reference, staged)
+            trace(p, syms, mode, report, layout, steps, reference, staged, path.parent)
             if report.get("efi"):
                 report["firmware"] = efi_xnu.check_serial(serial, mode == "wrong-id")
+                png = path.parent / "console.png" if mode != "wrong-id" else None
+                report["last_ppm_sha256"] = efi_xnu.scanout(path.parent, "last", png)
+                report["scanout_changed"] = report["entry_ppm_sha256"] != report["last_ppm_sha256"]
+                if mode == "wrong-id":
+                    if report["scanout_changed"]:
+                        raise RuntimeError("wrong-board control changed the EFI screen")
+                else:
+                    ppm = (path.parent / "last.ppm").read_bytes()
+                    font = (path.parent / "font").read_bytes()
+                    report["console_markers"] = efi_xnu.console_markers(ppm.split(b"\n", 3)[3], font)
+                    png.replace(screen)
         finally:
             try:
                 if any(e["name"] == "_kernel_bootstrap_thread" for e in report["events"]):

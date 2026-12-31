@@ -46,6 +46,13 @@ static EFI_STATUS verify_timer(EFI_BOOT_SERVICES *bs)
 
 // Pixel test card. All drawing and readback goes through the installed GOP.
 static EFI_GRAPHICS_OUTPUT_PROTOCOL *graphics;
+#ifdef STALLION_QEMU_XNU
+// Return the same GOP mode that passed the BLT readback.
+const EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE *ActiveScreenMode(void)
+{
+    return graphics ? graphics->Mode : NULL;
+}
+#endif
 typedef EFI_GRAPHICS_OUTPUT_BLT_PIXEL PIXEL;
 static const UINT32 ink = 0x09131f, mint = 0x61efd0, white = 0xeaf5ff, gray = 0x95acc2;
 static const UINT32 bars[] = {0x61efd0, 0x44bafa, 0x8b93ff, 0xe385bf, 0xff8875, 0xffd477};
@@ -119,6 +126,7 @@ static void draw(EFI_BOOT_SERVICES *bs, BOOLEAN app)
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info;
     UINTN size;
     if (EFI_ERROR(bs->LocateProtocol(&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&graphics)) ||
+        !graphics || !graphics->Mode || !graphics->QueryMode || !graphics->SetMode || !graphics->Blt ||
         graphics->Mode->MaxMode != 1 || graphics->Mode->FrameBufferBase != VIRT_FB ||
         graphics->Mode->FrameBufferSize != VIRT_PITCH * VIRT_HEIGHT ||
         EFI_ERROR(graphics->QueryMode(graphics, 0, &size, &info)) || size != sizeof(*info) ||

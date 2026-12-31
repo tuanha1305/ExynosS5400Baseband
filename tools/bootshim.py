@@ -113,9 +113,10 @@ def build(mu, core, guest="capture"):
     # Normally supplied by EDK II AutoGen for the MMU library constructor.
     (OUT / "MmuAutoGen.h").write_text("extern EFI_GUID gArmMmuReplaceLiveTranslationEntryFuncGuid;\n")
     if guest in dxe.LOADER_MODES:
-        run(CC, "-std=c11", "-fshort-wchar", "-I", inc, "-I", inc / "X64",
-            ROOT / "tests/loader_map.c", "-o", "check-map")
-        run("./check-map")
+        for flags in ([], ["-DSTALLION_QEMU_XNU"]):
+            run(CC, "-std=c11", "-fshort-wchar", "-I", inc, "-I", inc / "X64", *flags,
+                ROOT / "tests/loader_map.c", "-o", "check-map")
+            run("./check-map")
         print("Loader: padded descriptors and ownership checks passed")
     if with_dxe:
         payload, defines, data_start, offset = dxe.build(core, OUT, guest)
