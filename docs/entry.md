@@ -379,6 +379,44 @@ If both [Linux memblock tables](https://github.com/torvalds/linux/blob/v6.1/mm/m
 are already readable at the standard debugfs paths, the reader checks row
 order, converts inclusive endpoints and repeats the snapshot with
 `/proc/iomem`. It compares coverage of the stock kernel, initrd, candidate
-FDT window and the simulated relay extension. This branch has synthetic
-test coverage only. Linux may have released or reserved memory since entry.
-Even full coverage provides no authorization to allocate at handoff.
+FDT window and the simulated relay extension. Linux may have released or
+reserved memory since entry. Even full coverage provides no authorization
+to allocate at handoff.
+
+### CP4A byte-level DTB placement
+
+One separately approved Android observation used a temporary read-only
+debugfs mount. The child mount namespace had a private sysfs mount before
+the read. Two copies of each memblock table matched. The raw FDT digest
+and Linux resources remained stable across the observation. The mount was
+removed and neither the parent shell nor init showed a debugfs mount
+afterward. No live mount operation is part of the offline review.
+
+The private snapshot contains `memory.txt`, `reserved.txt`, `iomem.txt`,
+`bounds.json`, `fdt.sha256` and a matching `handoff.dtb`. Keep these together.
+The earlier parent directory contains a different DTB with the same size
+and initrd bounds. The offline command rejected that substitution. The
+comparison also needs the pinned GKI and panel inputs from the surface
+review. Never upload the snapshot or raw logs.
+
+```sh
+snap=build/private/cp4a/runtime-magisk/isolated-memory
+python -m tools.cp4a_memory_sources --snapshot "$snap" --dtb "$snap/handoff.dtb" \
+    --factory .work/stallion-cp4a.261205.008.b4-factory-1286adac.zip
+```
+
+Linux arm64 [reserves the DTB by its physical start and size](https://github.com/torvalds/linux/blob/v6.1/arch/arm64/kernel/setup.c#L174-L183).
+The comparison requires a unique reservation of the raw byte length,
+8-byte alignment, containment in the memory table and exclusive agreement
+with the page window. It then compares the candidate with the independently
+decoded stock ABL path. Ambiguous, merged and truncated spans fail closed.
+The initial surface comparison covers the full projected clear interval.
+Neither that interval nor the simulated image extension had a retained
+reservation. An absent reservation does not imply unused RAM. In particular,
+Linux can [release the initrd after unpacking](https://github.com/torvalds/linux/blob/v6.1/init/initramfs.c#L678-L688).
+
+**QEMU only.** The placement, transition and marker suites now read both
+tables in the diskless virt guest and compare the inferred DTB offset
+with x0 captured at GKI entry. Both ends of the admissible offset range
+matched at EL1 and EL2. Marked guests matched the relocated copy. Neither
+the recorded phone DTB nor the Android tables are supplied to running Linux.

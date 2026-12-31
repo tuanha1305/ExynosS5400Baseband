@@ -1,9 +1,12 @@
 """Classify CP4A memory evidence without mounting filesystems or reading physical memory."""
+import argparse
 import gzip
 import hashlib
+import json
+from pathlib import Path
 import re
 
-from . import cp4a, cp4a_placement as placement, inventory
+from . import boot_layout, cp4a, cp4a_placement as placement, inventory
 
 EFI = ("system-table", "mmap-start", "mmap-size", "mmap-desc-size", "mmap-desc-ver")
 PATHS = ("/sys/firmware/efi/memmap", "/sys/firmware/memmap",
@@ -70,7 +73,19 @@ def intervals(text):
     return result
 
 
-def compare(layout, memory, reserved):
+def fdt_offset(layout, memory, reserved):
+    """Infer a candidate DTB offset only from a single byte-exact reservation."""
+    start, end = layout.tree_window
+    lo, hi = placement.unique([pair for pair in reserved if pair[1] - pair[0] == layout.tree_size])
+    if (start % placement.PAGE or lo - start not in layout.offsets or hi > end or
+            boot_layout.align(hi) != end or
+            [pair for pair in reserved if placement.overlap(pair, layout.tree_window)] != [(lo, hi)] or
+            not any(a <= lo < hi <= b for a, b in memory)):
+        raise ValueError("memblock and resource windows disagree")
+    return lo - start
+
+
+def compare(layout, memory, reserved, *, initial_surface=None):
     def coverage(region, table):
         lo, hi = region
         covered = sum(max(0, min(b, hi) - max(a, lo)) for a, b in table)
@@ -79,6 +94,10 @@ def compare(layout, memory, reserved):
     end = layout.image[1]
     regions = dict(kernel=layout.image, initrd=layout.initrd, fdt_window=layout.tree_window,
                    simulated_extension=(end, end + placement.entry_signal.OFFSET))
+    if initial_surface is not None:
+        if not 0 < initial_surface[0] < initial_surface[1] <= 1 << 48:
+            raise ValueError("invalid initial surface")
+        regions["initial_surface"] = initial_surface
     return {key: dict(memory=coverage(pair, memory), reserved=coverage(pair, reserved))
             for key, pair in regions.items()}
 
@@ -100,8 +119,48 @@ def observe(path, tree, privileged, tree_size, resource_rows):
         record = dict(resources=rows, initrd=[int.from_bytes(b, "big") for b in bounds])
         layout = placement.resources(record, tree_size, placement.image_layout(image), [])
         result["linux_coverage"] = compare(layout, memory, reserved)
+        result["exact_fdt_at_window_start"] = fdt_offset(layout, memory, reserved) == 0
         if snapshot() != (memory, reserved, rows):
             raise ValueError("changed Linux memory tables")
     if metadata != privileged(QUERY):
         raise ValueError("memory metadata changed")
     return result
+
+
+def snapshot_tables(folder, dtb, tree, resource_rows):
+    """Local metadata only. A digest ties the FDT to an observation, not a device identity."""
+    if hashlib.sha256(dtb).hexdigest() != (folder / "fdt.sha256").read_text().strip():
+        raise ValueError("different raw tree")
+    bounds = json.loads((folder / "bounds.json").read_text())
+    disk = [tree.prop("/chosen", "linux,initrd-" + k) for k in ("start", "end")]
+    if (any(len(v) != 8 for v in disk) or
+            bounds != dict(tree_size=len(dtb), initrd=[int.from_bytes(v, "big") for v in disk])):
+        raise ValueError("different snapshot bounds")
+    rows = resource_rows((folder / "iomem.txt").read_text(encoding="ascii"))
+    tables = tuple(intervals((folder / name).read_text(encoding="ascii"))
+                   for name in ("memory.txt", "reserved.txt"))
+    return rows, tables
+
+
+def review(folder, dtb, archive, library):
+    from . import cp4a_handover, cp4a_panel, cp4a_surface
+    tree = inventory.Tree.standalone(library, dtb)
+    rows, tables = snapshot_tables(folder, dtb, tree, cp4a_panel.resource_rows)
+    if cp4a_panel.sources(tree) != cp4a_panel.factory(library):
+        raise ValueError("different DPP profile")
+    cp4a_handover.ownership(tree)
+    abl = cp4a_surface.factory_abl(archive, library)
+    return cp4a_surface.graphics(abl, rows, tree, len(dtb), memblock=tables)["startup"]
+
+
+if __name__ == "__main__":
+    from .handoff_tree import MAX_DTB
+    parser = argparse.ArgumentParser(description="Offline CP4A memblock and stock firmware comparison")
+    parser.add_argument("--snapshot", type=Path, required=True)
+    parser.add_argument("--dtb", type=Path, required=True)
+    parser.add_argument("--factory", type=Path, required=True)
+    parser.add_argument("--libfdt", default="libfdt.so.1")
+    args = parser.parse_args()
+    if args.dtb.stat().st_size > MAX_DTB:
+        parser.error("oversized DTB")
+    print(json.dumps(review(args.snapshot, args.dtb.read_bytes(), args.factory, args.libfdt), indent=2))

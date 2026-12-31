@@ -103,7 +103,7 @@ def decoder_for(abl):
     return op, imm, wide, mem
 
 
-def graphics(abl, resources, tree, tree_size):
+def graphics(abl, resources, tree, tree_size, *, memblock=None):
     from . import cp4a_mapping
     decode = decoder_for(abl)
     op, imm, wide, mem = decode
@@ -176,7 +176,7 @@ def graphics(abl, resources, tree, tree_size):
             not abl.startswith(b"decon_show_buffer_update\0", imm(0x7fc80, "adrp") + imm(0x7fc84, "add"))):
         raise ValueError("unexpected update path")
     startup = cp4a_mapping.compare(abl, decode, pointer, clear, tree, tree_size, resources,
-                                   cp4a_recovery.OUT.parent / "gki.Image")
+                                   cp4a_recovery.OUT.parent / "gki.Image", memblock=memblock)
     order, trigger = driver_review(0)
     trigger.update(cp4a_trigger.abl_path(abl, decode))
     return dict(cpu_pitch_bytes=pitch, visible_bytes=length, initialization_bytes=clear, startup=startup,

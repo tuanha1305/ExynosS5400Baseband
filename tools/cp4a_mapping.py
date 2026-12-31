@@ -67,7 +67,7 @@ def android_kvm(privileged):
     return dict(kvm_registered=True, protected_mode_requested=True, actual_entry_el_verified=False)
 
 
-def compare(abl, decode, surface, clear, tree, tree_size, rows, kernel_file):
+def compare(abl, decode, surface, clear, tree, tree_size, rows, kernel_file, *, memblock=None):
     """No firmware execution. Cross-check specific operands in the SHA-pinned ABL."""
     op, imm, wide, mem = decode
 
@@ -148,6 +148,15 @@ def compare(abl, decode, surface, clear, tree, tree_size, rows, kernel_file):
     record = dict(initrd=[struct.unpack(">Q", v)[0] for v in initrd], resources=rows)
     layout = placement.resources(record, tree_size, sections, exclusions)
     result = check_layout(layout, kernel, fdt, size, limit, (projected, projected + clear), exclusions)
+    if memblock is not None:
+        from . import cp4a_memory_sources as sources
+        memory, reserved = memblock
+        if layout.tree_window[0] + sources.fdt_offset(layout, memory, reserved) != fdt:
+            raise ValueError("retained FDT placement differs from stock path")
+        placement.check_extension(layout, rows, exclusions)
+        result["exact_fdt_matches_stock_path"] = True
+        result["linux_coverage"] = sources.compare(layout, memory, reserved,
+                                                   initial_surface=(projected, projected + clear))
     return dict(result, initial_normal_ram_mapping=True, initial_writeback=True,
                 initial_translation_matches_dpp_word=projected == surface & 0xffffffff,
                 final_abl_clean_includes_pixels=False, direct_and_hvc_paths=True,

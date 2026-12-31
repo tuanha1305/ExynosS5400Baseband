@@ -68,6 +68,26 @@ static int raw_marker(const unsigned char *dt, unsigned long n)
 }
 #endif
 
+#ifdef VM_RESOURCE_REPLAY
+// Diskless virt guest only. The mount exists solely for these two reads.
+static void memblock_tables(unsigned char *data, long cap)
+{
+    const char *fs = "debugfs", *dir = "/store";
+    if (call(40, (long)fs, (long)dir, (long)fs, 15, 0))
+        finish("VM FAIL debugfs mount\n");
+    const char *paths[] = {"/store/memblock/memory", "/store/memblock/reserved"};
+    const char *tags[] = {"MEMORY BEGIN\n", "RESERVED BEGIN\n"};
+    for (int i = 0; i < 2; ++i) {
+        long n = read_all(paths[i], data, cap);
+        if (n <= 0 || data[n-1] != '\n') finish("VM FAIL memblock read\n");
+        data[n] = 0;
+        if (!send(serial, tags[i]) || !send(serial, (char *)data) ||
+            !send(serial, "MEMBLOCK END\n")) park();
+    }
+    if (call(39, (long)dir, 0, 0, 0, 0)) finish("VM FAIL debugfs unmount\n");
+}
+#endif
+
 static void check_access(void)
 {
     static unsigned char data[(2 << 20) + 1];
@@ -98,6 +118,9 @@ static void check_access(void)
     unsigned long start = big(data, n);
     if (start && n == read_all("/proc/device-tree/chosen/linux,initrd-end", data, 9) &&
         big(data, n) > start) send(serial, "ACCESS initrd\n");
+#ifdef VM_RESOURCE_REPLAY
+    memblock_tables(data, sizeof(data));
+#endif
     n = read_all("/proc/iomem", data, sizeof(data));
 #ifdef VM_RESOURCE_REPLAY
     // Only the diskless virt fixture emits its own resources. The host keeps

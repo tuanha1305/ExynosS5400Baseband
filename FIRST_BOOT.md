@@ -177,10 +177,22 @@ The [read-only source check](docs/entry.md#cp4a-memory-sources-on-running-androi
 matched the running kernel configuration to the pinned GKI. It enables
 memblock retention and debugfs. The Android session exposed neither native
 UEFI map fields under `/chosen` nor a readable sysfs firmware map. Neither
-the privileged shell nor init saw a debugfs mount. The two memblock files
-were unavailable. No mount was attempted. Current Linux resource records
-alone cannot establish bootloader ownership. The set of usable firmware
-ranges remains empty.
+the privileged shell nor init saw a debugfs mount in the baseline.
+
+**Running Android.** A separately authorized, isolated read-only mount
+provided a [matching pair of memblock snapshots](docs/entry.md#cp4a-byte-level-dtb-placement).
+The mount was removed. One byte-exact DTB reservation selects the start
+of the page window and agrees with the reviewed stock ABL path. This
+narrows the stock placement hypothesis without observing the original x0.
+Neither the projected initial surface nor the proposed image extension
+had a retained reservation. Keep both out of the writable map.
+
+The local report `build/private/cp4a/runtime-magisk/isolated-memory/result.json`
+has SHA-256 `172a461b3e093a0e6fe13d3fe64263f1044782fda6573b1ad4ee72efad3fa5ea`.
+The 28 placement, transition and marker VM cases passed with the extra
+checks, including 12 diskless GKI boots. **STOP** before custom boot.
+Firmware ownership and physical early output remain unverified. No
+boot image, partition or recovery change was needed.
 
 ### December stock recovery files
 

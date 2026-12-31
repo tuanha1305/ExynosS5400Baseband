@@ -1,5 +1,8 @@
 import gzip
 import hashlib
+import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -61,10 +64,31 @@ class MemorySourcesTests(unittest.TestCase):
         self.assertEqual(coverage["fdt_window"]["reserved"], "full")
         self.assertEqual(coverage["initrd"]["reserved"], "none")
 
+    def test_exact_fdt_reservation(self):
+        layout = sources.placement.Layout((4096, 12288), (0x4000, 0x6000), (0x3000, 0x3800), 0x1fed)
+        memory = [(0x1000, 0x9000)]
+        for offset in (0, 8, 16):
+            extent = (0x4000 + offset, 0x5fed + offset)
+            self.assertEqual(sources.fdt_offset(layout, memory, [extent]), offset)
+        for bad in ([], [layout.tree_window], [(0x4001, 0x5fee)], [(0x4018, 0x6005)],
+                    [(0x4000, 0x5fed), (0x6000, 0x7fed)], [(0x4000, 0x5fed), (0x5ff0, 0x6000)]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                sources.fdt_offset(layout, memory, bad)
+        with self.assertRaises(ValueError):
+            sources.fdt_offset(layout, [(0x4000, 0x5fec)], [(0x4000, 0x5fed)])
+
+    def test_surface_memory_does_not_imply_reservation(self):
+        layout = sources.placement.Layout((4096, 12288), (0x4000, 0x6000), (0x3000, 0x3800), 0x1fed)
+        tables = ([(0x1000, 0x9000)], [(0x4000, 0x5fed)])
+        report = sources.compare(layout, *tables, initial_surface=(0x6000, 0x8000))
+        self.assertEqual(report["initial_surface"], dict(memory="full", reserved="none"))
+        with self.assertRaises(ValueError):
+            sources.compare(layout, *tables, initial_surface=(8192, 8192))
+
     def test_optional_tables_are_rechecked(self):
         available = self.unavailable.replace("\n0", "\n1")
         memory = "0: 0x0000000080000000..0x000000008fffffff"
-        reserved = "0: 0x0000000089000000..0x0000000089001fff"
+        reserved = "0: 0x0000000089000000..0x0000000089001fec"
         rows = [("System RAM", 0x80000000, 0x90000000), ("Kernel code", 0x84010000, 0x84500000),
                 ("reserved", 0x84500000, 0x84600000), ("Kernel data", 0x84600000, 0x84800000),
                 ("reserved", 0x88000000, 0x88003000), ("reserved", 0x89000000, 0x89002000)]
@@ -77,11 +101,31 @@ class MemorySourcesTests(unittest.TestCase):
             def check():
                 return sources.observe("kernel", self.tree, Mock(side_effect=reads), 0x1fed, lambda _: rows)
             report = check()
-            self.assertEqual(report["linux_coverage"]["fdt_window"]["reserved"], "full")
+            self.assertEqual(report["linux_coverage"]["fdt_window"]["reserved"], "partial")
+            self.assertTrue(report["exact_fdt_at_window_start"])
             self.assertEqual(report["usable_ranges"], [])
-            reads[5] = reserved.replace("1fff", "1ffe")
+            reads[5] = reserved.replace("1fec", "1feb")
             with self.assertRaisesRegex(ValueError, "changed"):
                 check()
+
+    def test_snapshot_binds_raw_tree_and_initrd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            dtb = b"synthetic"
+            (folder / "fdt.sha256").write_text(hashlib.sha256(dtb).hexdigest())
+            (folder / "bounds.json").write_text(json.dumps(dict(tree_size=len(dtb), initrd=[4096, 8192])))
+            (folder / "iomem.txt").write_text("synthetic rows")
+            for name in ("memory.txt", "reserved.txt"):
+                (folder / name).write_text("   0: 0x0000000000001000..0x0000000000001fff\n")
+            self.tree.prop.side_effect = lambda _, k: (4096 if k.endswith("start") else 8192).to_bytes(8, "big")
+            rows, tables = sources.snapshot_tables(folder, dtb, self.tree, str)
+            self.assertEqual(rows, "synthetic rows")
+            self.assertEqual(tables, ([(4096, 8192)], [(4096, 8192)]))
+            with self.assertRaisesRegex(ValueError, "different raw tree"):
+                sources.snapshot_tables(folder, b"different", self.tree, str)
+            (folder / "bounds.json").write_text(json.dumps(dict(tree_size=len(dtb), initrd=[4096, 8193])))
+            with self.assertRaisesRegex(ValueError, "different snapshot bounds"):
+                sources.snapshot_tables(folder, dtb, self.tree, str)
 
     def test_partial_and_changed_inputs(self):
         for bad in (self.unavailable[1:], self.unavailable[:-2], self.unavailable + "\n0",

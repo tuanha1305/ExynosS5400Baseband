@@ -114,7 +114,9 @@ def check_extension(layout, rows, exclusions):
     return tail
 
 
-def guest_resources(log, record, layout, sections, *, token=None, el=None):
+def guest_resources(log, record, layout, sections, *, token=None, el=None, offset=0):
+    from . import cp4a_memory_sources as sources
+
     cp4a_relay.check_log(log, token, el, layout.image[0])
     body = unique(re.findall(r"^RESOURCES BEGIN\n(.*?)^RESOURCES END\n", log, re.M | re.S))
     rows = [(k, int(a, 16), int(b, 16)+1) for a, b, k in re.findall(
@@ -122,6 +124,10 @@ def guest_resources(log, record, layout, sections, *, token=None, el=None):
     guest = resources(dict(resources=rows, initrd=layout.initrd), layout.tree_size, sections, [])
     if guest != layout:
         raise ValueError("guest resource windows differ")
+    memory, reserved = [sources.intervals(unique(re.findall(
+        rf"^{name} BEGIN\n(.*?)^MEMBLOCK END\n", log, re.M | re.S))) for name in ("MEMORY", "RESERVED")]
+    if sources.fdt_offset(guest, memory, reserved) != offset:
+        raise ValueError("guest memblock reservation differs from observed x0")
     for tag in ("Kernel code", "Kernel data"):
         if [list(row) for row in rows if row[0] == tag] != [row for row in record["resources"] if row[0] == tag]:
             raise ValueError("guest kernel sections differ")
@@ -342,7 +348,7 @@ def run(capture, core, library, *, transition=False):
             for offset in ([0] if transition else sorted({layout.offsets[0], layout.offsets[-1]})):
                 exercise(folder, cmd, machine, layout, offset, el, review=review, transition=transition)
                 log = exercise(folder, cmd, machine, layout, offset, el, transition=transition)
-                guest_resources(log, record, layout, sections)
+                guest_resources(log, record, layout, sections, offset=offset)
                 check_guest_el(log, el)
                 cases += 1
                 print(f"EL{el} stopped tree and diskless virt PID 1 matched", flush=True)
