@@ -16,6 +16,7 @@ run:
     mov x19, x0
     mrs x20, CurrentEL
     mov x21, #0x100
+    mov x22, #-1
     cmp x20, #4
     b.eq el1
     cmp x20, #8
@@ -63,8 +64,11 @@ header:
     b.lo parked
 inspect:
     mov sp, x6
+    mov x2, x5
+    mov x3, x6
     bl inspect_tree
     mov w21, w0
+    mov x22, x1
 .global parked
 parked:
     dsb sy

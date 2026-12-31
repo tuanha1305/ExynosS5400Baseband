@@ -10,7 +10,7 @@
 | [Offline Google ZIP](docs/unixnu.md#inspect-android-17-boot-partitions) | Whole-file SHA-256 matched. Four merged DTBs matched the MP overlay 0x61306 revision 0x10000 and panel profile. Header, bounds, LZ4 and AVB structure checked. | Signature acceptance and actual load addresses remain untested. |
 | [QEMU EFI](docs/efi-xnu.md) | Native XNU passed 20 checkpoints. Prelinked XNU reached root discovery. The md0 guest reached 37 checkpoints, including an EL0 PID 1 that read a fresh 32-byte test file. | The runtime used virtual GICv3, timer and ramfb devices. It did not boot Android hardware or production Apple userspace. |
 | [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
-| [ARM64 entry](docs/entry.md) | 28 QEMU cases. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. Only a private stack is used. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
+| [ARM64 entry](docs/entry.md) | 62 QEMU cases. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
 
 The physical modem, PCIe link, DMA, radio and storage are outside the entry diagnostic. The EFI and Android samples are separate. The Android v4 file contains a DTB reader only. It cannot launch EFI or XNU.
 
@@ -49,8 +49,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 
 | Local path | SHA-256 |
 | --- | --- |
-| `build/first-entry/entry.Image` | `d6fa9cf9701af8185684bbd736b8e970965d30fdf660e2bfe8dc8591aeaf5f70` |
-| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `a9e000b01045e6e34afd0f991c176e6a7969978592b3be2317d710c1e4a7f5b5` |
+| `build/first-entry/entry.Image` | `8c98ac9f43c5f292cbef288e6a2795681c88be836f390aa22d5bc9a595bad836` |
+| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `cc7de1d936700abdf7c6dcbb598f659c6848d4679622aed83f4b278d4a246923` |
 | `build/uefi/StallionReview.efi` | `913378f509c1e94ba01708bdca62bde04a6b8612325c021e0de346cd4cbab105` |
 | `build/uefi/STALLION_REVIEW.Fv` | `9a5b0047ae75c43512b30d5ecc80ce5bb2b727aef3d69df61158b52dcfbd8f26` |
 | `build/bootshim/xnu.Image` | `3b5cde846c70f9432d7daead1c08b3e089053d597eebd33bc39a3a5879ab321c` |
@@ -60,6 +60,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
 
 ## Test record
+
+The USB and entry update passed 112 host Python tests and 62 ARM64 entry runs under QEMU. The host repacked the test image after checking the updated placement evidence. The earlier EFI and XNU results below used separate binaries.
 
 The host ran 108 Python tests, C and C++ checks, ARM64 and ARM64e link checks, the SecureDT reader and the standalone interrupt diagnostic. Clean Linux build directories were used for the Mu firmware and review volume. The runs reused the existing local XNU kernel builds. The seven previous bootshim modes passed 153 cases. The EFI XNU path passed three positive profiles and three wrong-board controls including stale map retries. Twelve malformed inputs stopped before exit. The Android entry tests and the generic EFI host tests were separate.
 

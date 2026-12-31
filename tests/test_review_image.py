@@ -1,6 +1,10 @@
 """Offline format tests. No factory files or connected device required."""
+import json
+from pathlib import Path
 import struct
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools import boot_layout, review_image
 
@@ -44,6 +48,34 @@ class ReviewImageTest(unittest.TestCase):
             raw[index] ^= 1
             with self.subTest(index=index), self.assertRaises(ValueError):
                 review_image.pack(raw)
+
+    def test_package_requires_current_placement_results(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(review_image, "OUT", Path(folder)):
+            out = Path(folder)
+            (out / "entry.Image").write_bytes(self.raw)
+            (out / "inputs").mkdir()
+            inputs = []
+            for i in range(4):
+                data = bytes([i])
+                (out / "inputs" / f"mp-{i}.dtb").write_bytes(data)
+                inputs.append(review_image.sha(data))
+            report = out / "stock.json"
+            report.write_text(json.dumps({
+                "factory_sha256": review_image.FACTORY, "bootloader": boot_layout.BOOTLOADER,
+                "boot_layout": {"boot.img": {"sha256": review_image.BOOT, "bytes": 1 << 20}},
+                "overlay_index": 8, "stock_tree": {"matched_bases": 4},
+            }))
+            entry = dict(sha256=review_image.sha(self.raw), stock_inputs=inputs, qemu_cases=28)
+            record = out / "entry.json"
+            for extra in ({}, {"placement_cases": 34}, {"placement_cases": 32, "qemu_cases": 62}):
+                record.write_text(json.dumps(entry | extra))
+                with self.assertRaisesRegex(ValueError, "test evidence"):
+                    review_image.package(report)
+                self.assertFalse((out / "offline.json").exists())
+            record.write_text(json.dumps(entry | {"placement_cases": 34, "qemu_cases": 62}))
+            with patch("builtins.print"):
+                review_image.package(report)
+            self.assertFalse(json.loads((out / "offline.json").read_text())["physical_boot_ready"])
 
     def test_unbounded_or_invalid_frame(self):
         for tail in (b"", bytes(2), bytes(4), b"\xff" * 4, struct.pack("<I", 2) + b"\xff\xff"):

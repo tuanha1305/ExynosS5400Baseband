@@ -54,7 +54,8 @@ def build(core):
     print(f"entry.Image {len(raw)} bytes SHA-256 {hashlib.sha256(raw).hexdigest()}")
 
 
-def exercise(image, parked, dt, base, el2, expected, *, pointer=None, extra=0, linux=False):
+def exercise(image, parked, dt, base, el2, expected, *, pointer=None, extra=0, linux=False,
+             layout=None):
     # The VM sees the raw image at two different placements. Set x0 before
     # executing its first instruction, exactly as a Linux loader would.
     machine = "virt,virtualization=on" if el2 else "virt"
@@ -91,12 +92,78 @@ def exercise(image, parked, dt, base, el2, expected, *, pointer=None, extra=0, l
             if (not reason.startswith(("T05", "S05")) or result[32] != base + parked or
                     result[19:22] != (arg, 8 if el2 else 4, expected) or result[33] & 0x3c0 != 0x3c0):
                 raise RuntimeError(f"unexpected stop at {result[32]:#x}, registers {result[19:22]}")
+            if layout is None:
+                # Board or entry rejection skips placement. QEMU's Linux loader
+                # rewrites the RAM node, unlike the direct stock-tree tests.
+                layout = (1 << 64) - 1 if expected in (1, 2, 0x100) else (0 if linux else 3)
+            if result[22] != layout:
+                raise RuntimeError(f"layout {result[22]:#x}, expected {layout:#x}")
             if expected != 0x100 and result[31] != base + image.stat().st_size:
                 raise RuntimeError("stack did not return to the image boundary")
         finally:
             watchdog.cancel()
             vm.kill()
-    print(f"EL{2 if el2 else 1} base={base:#x} x0={arg:#x} findings={expected:#x}")
+    print(f"EL{2 if el2 else 1} base={base:#x} x0={result[19]:#x} findings={expected:#x} layout={result[22]:#x}")
+
+
+def placement_cases(image, parked, dt):
+    # Deliberately synthetic QEMU addresses. Include a remote bank to test
+    # the ARM64 window limit without ever mapping or reading that bank.
+    end = 0x40200000 + image.stat().st_size
+    cases = [
+        ("empty", None, None, 0),
+        ("adjacent", (end,), (end + 4096,), 0),
+        ("stack", (end - 1,), (end + 4096,), 8),
+        ("tree", (0, 0x48000000), (0, 0x48001000), 8),
+        ("gap", (0x60000000,), (0x60001000,), 8),
+        ("cross-bank", (0x5ffff000,), (0x60000001,), 8),
+        ("no-end", (0x45000000,), None, 4),
+        ("no-start", None, (0x45001000,), 4),
+        ("mixed", (0, 0x45000000), (0x45001000,), 4),
+        ("wide", (0, 0, 1), (0, 0, 2), 4),
+        ("reverse", (0x45001000,), (0x45000000,), 4),
+        ("zero", (0x45000000,), (0x45000000,), 4),
+        ("edge", (8, 0x3ffff000), (8, 0x40000000), 0),
+        ("too-far", (8, 0x3ffff000), (8, 0x40000001), 16),
+        ("memreserve", (0x45000000,), (0x45001000,), 8),
+        ("fixed", None, None, 1),
+        ("scanout", None, None, 2),
+    ]
+    for name, start, stop, expected in cases:
+        def prop(key, values):
+            if values is None:
+                return ""
+            cells = " ".join(hex(v) for v in values)
+            return f"linux,initrd-{key} = <{cells}>;"
+
+        rsv = "/memreserve/ 0x45000fff 0x1000;" if name == "memreserve" else ""
+        fixed = 'pool@40200000 { reg = <0 0x40200000 4096>; no-map; };' if name == "fixed" else ""
+        fb = """
+            framebuffer@48000000 {
+                compatible = "simple-framebuffer"; reg = <0 0x48000000 0x1000>;
+                width = <1>; height = <1>; stride = <4>; format = "x8r8g8b8";
+            };
+        """ if name == "scanout" else ""
+        source = f"""/dts-v1/;
+        {rsv}
+        / {{
+            model = "ZUMA PRO STALLION MP on ZUMA PRO";
+            compatible = "google,ZUMA PRO STALLION";
+            #address-cells = <2>; #size-cells = <1>;
+            memory@40000000 {{
+                device_type = "memory"; reg = <0 0x40000000 0x20000000 8 0 0x50000000>;
+            }};
+            reserved-memory {{ #address-cells = <2>; #size-cells = <1>; ranges; {fixed} }};
+            chosen {{ #address-cells = <2>; #size-cells = <1>;
+                {prop("start", start)} {prop("end", stop)} {fb}
+            }};
+        }};"""
+        subprocess.run(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", dt],
+                       input=source.encode(), check=True)
+        print(f"Synthetic placement: {name}")
+        for el2 in (False, True):
+            exercise(image, parked, dt, 0x40200000, el2, 0xfc, layout=expected)
+    return 2 * len(cases)
 
 
 def test(inputs, library, stock):
@@ -121,6 +188,7 @@ def test(inputs, library, stock):
         exercise(image, parked, dt, 0x40200000, False, 2)
         dt.write_bytes(bytes(64))
         exercise(image, parked, dt, 0x40200000, False, 0x100)
+        placements = placement_cases(image, parked, dt)
         hashes = []
         if stock:
             for i in range(4):
@@ -131,7 +199,8 @@ def test(inputs, library, stock):
                 for el2 in (False, True):
                     exercise(image, parked, dt, 0x40200000, el2, 0xe0, linux=True)
     result = dict(sha256=hashlib.sha256(image.read_bytes()).hexdigest(), parked=parked,
-                  qemu_cases=28 if stock else 12, stock_inputs=hashes)
+                  qemu_cases=12 + placements + 4 * len(hashes), placement_cases=placements,
+                  stock_inputs=hashes)
     (OUT / "entry.json").write_text(json.dumps(result, indent=2) + "\n")
 
 

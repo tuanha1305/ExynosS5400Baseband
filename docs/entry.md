@@ -18,11 +18,23 @@ The [shared reviewer](../boot/uefi/StallionPkg/Review.c) parses the bounded tree
 | 0x80 | Missing or incompatible display description |
 | 0x100 | Invalid initial state, pointer, header or placement |
 
-Zero indicates metadata consistency only. This probe cannot establish physical RAM ownership, peripheral behavior or temporary boot support.
+Register x22 reports [placement checks](../boot/entry/Entry.c) separately. All bits set means the entry or board check stopped before placement review.
+
+| Bit | Finding |
+| --- | --- |
+| 0x01 | Image including its private stack conflicts with the supplied layout |
+| 0x02 | DTB conflicts with the supplied layout |
+| 0x04 | Incomplete, inconsistent or non-increasing initrd bounds in `/chosen` |
+| 0x08 | Initrd conflicts with the layout, image or DTB |
+| 0x10 | Initrd and image cannot fit together in a 1 GiB aligned 32 GiB window |
+
+The reviewer requires each interval to fit within one unambiguous bank below the 48-bit limit. It checks the FDT reservation table, fixed reserved-memory nodes and any parsed simple framebuffer. It treats even a reservation for the DTB itself as a conflict for manual review. Initrd endpoints may both be 32-bit or both be 64-bit. The end is exclusive. The diagnostic never dereferences the initrd. Its absence is valid for this sample.
+
+The CPU has already entered the image and used the private stack when x22 becomes available. This retrospective check cannot prevent a loader from placing them incorrectly. Zero indicates metadata consistency only. Dynamic pools without addresses, physical RAM ownership, peripheral behavior and temporary boot support remain unverified.
 
 ## Host reproduction
 
-Use the same Linux environment as the [EFI tests](efi-xnu.md), Python 3.10+, Python lz4, libfdt and the [pinned MP inputs](uefi.md). The commands below assume the local factory ZIP and reference DT files are in `.work`. Supply a different libfdt path when needed. The Android ZIP must match the pinned digest before either tool uses any members.
+Use the same Linux environment as the [EFI tests](efi-xnu.md), Python 3.10+, Python lz4, dtc, libfdt and the [pinned MP inputs](uefi.md). The commands below assume the local factory ZIP and reference DT files are in `.work`. Supply a different libfdt path when needed. The Android ZIP must match the pinned digest before either tool uses any members.
 
 ```sh
 zip=.work/stallion-cp3a.261005.005-factory-d1d25502.zip
@@ -33,6 +45,8 @@ python3 tools/first_entry.py --edk2 .work/mu-core --inputs .work --stock build/f
 python3 tools/review_image.py --package build/uefi/stock-boot.json
 ```
 
-The 28 QEMU boots include two placements, both exception levels, invalid inputs and all four merged stock DTBs. The Linux loader cases let QEMU supply the registers and potentially update the DTB. The direct cases use the GDB stub to supply unmodified input trees. Both paths returned `0xe0` for all four stock trees. QEMU's own generic board returned `0x02`.
+The 62 QEMU boots include 17 synthetic layouts at both exception levels, 12 baseline and invalid-input checks and 16 boots with the four merged stock DTBs. The synthetic cases exercise stack, DTB, framebuffer and reservation conflicts, invalid initrd properties, exact adjacency and the ARM64 window boundary.
+
+All four stock inputs returned x21 = `0xe0` on both paths. With an unmodified tree, the QEMU image and DTB land outside the described stock bank, so x22 = `3`. With QEMU's Linux loader updating the memory description, x22 = `0` applies only to the VM. QEMU's generic board returned x21 = `0x02` and skipped placement review.
 
 The packer checks the local test record and the four input hashes, emits a single legacy LZ4 block, checks v4 bounds and zero padding, then decompresses and compares every byte with the tested image. The compressed payload and full file lengths appear in `build/first-entry/offline.json`. The raw diagnostic has no PE stub. The wrapper omits the stock GKI metadata and AVB footer. Neither is a replacement for stock boot. Keep merged trees, all binary outputs, private logs and factory data outside version control.
