@@ -26,9 +26,9 @@ PLACEHOLDER = "uvm-000000000000-0-00-00-000000"
 RAM, GKI, PROBE, MP, VIRT, INITRD = 0x40000000, 0x40200000, 0x44000000, 0x48000000, 0x4a000000, 0x4c000000
 PID_ERRORS = {"wrong-cmdline": "cmdline", "wrong-bootconfig": "bootconfig"}
 PARK_COPY = ("existing-node", "wrong-virt", "short-initrd", "aliased-initrd",
-             "reserved-output", "reserved-gki", "reserved-initrd")
-COPY_CASES = ("copy", *PID_ERRORS, *PARK_COPY)
-CAPACITY, GUARD = 1 << 20, b"\xa5" * 4096
+             "reserved-output", "reserved-gki", "reserved-initrd", "too-large", "reserved-stack")
+COPY_CASES = ("copy", "moved", "at-limit", *PID_ERRORS, *PARK_COPY)
+CAPACITY, GUARD = 896 << 10, b"\xa5" * 4096
 
 
 def usb_visibility(read):
@@ -86,6 +86,14 @@ def check_copy(folder, source, after, expected):
         raise ValueError("copied DTB differs beyond the new marker")
 
 
+def check_workspace(raw, offset):
+    start = offset - len(GUARD)
+    end = offset + CAPACITY + len(GUARD)
+    if (offset % 4096 or start < 4096 or end > len(raw) - 16384 or
+            raw[start:end] != GUARD + bytes(CAPACITY) + GUARD):
+        raise ValueError("invalid embedded DTB workspace")
+
+
 def prepare(folder, core, token, case):
     copy = case in COPY_CASES
     subprocess.run(["clang", "--target=aarch64-linux-gnu", "-fuse-ld=lld", "-static", "-nostdlib",
@@ -102,10 +110,40 @@ def prepare(folder, core, token, case):
     first_entry.build(core, folder, signal_token=token, vm_initrd_bytes=len(initrd) if copy else None)
     symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
     parked, = [int(s.split()[0], 16) for s in symbols if s.endswith(" T parked")]
-    return PROBE + parked
+    base = 0x46000000 if case in ("moved", "reserved-output", "reserved-stack") else PROBE
+    output = VIRT
+    if copy:
+        offset, = [int(s.split()[0], 16) for s in symbols if s.endswith(" vm_tree")]
+        check_workspace((folder / "vm-signal.bin").read_bytes(), offset)
+        output = base + offset
+    return base, base + parked, output
 
 
-def exercise(folder, kernel, reference, parked, token, case, el):
+def fill_tree(folder):
+    # Exercise actual structure bytes, not just a large totalsize header.
+    # Vary the property name length to align the string table end.
+    def convert(src, dst):
+        subprocess.run(["dtc", "-q", "-I", src, "-O", dst, "-o", "virt." + dst,
+                        "virt." + src], cwd=folder, check=True)
+
+    convert("dtb", "dts")
+    dts = folder / "virt.dts"
+    tree = dts.read_bytes()
+
+    def pad(suffix, size):
+        (folder / "pad.bin").write_bytes(bytes(size))
+        dts.write_bytes(tree + b'\n/ { vm-padding' + b'x' * suffix + b' = /incbin/("pad.bin"); };\n')
+        convert("dts", "dtb")
+        return (folder / "virt.dtb").stat().st_size
+
+    limit = CAPACITY - 40
+    extra = limit - pad(0, 4)
+    if extra < 0 or pad(extra % 4, 4 + extra - extra % 4) != limit:
+        raise ValueError("cannot construct exact-limit packed DTB")
+
+
+def exercise(folder, kernel, reference, placement, token, case, el):
+    base, parked, output = placement
     vm = ["qemu-system-aarch64", "-cpu", "max", "-m", "512M", "-nodefaults",
           "-display", "none", "-monitor", "none", "-nic", "none", "-no-reboot"]
     machine = "virt,gic-version=3" + (",virtualization=on" if el == 2 else "")
@@ -122,14 +160,17 @@ def exercise(folder, kernel, reference, parked, token, case, el):
             args += "-changed"
     put("virt.dtb", "-ts", "/chosen", "bootargs", args)
     initrd = (folder / "initrd").read_bytes()
-    start = VIRT if case == "aliased-initrd" else INITRD
+    start = output if case == "aliased-initrd" else INITRD
     end = start + len(initrd) - int(case == "short-initrd")
     for key, addr in (("start", start), ("end", end)):
         put("virt.dtb", "-tx", "/chosen", "linux,initrd-" + key, "0", f"{addr:x}")
     if case == "wrong-virt":
         put("virt.dtb", "-ts", "/", "compatible", "other")
-    if case.startswith("reserved-"):
-        addr = {"reserved-gki": GKI, "reserved-output": VIRT,
+    if case.startswith("reserved-") or case == "moved":
+        # Reserve the former external buffer in the relocated positive case.
+        stack = base + (folder / "vm-signal.bin").stat().st_size - 16384
+        addr = {"reserved-gki": GKI, "reserved-output": output, "moved": VIRT,
+                "reserved-stack": stack,
                 "reserved-initrd": INITRD}[case]
         parent = "/reserved-memory"
         child = f"{parent}/test@{addr:x}"
@@ -144,7 +185,14 @@ def exercise(folder, kernel, reference, parked, token, case, el):
         put("virt.dtb", "-c", "/uvm-other")
     if case == "nonempty":
         put("virt.dtb", "-ts", "/" + PLACEHOLDER, "status", "okay")
+    if case in ("at-limit", "too-large"):
+        fill_tree(folder)
     before = (folder / "virt.dtb").read_bytes()
+    if case == "too-large":
+        # Valid FDT with enough free padding to exceed the conservative
+        # source-plus-node bound by one byte.
+        size = CAPACITY - 39
+        before = before[:4] + struct.pack(">I", size) + before[8:].ljust(size - 8, b"\0")
     (folder / "mp.dtb").write_bytes(before if copy else reference)
     if case == "wrong-board":
         put("mp.dtb", "-ts", "/", "model", "OTHER")
@@ -159,16 +207,16 @@ def exercise(folder, kernel, reference, parked, token, case, el):
     with memory.open("wb") as ram:
         ram.truncate(512 << 20)
         if copy:
-            ram.seek(VIRT - RAM - len(GUARD))
-            ram.write(GUARD + bytes(CAPACITY) + GUARD)
+            ram.seek(VIRT - RAM)
+            ram.write(GUARD)
     cmd = [*vm, "-machine", machine + ",memory-backend=guest",
            "-object", "memory-backend-file,id=guest,mem-path=ram,size=512M,share=on",
            "-serial", "file:" + serial.name, "-S", "-gdb", "stdio"]
-    for file, addr in ((kernel, GKI), ("vm-signal.bin", PROBE), ("mp.dtb", MP),
+    for file, addr in ((kernel, GKI), ("vm-signal.bin", base), ("mp.dtb", MP),
                        ("virt.dtb", VIRT), ("initrd", INITRD)):
-        if (direct and addr == PROBE) or (copy and addr == VIRT):
+        if (direct and addr == base) or (copy and addr == VIRT):
             continue
-        cpu = ",cpu-num=0" if addr == (GKI if direct else PROBE) else ""
+        cpu = ",cpu-num=0" if addr == (GKI if direct else base) else ""
         cmd.extend(["-device", f"loader,file={file},addr={addr:#x},force-raw=on{cpu}"])
 
     with subprocess.Popen(cmd, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as guest:
@@ -201,14 +249,17 @@ def exercise(folder, kernel, reference, parked, token, case, el):
                 if ram.read(len(initrd)) != initrd:
                     raise ValueError("initramfs or bootconfig changed")
                 if copy:
-                    ram.seek(VIRT - RAM - len(GUARD))
+                    ram.seek(VIRT - RAM)
+                    if ram.read(len(GUARD)) != GUARD:
+                        raise ValueError("former VM buffer changed")
+                    ram.seek(output - RAM - len(GUARD))
                     if ram.read(len(GUARD)) != GUARD:
                         raise ValueError("leading guard changed")
                     workspace = ram.read(CAPACITY)
                     if ram.read(len(GUARD)) != GUARD or (stop and any(workspace)):
                         raise ValueError("unexpected workspace write")
-                ram.seek(VIRT - RAM)
-                after = ram.read(len(before) + (40 if copy else 0))
+                ram.seek(output - RAM)
+                after = ram.read(min(CAPACITY, len(before) + 40) if copy else len(before))
             if not direct:
                 board, layout = (2, 2**64-1) if copy or case == "wrong-board" else (0xe0, 3)
                 if regs[19:23] != (MP, el * 4, board, layout):
@@ -219,7 +270,7 @@ def exercise(folder, kernel, reference, parked, token, case, el):
                 if (not copy and after != before) or serial.stat().st_size:
                     raise ValueError("invalid slot changed the tree or started Linux")
                 return {"result": "parked"}
-            if regs[:4] != (VIRT, 0, 0, 0):
+            if regs[:4] != (output, 0, 0, 0):
                 raise ValueError("unexpected GKI entry registers")
             if direct:
                 if after != before:
@@ -258,26 +309,30 @@ def run(core):
     kernel = ramoops_vm.OUT / "gki.Image"
     if hashlib.sha256(kernel.read_bytes()).hexdigest() != ramoops_vm.GKI:
         raise ValueError("expected the unmodified pinned Google GKI")
-    reference = (first_entry.OUT / "inputs/mp-0.dtb").read_bytes()
-    hashes = json.loads((first_entry.OUT / "entry.json").read_text())["stock_inputs"]
-    if len(hashes) != 4 or hashlib.sha256(reference).hexdigest() != hashes[0]:
-        raise ValueError("unexpected MP reference input")
     OUT.mkdir(parents=True, exist_ok=True)
     report = OUT / "signal.json"
     report.write_text('{"passed": false}\n')
+    hashes = json.loads((first_entry.OUT / "entry.json").read_text())["stock_inputs"]
+    trees = [(first_entry.OUT / f"inputs/mp-{i}.dtb").read_bytes() for i in range(4)]
+    if [hashlib.sha256(tree).hexdigest() for tree in trees] != hashes:
+        raise ValueError("unexpected MP reference inputs")
+    if any(len(tree) > CAPACITY - 40 for tree in trees):
+        raise ValueError("VM workspace smaller than a merged factory tree plus marker")
+    reference = trees[0]
     results = {}
     with tempfile.TemporaryDirectory(dir=OUT) as temp:
         folder = Path(temp)
         for el in (1, 2):
             for case in (*COPY_CASES, "reference", "wrong-board", "direct", "absent", "duplicate", "nonempty"):
                 token = secrets.token_hex(6)
-                parked = prepare(folder, core, token, case)
+                placement = prepare(folder, core, token, case)
                 key = f"{case}-el{el}"
                 print(key, flush=True)
-                results[key] = exercise(folder, kernel, reference, parked, token, case, el)
+                results[key] = exercise(folder, kernel, reference, placement, token, case, el)
                 results[key]["log_sha256"] = hashlib.sha256((OUT / f"{key}.log").read_bytes()).hexdigest()
     report.write_text(json.dumps(dict(passed=True, machine="QEMU virt", cases=results,
                                       kernel_sha256=ramoops_vm.GKI, xnu_boot_tested=False,
+                                      workspace_bytes=CAPACITY, largest_factory_tree=max(map(len, trees)),
                                       physical_boot_ready=False), indent=2) + "\n")
 
 

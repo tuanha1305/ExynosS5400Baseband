@@ -6,6 +6,7 @@ SECTIONS {
     .unexpected : { *(.data*) *(.bss*) *(.got*) *(.init_array*) }
     ASSERT(SIZEOF(.unexpected) == 0, "unexpected mutable data or absolute pointers")
     .stack : {
+        *(.vm_workspace)
         . = ALIGN(4096);
         FILL(0)
         . += 0x3fff;

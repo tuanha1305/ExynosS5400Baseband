@@ -98,3 +98,15 @@ parked:
     dsb sy
 1:  wfe
     b 1b
+
+#if defined(STALLION_VM_SIGNAL) && defined(VM_INITRD_BYTES)
+    // Writable storage travels with the QEMU diagnostic. Both guards are
+    // checked at the first GKI instruction or the rejection breakpoint.
+    .section .vm_workspace, "aw"
+    .balign 4096
+    .fill 4096, 1, 0xa5
+    .global vm_tree
+vm_tree:
+    .space 0xe0000
+    .fill 4096, 1, 0xa5
+#endif

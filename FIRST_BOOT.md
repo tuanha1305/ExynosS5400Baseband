@@ -14,7 +14,7 @@
 | [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
 | [ARM64 status card](docs/entry.md#qemu-status-card) | The QEMU-only renderer produced distinct EL1 and EL2 images in guest RAM. Twenty rejection cases preserved the entire guarded surface. | The test has no scanout device. The offline Android diagnostic has no renderer. |
 | [ARM64 entry](docs/entry.md) | 132 QEMU cases including framebuffer routing and bootloader memory conflicts. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
-| [QEMU entry marker](docs/entry.md#single-input-tree-and-bootconfig) | The original Google kernel reached a test PID 1 at EL1 and EL2 entry. A guarded copy of a single virtual tree carried the marker without a placeholder. PID 1 verified the synthetic command line and bootconfig. | The VM owns the buffer and kernel placements. The test needs Linux userspace. Android ramdisk handoff, marker visibility and custom entry remain unverified on Pixel. |
+| [QEMU entry marker](docs/entry.md#single-input-tree-and-bootconfig) | Starting at EL1 and EL2, the diagnostic passed a single virtual tree to the original Google kernel. The guarded buffer moved with the diagnostic. A test PID 1 verified the marker, synthetic command line and bootconfig. | The VM owns the image and kernel placements. Live DTB size, Android ramdisk handoff, marker visibility and custom entry remain unverified on Pixel. |
 | [QEMU Linux ramoops](docs/ramoops.md) | The original Google kernel recovered console and pmsg markers across a virtual reset in three independent trials. | The virtual machine used a synthetic DTB and test initramfs. Pixel RAM retention and an authorized way to recover early firmware logs remain unverified. |
 
 The physical modem, PCIe link, DMA, radio and storage are outside the entry diagnostic. The EFI and Android samples are separate. The Android v4 file contains a DTB reader only. It cannot launch EFI or XNU.
@@ -103,6 +103,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/first-entry/vm-screen/entry-el2.png` | `c05da39ef4904270e54de6b772a59445291a15d5a850f8d64f1bdd069113a744` |
 
 ## Test record
+
+The embedded buffer passed both placements and the exact capacity boundary at EL1 and EL2. The 40 marker runs yielded ten node matches, two direct controls, four expected PID 1 errors and 24 stops before Linux. All 40 transcript digests matched. All 178 Python tests, 132 ARM64 diagnostic cases, 22 display cases and four virtual ramoops cases passed. All 13 artifact digests above matched. The local report is `build/first-entry/vm-signal/signal.json`.
 
 The single-input experiment added 20 cases to the 12 marker controls. Two recovered the marker, four produced the expected PID 1 errors and 14 parked before Linux. All 32 logs matched their digests. All 176 Python tests, 132 ARM64 diagnostic runs, 22 screen cases and four virtual ramoops cases passed. All 13 artifacts in the table above retained their recorded digests. The VM-only image stays outside the offline v4 packer.
 

@@ -1,4 +1,6 @@
 """No VM or phone required for the entry marker validation tests."""
+import hashlib
+import json
 from pathlib import Path
 import struct
 import tempfile
@@ -93,6 +95,44 @@ class EntrySignalTest(unittest.TestCase):
                     signal.first_entry.build(signal.first_entry.ROOT, signal_token=token,
                                              vm_initrd_bytes=size)
             revision.assert_not_called()
+
+    def test_embedded_workspace_bounds_and_initial_contents(self):
+        guard = signal.GUARD
+        offset = 2 * len(guard)
+        raw = bytes(4096) + guard + bytes(signal.CAPACITY) + guard + bytes(16384)
+        signal.check_workspace(raw, offset)
+        for invalid in (offset - 4096, offset + 1, offset + 4096):
+            with self.assertRaises(ValueError):
+                signal.check_workspace(raw, invalid)
+        with self.assertRaises(ValueError):
+            signal.check_workspace(raw[:-1], offset)
+        for index in (offset - 1, offset, offset + signal.CAPACITY):
+            changed = bytearray(raw)
+            changed[index] ^= 1
+            with self.assertRaises(ValueError):
+                signal.check_workspace(changed, offset)
+
+    def test_fourth_factory_tree_cannot_escape_size_or_digest_checks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            inputs = root / "inputs"
+            inputs.mkdir()
+            (root / "gki.Image").write_bytes(b"fixture")
+            digest = hashlib.sha256(b"fixture").hexdigest()
+            for i in range(4):
+                (inputs / f"mp-{i}.dtb").write_bytes(b"fixture")
+            large = bytes(signal.CAPACITY - 39)
+            (inputs / "mp-3.dtb").write_bytes(large)
+            with (patch.object(signal, "OUT", root), patch.object(signal.first_entry, "OUT", root),
+                  patch.object(signal.ramoops_vm, "OUT", root), patch.object(signal.ramoops_vm, "GKI", digest),
+                  patch.object(signal, "prepare") as prepare):
+                for last, reason in ((digest, "reference"), (hashlib.sha256(large).hexdigest(), "workspace")):
+                    hashes = [digest] * 3 + [last]
+                    (root / "entry.json").write_text(json.dumps({"stock_inputs": hashes}))
+                    with self.assertRaisesRegex(ValueError, reason):
+                        signal.run(root)
+                    self.assertFalse(json.loads((root / "signal.json").read_text())["passed"])
+                prepare.assert_not_called()
 
     @patch("tools.entry_signal.phone_review.setup_observation", return_value={"slot_suffix": "_a"})
     def test_usb_check_never_exports_names_or_claims_execution(self, setup):

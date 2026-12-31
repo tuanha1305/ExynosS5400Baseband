@@ -19,22 +19,25 @@ static void digits(char *out, unsigned length, uint64_t value)
 }
 
 #ifdef VM_INITRD_BYTES
+extern unsigned char vm_tree[0xe0000] __attribute__((visibility("hidden")));
+extern char _start[] __attribute__((visibility("hidden")));
+extern char image_end[] __attribute__((visibility("hidden")));
 // Only the runner owns these disjoint VM slots. No address is taken
 // from a phone tree or used to discover free RAM.
 static int accept_virt(const void *src)
 {
     struct boot_fdt s;
-    if ((uintptr_t)src != 0x48000000 || fdt_totalsize(src) > 0x100000 - 40 ||
+    uint64_t image = (uintptr_t)_start, limit = (uintptr_t)image_end;
+    if (image < 0x44000000 || limit > 0x48000000 || limit <= image ||
+        (uintptr_t)src != 0x48000000 || fdt_totalsize(src) > sizeof(vm_tree) - 40 ||
         read_boot_fdt(src, fdt_totalsize(src), &s) || s.count != 1 ||
         s.memory[0].base != 0x40000000 || s.memory[0].size != 0x20000000 ||
         s.framebuffer.size || fdt_node_check_compatible(src, 0, "linux,dummy-virt"))
         return 0;
-    // Cover the full GKI slot, diagnostic and stack, source, destination
-    // (including guard pages) and the complete test ramdisk.
+    // The loaded image includes the workspace, guard pages and private stack.
     if (boot_fdt_reserved(src, 0x40200000, 0x44000000) ||
-        boot_fdt_reserved(src, 0x44000000, 0x44100000) ||
+        boot_fdt_reserved(src, image, limit) ||
         boot_fdt_reserved(src, 0x48000000, 0x48100000) ||
-        boot_fdt_reserved(src, 0x49fff000, 0x4a101000) ||
         boot_fdt_reserved(src, 0x4c000000, 0x4c000000 + VM_INITRD_BYTES)) return 0;
     int chosen = fdt_path_offset(src, "/chosen"), a, b;
     if (chosen < 0) return 0;
@@ -54,14 +57,17 @@ static int accept_virt(const void *src)
 
 void *vm_signal(uint64_t el, uint64_t board, uint64_t layout, uint64_t counter, const void *input)
 {
-    void *dt = (void *)(uintptr_t)0x4a000000;
     if ((el != 4 && el != 8) || board > 255 || (layout > 31 && layout != ~0ULL))
         return NULL;
 #ifdef VM_INITRD_BYTES
     // The Stallion reviewer must still reject virt as the wrong board.
     if (board != BAD_BOARD || layout != ~0ULL || !accept_virt(input)) return NULL;
+    void *dt = vm_tree;
+    const size_t capacity = sizeof(vm_tree);
 #else
-    if ((uintptr_t)input != 0x48000000 || fdt_check_full(dt, 0x100000) ||
+    void *dt = (void *)(uintptr_t)0x4a000000;
+    const size_t capacity = 0x100000;
+    if ((uintptr_t)input != 0x48000000 || fdt_check_full(dt, capacity) ||
         fdt_node_check_compatible(dt, 0, "linux,dummy-virt")) return NULL;
     int slot = -1, child;
     fdt_for_each_subnode(child, dt, 0) {
@@ -84,11 +90,11 @@ void *vm_signal(uint64_t el, uint64_t board, uint64_t layout, uint64_t counter, 
     digits(name + 22, 2, layout);
     digits(name + 25, 6, counter);
 #ifdef VM_INITRD_BYTES
-    if (fdt_open_into(input, dt, 0x100000) || fdt_add_subnode(dt, 0, name) < 0 ||
+    if (fdt_open_into(input, dt, capacity) || fdt_add_subnode(dt, 0, name) < 0 ||
         fdt_pack(dt)) return NULL;
 #else
     if (fdt_set_name(dt, slot, name)) return NULL;
 #endif
-    if (fdt_check_full(dt, 0x100000)) return NULL;
+    if (fdt_check_full(dt, capacity)) return NULL;
     return dt;
 }
