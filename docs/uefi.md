@@ -94,7 +94,8 @@ The display is virtual and no XNU kernel is started in this experiment.
 
 The [offline comparison](../tools/cp4a_surface.py) requires Capstone 5
 (tested with 5.0.7), the handover dependencies below, the original CP4A
-factory ZIP, prepared MP inputs and a private runtime capture. It checks
+factory ZIP, prepared MP inputs, pinned `build/private/cp4a/gki.Image` and
+a private runtime capture. It checks
 the whole ZIP, FBPK, GCF and ABL digest before decoding any instructions.
 The instruction locations are offsets into this single ABL file. A different
 build requires a new review. Keep all output local.
@@ -105,7 +106,10 @@ python3 -m tools.cp4a_surface --factory "$FACTORY_ZIP" --capture build/private/c
 
 For an already authorized CP4A Android session, the panel reader can repeat
 the comparison against the current tree and two reads of the entire resource
-hierarchy. It includes the module and handover checks. Use a single USB target
+hierarchy. It includes the module and handover checks and the
+[startup comparison](entry.md#cp4a-startup-translation-and-linux-entry).
+It reads KVM registration metadata and filters the kernel command line
+on-device for the KVM mode only. It never opens KVM. Use a single USB target
 or the explicit wireless transport below. The reader never opens physical
 memory, captures display pixels or executes a bootloader command.
 
@@ -132,7 +136,8 @@ python3 -m tools.cp4a_panel --wireless "$ADB_ENDPOINT" --surface-factory "$FACTO
   issues a barrier and invokes a callback. The active primary path requests
   a DECON update and waits with a timeout. A cache clean alone cannot prove
   that new pixels will reach this command-mode panel.
-* **Lifetime.** The tool tests an identity mapping only to reject it.
+* **Lifetime.** The tool checks the initial CPU translation separately from
+  the conflict that would result from reusing the DPP word as a pointer.
   A CPU virtual pointer and a device word cannot establish a physical
   translation. See the [Linux DMA address model](https://docs.kernel.org/core-api/dma-api-howto.html).
   The Android resource check covers the entire visible extent and rejects

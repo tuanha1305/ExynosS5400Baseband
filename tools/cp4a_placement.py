@@ -168,7 +168,39 @@ def stopped_fixture(folder, core, end, raw, layout):
     return symbols, token
 
 
-def exercise(folder, cmd, machine, layout, offset, el, *, review=None, collision=False):
+TRANSITION = 0x40200000  # QEMU virt only
+
+
+def build_transition(folder):
+    subprocess.run(["clang", "--target=aarch64-none-elf", "-nostdlib", "-fuse-ld=lld",
+                    f"-Wl,-Ttext={TRANSITION:#x},--oformat=binary",
+                    first_entry.ROOT / "tests/virt_transition.S", "-o", "transition.bin"],
+                   cwd=folder, check=True)
+    data = (folder / "transition.bin").read_bytes()
+    if len(data) != 8192 or data[4096:] != struct.pack("<QQ", 0, 0x40000701) + bytes(4080):
+        raise ValueError("invalid virtual transition table")
+
+
+def check_transition(regs, el):
+    # x13 sampled PC in the high alias. PAR_EL1 identifies the translated VM page.
+    upper = 0xffffff8000000000 | TRANSITION
+    if (el not in (1, 2) or regs[10:12] != (4*el, 4*el) or regs[12] & 5 != 5 or
+            regs[8] & 5 or regs[9] & 5 or (regs[13] & ~4095) != upper or
+            (regs[14] & 0xfffffffff001) != TRANSITION or (el == 2 and regs[15] >> 26 != 0x16)):
+        raise ValueError("unexpected virtual MMU or exception transition")
+
+
+def check_guest_el(log, el):
+    boots = re.findall(r"CPU: (?:All CPU\(s\) started at EL\d+|CPUs started in inconsistent modes)", log)
+    notices = re.findall(r"(?:Protected nVHE|Hyp|VHE) mode initialized successfully|HYP mode not available", log)
+    misc = re.findall(r"^KVM (registered|absent)$", log, re.M)
+    if (el not in (1, 2) or boots != [f"CPU: All CPU(s) started at EL{el}"] or
+            notices != ["HYP mode not available" if el == 1 else "Protected nVHE mode initialized successfully"] or
+            misc != ["absent" if el == 1 else "registered"]):
+        raise ValueError("guest CPU and KVM observations disagree")
+
+
+def exercise(folder, cmd, machine, layout, offset, el, *, review=None, collision=False, transition=False):
     live_tree = review is not None
     base, pointer = layout.image[0], layout.tree_window[0] + offset
     if offset not in layout.offsets:
@@ -177,6 +209,10 @@ def exercise(folder, cmd, machine, layout, offset, el, *, review=None, collision
              ("observed.dtb" if live_tree else "virt.dtb", pointer)]
     if not live_tree:
         files.append(("initrd", layout.initrd[0]))
+    if transition:
+        if offset or any(addr < ram.BANKS[0] for _, addr in files):
+            raise ValueError("transition requires the page-start hypothesis in a separate bank")
+        files.insert(0, ("transition.bin", TRANSITION))
     serial = folder / "guest.log"
     serial.unlink(missing_ok=True)
     args = [*cmd, "-machine", machine, "-serial", "file:guest.log", "-S", "-gdb", "stdio"]
@@ -194,10 +230,17 @@ def exercise(folder, cmd, machine, layout, offset, el, *, review=None, collision
             if not ask("?").startswith(("T05", "S05")):
                 raise RuntimeError("guest startup failed")
             regs = bytearray.fromhex(ask("g"))
-            struct.pack_into("<4Q", regs, 0, pointer, 0, 0, 0)
+            inputs = (pointer, base, 1, 1) if transition else (pointer, 0, 0, 0)
+            struct.pack_into("<4Q", regs, 0, *inputs)
             if ask("G" + regs.hex()) != "OK":
                 raise RuntimeError("failed to set guest inputs")
+            if transition:
+                if (ask(f"Z1,{base:x},4") != "OK" or not ask("c").startswith(("T05", "S05")) or
+                        ask(f"z1,{base:x},4") != "OK"):
+                    raise RuntimeError("failed to stop after virtual transition")
             start = struct.unpack_from("<33QI", bytes.fromhex(ask("g")))
+            if transition:
+                check_transition(start, el)
             if (start[32] != base or start[:4] != (pointer, 0, 0, 0) or start[33] & 0x3cf != 0x3c1 + 4*el or
                     ask(f"m{pointer:x},8") != struct.pack(">II", 0xd00dfeed, layout.tree_size).hex()):
                 raise ValueError("unexpected guest entry")
@@ -245,24 +288,31 @@ def exercise(folder, cmd, machine, layout, offset, el, *, review=None, collision
             guest.kill()
 
 
-def run(capture, core, library):
-    raw = inventory.checked(capture.parent / "gki.Image", cp4a.GKI)
-    sections = image_layout(raw)
-    record = json.loads((capture / "runtime.json").read_text())
-    observed = inventory.checked(capture / "handoff.dtb", record["dt_sha256"])
-    tree = inventory.Tree.standalone(library, observed)
-    end = cp4a_runtime.compare(tree, record)
+def excluded_ranges(tree, end):
     exclusions = [*ram.fixed_reservations(), *bootloader.EXCLUSIONS, *ram.cp4a_secure(),
                   (bootloader.ABL[0], end), *handoff_tree.reservations(tree)]
     for path in tree.children("/reserved-memory"):
         reg = tree.prop(path, "reg", optional=True)
         if reg is not None:
             exclusions.append(handoff_tree.interval(reg))
+    return exclusions
+
+
+def run(capture, core, library, *, transition=False):
+    raw = inventory.checked(capture.parent / "gki.Image", cp4a.GKI)
+    sections = image_layout(raw)
+    record = json.loads((capture / "runtime.json").read_text())
+    observed = inventory.checked(capture / "handoff.dtb", record["dt_sha256"])
+    tree = inventory.Tree.standalone(library, observed)
+    end = cp4a_runtime.compare(tree, record)
+    exclusions = excluded_ranges(tree, end)
     layout = resources(record, len(observed), sections, exclusions)
     cmd = ["qemu-system-aarch64", "-cpu", "max", "-m", "3072M", "-nodefaults",
            "-monitor", "none", "-display", "none", "-nic", "none", "-no-reboot"]
     with tempfile.TemporaryDirectory(dir=capture) as tmp:
         folder = Path(tmp)
+        if transition:
+            build_transition(folder)
         tail = check_extension(layout, record["resources"], exclusions)
         review = stopped_fixture(folder, core, end, raw, layout)
         path = folder / "observed.dtb"
@@ -271,18 +321,19 @@ def run(capture, core, library):
             machine = "virt,gic-version=3" + (",virtualization=on" if el == 2 else "")
             prepare(folder, layout, raw, machine, cmd)
             path.write_bytes(observed)
-            for offset in sorted({layout.offsets[0], layout.offsets[-1]}):
-                exercise(folder, cmd, machine, layout, offset, el, review=review)
-                log = exercise(folder, cmd, machine, layout, offset, el)
+            for offset in ([0] if transition else sorted({layout.offsets[0], layout.offsets[-1]})):
+                exercise(folder, cmd, machine, layout, offset, el, review=review, transition=transition)
+                log = exercise(folder, cmd, machine, layout, offset, el, transition=transition)
                 guest_resources(log, record, layout, sections)
+                check_guest_el(log, el)
                 cases += 1
                 print(f"EL{el} stopped tree and diskless virt PID 1 matched", flush=True)
             for key, addr in (("start", tail[1]-1), ("end", tail[1])):
                 entry_screen.put(path, "x", "/chosen", "linux,initrd-" + key, "0", f"{addr:x}")
-            exercise(folder, cmd, machine, layout, 0, el, review=review, collision=True)
+            exercise(folder, cmd, machine, layout, 0, el, review=review, collision=True, transition=transition)
     return dict(stopped_cases=cases, tail_rejections=2, diskless_pid1_cases=cases,
-                tree_offsets_in_single_window=len(layout.offsets),
-                kernel_boundaries_agree=True, physical_entry_verified=False,
+                tree_offsets_in_single_window=len(layout.offsets), virtual_mmu_transition=transition,
+                kernel_boundaries_agree=True, guest_cpu_and_kvm_agree=True, physical_entry_verified=False,
                 original_x0_verified=False, usable_ranges=[], physical_boot_ready=False)
 
 
@@ -291,5 +342,7 @@ if __name__ == "__main__":
     parser.add_argument("--edk2", required=True, type=Path)
     parser.add_argument("--capture", required=True, type=Path)
     parser.add_argument("--libfdt", default="libfdt.so.1")
+    parser.add_argument("--transition", action="store_true", help="run via the QEMU-only dual-alias fixture")
     args = parser.parse_args()
-    print(json.dumps(run(args.capture.resolve(), args.edk2.resolve(), args.libfdt), indent=2))
+    print(json.dumps(run(args.capture.resolve(), args.edk2.resolve(), args.libfdt,
+                         transition=args.transition), indent=2))

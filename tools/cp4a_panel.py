@@ -104,7 +104,7 @@ def resource_rows(text):
 def observe(library, wireless=None, *, handover=False, surface_factory=None):
     expected = factory(library)
     if surface_factory is not None:
-        from . import cp4a_surface
+        from . import cp4a_mapping, cp4a_surface
         abl = cp4a_surface.factory_abl(surface_factory, library)
         handover = True
 
@@ -143,7 +143,8 @@ def observe(library, wireless=None, *, handover=False, surface_factory=None):
         evidence["handover"] = cp4a_handover.audit(library, tree, read, privileged)
     if surface_factory is not None:
         rows = resource_rows(privileged("cat /proc/iomem", 128 << 10))
-        evidence["surface"] = cp4a_surface.graphics(abl, rows)
+        evidence["surface"] = cp4a_surface.graphics(abl, rows, tree, len(data))
+        evidence["android_kvm"] = cp4a_mapping.android_kvm(privileged)
         if (rows != resource_rows(privileged("cat /proc/iomem", 128 << 10)) or
                 privileged("sha256sum /sys/firmware/fdt").split()[0] != hashlib.sha256(data).hexdigest()):
             raise ValueError("changed surface evidence")
@@ -164,7 +165,7 @@ if __name__ == "__main__":
     parser.add_argument("--handover", action="store_true",
                         help="compare the local vendor kernel boot image with loaded module and heap metadata")
     parser.add_argument("--surface-factory", type=Path, metavar="ZIP",
-                        help="include handover and compare stock graphics with live resource metadata")
+                        help="include handover and compare graphics, startup mappings and live KVM metadata")
     args = parser.parse_args()
     try:
         print(json.dumps(observe(args.libfdt, args.wireless, handover=args.handover,

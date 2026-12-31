@@ -34,6 +34,15 @@ static void check_access(void)
     long n = read_all("/sys/firmware/fdt", data, sizeof(data));
 #ifdef VM_RESOURCE_REPLAY
     if (n != VM_RESOURCE_REPLAY) finish("VM FAIL tree extent\n");
+    long count = read_all("/proc/misc", data + n, sizeof(data) - n);
+    if (count <= 0 || data[n + count - 1] != '\n') finish("VM FAIL misc\n");
+    unsigned found = 0;
+    for (long i = n; i + 5 <= n + count; ++i) {
+        if (data[i] == ' ' && data[i+1] == 'k' && data[i+2] == 'v' &&
+            data[i+3] == 'm' && data[i+4] == '\n') ++found;
+    }
+    if (found > 1) finish("VM FAIL duplicate KVM\n");
+    if (!send(serial, found ? "KVM registered\n" : "KVM absent\n")) park();
 #endif
     if (n >= 40 && big(data, 4) == 0xd00dfeed && big(data+4, 4) == (unsigned long)n)
         send(serial, "ACCESS raw-fdt\n");

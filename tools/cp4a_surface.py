@@ -67,8 +67,8 @@ def driver_format(code):
     return drm_order(data[start:start + size], code)
 
 
-def graphics(abl, resources):
-    """Spot-check the reviewed paths in one exact binary. Offsets are file-relative."""
+def decoder_for(abl):
+    """Decode instructions by file offset in the exact reviewed component only."""
     if hashlib.sha256(abl).hexdigest() != ABL_SHA:
         raise ValueError("unreviewed ABL")
     import capstone
@@ -79,7 +79,7 @@ def graphics(abl, resources):
     def op(pos, name):
         inst, = decoder.disasm(abl[pos:pos + 4], pos)
         if inst.mnemonic != name:
-            raise ValueError("unexpected graphics instruction")
+            raise ValueError("unexpected ABL instruction")
         return inst
 
     def imm(pos, name, index=-1):
@@ -99,6 +99,14 @@ def graphics(abl, resources):
         values = [v.mem.disp for v in op(pos, name).operands if v.type == capstone.arm64.ARM64_OP_MEM]
         offset, = values
         return offset
+
+    return op, imm, wide, mem
+
+
+def graphics(abl, resources, tree, tree_size):
+    from . import cp4a_mapping
+    decode = decoder_for(abl)
+    op, imm, wide, mem = decode
 
     # Primary graphics buffer, pre-display clear and cache clean. A non-null
     # supplied surface skips the allocator for pixel storage.
@@ -167,7 +175,9 @@ def graphics(abl, resources):
             imm(0x7fc48, "bl") != 0x82da0 or imm(0x7fc5c, "bl") != 0x83178 or
             not abl.startswith(b"decon_show_buffer_update\0", imm(0x7fc80, "adrp") + imm(0x7fc84, "add"))):
         raise ValueError("unexpected update path")
-    return dict(cpu_pitch_bytes=pitch, visible_bytes=length, initialization_bytes=clear,
+    startup = cp4a_mapping.compare(abl, decode, pointer, clear, tree, tree_size, resources,
+                                   cp4a_recovery.OUT.parent / "gki.Image")
+    return dict(cpu_pitch_bytes=pitch, visible_bytes=length, initialization_bytes=clear, startup=startup,
                 preassigned_cpu_surface=True, named_fill_input="0x00RRGGBB",
                 initial_cache_clean=True, flush_cache_clean=True, explicit_update_path=True,
                 primary_pointer_matches_dpp_table=True, linux_32bit_fourcc_for_dma_code=driver_format(0),
@@ -196,7 +206,7 @@ def review(path, capture, library):
     cp4a_handover.ownership(tree)
     if cp4a_panel.sources(tree) != cp4a_panel.factory(library):
         raise ValueError("different DPP profile")
-    return graphics(factory_abl(path, library), evidence["resources"])
+    return graphics(factory_abl(path, library), evidence["resources"], tree, dt.stat().st_size)
 
 
 if __name__ == "__main__":

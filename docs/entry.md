@@ -256,3 +256,59 @@ Linux [rounds memblock reservations to page boundaries](https://github.com/torva
 * A separate VM starts the original GKI directly with a padded virt tree and a synthetic initramfs matching the observed lengths. The debugger supplies x0 and checks initial registers. Guest PID 1 reports Linux resources for comparison. No Pixel tree is passed to a running Linux guest.
 
 Both experiments use temporary files. No inferred physical address is embedded in the entry code. Agreement at two offsets demonstrates why the original pointer cannot be recovered from the matching page extents alone. The status remains stopped for hardware.
+
+### CP4A startup translation and Linux entry
+
+Run the [surface comparison](uefi.md#cp4a-graphics-surface) with the pinned
+`build/private/cp4a/gki.Image` present. It now includes the
+[startup checks](../tools/cp4a_mapping.py). All instruction locations in
+this check are file offsets in a digest-checked component. The output
+withholds pointers and never assigns usable memory.
+
+* The [LK startup code](https://github.com/littlekernel/lk/blob/master/arch/arm64/start.S)
+  illustrates the initial mapping loop. The CP4A check independently follows
+  its table reference, entry size, flags, section boundaries, descriptor
+  selection and MAIR index. The entire initialization span fits the initial
+  normal RAM mapping. The calculated translation agrees numerically with
+  the DPP word. The initial descriptor selects write-back memory. A separate
+  range clean and invalidate before Linux ends at the start of the surface.
+  These observations neither establish the last translation nor transfer
+  ownership to a later CPU or display driver.
+* The pinned GKI has a nonzero Image size and zero text offset. The reviewed
+  ABL branch uses its output buffer directly. The start matches the one
+  reconstructed from the PE sections and Android resources. The FDT
+  destination and the argument passed to the final trampoline agree with
+  the beginning of the matching page reservation. This narrows the stock
+  hypothesis beyond the placement replay alone. Consume the incoming x0
+  at runtime. Never apply the inferred pointers to another image.
+* ABL saves the original exception level. The reviewed trampoline clears
+  EL1 translation and data caching, masks interrupts and clears x1 through
+  x3. The direct branch and the lower-level synchronous exception vector
+  both converge on the saved entry target. The [arm64 boot protocol](https://docs.kernel.org/arch/arm64/booting.html)
+  describes the required entry state and how Linux may reuse unreserved RAM.
+
+Repeat the placement test with the synthetic [transition fixture](../tests/virt_transition.S).
+
+```sh
+python3 -m tools.cp4a_placement --edk2 .work/mu-core --capture build/private/cp4a/runtime-magisk --transition
+```
+
+The VM starts in a separate virt RAM bank. Its own scratch page table maps
+the test code at low and high virtual addresses. The fixture enables the
+EL1 MMU and data cache, runs through the upper alias, samples a translation
+with `AT S1E1R`, then returns to the identity alias and disables both.
+The EL2 case first enters EL1 and uses a synthetic HVC vector to return to
+EL2. GDB verifies the translation result, control bits, exception level,
+interrupt mask, PC, x0, zeroed x1 through x3 and FDT header before the first
+payload instruction. No original ABL code, Pixel page table or panel device
+is executed or emulated.
+
+Each level gets one stopped handoff, one rejected collision and one diskless
+GKI boot. The guest CPU message, KVM initialization message and PID 1's
+`/proc/misc` check must agree. EL1 reported no hypervisor support and no KVM
+registration. EL2 reported protected nVHE initialization and registered KVM.
+The optional Android comparison checks only KVM registration metadata and
+the requested mode. Linux [checks hypervisor availability](https://github.com/torvalds/linux/blob/v6.1/arch/arm64/kvm/arm.c#L2055)
+and has [special handling for protected KVM](https://github.com/torvalds/linux/blob/v6.1/arch/arm64/include/asm/virt.h#L76).
+This comparison is indirect evidence. Only a trace at entry could establish
+the actual registers for a custom image.

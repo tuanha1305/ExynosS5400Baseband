@@ -121,6 +121,27 @@ The [placement replay](docs/entry.md#cp4a-placement-replay) checks two kernel bo
 
 At EL1 and EL2 the stopped ARM64 relay accepted both ends of the modeled pointer range and rejected an initrd touching the last byte of its full memory footprint. Four separate diskless runs reached a test PID 1 using the pinned GKI with QEMU devices. The measured code, data and relevant page intervals agreed at both offsets. These experiments supply the input registers in QEMU. The bootloader's actual PC and x0, memory ownership, physical diagnostic output and custom entry remain unverified.
 
+### CP4A transition review
+
+The [startup comparison](docs/entry.md#cp4a-startup-translation-and-linux-entry)
+agrees with the stock kernel boundaries and selects the start of the FDT
+reservation for the reviewed ABL path. The primary surface lies inside
+the initial normal RAM mapping. The reviewed cache maintenance interval
+before Linux excludes the surface. The original registers, display lifetime
+and final translation remain unobserved.
+
+| Local report under `build/private/cp4a/runtime-magisk/` | VM cases | SHA-256 |
+| --- | ---: | --- |
+| `placement.json` | 10 | `6d2ebb4bc303e4571eee4b9dba2faf7a95622200b7b30e943e07403887da9767` |
+| `transition.json` | 6 | `7edd66bd1bee521b2020b9206c7feeae00d42470a876546c23a535aec2327f17` |
+
+Six diskless GKI runs reached the test PID 1, six stopped at the relay
+review point and four rejected initrd collisions. The synthetic MMU and
+HVC tests run on QEMU only. **Keep the hardware decision at STOP.** A
+stock placement match provides no writable workspace, safe display update
+or proof of custom entry. Keep Android running. These checks need no
+partition changes or recovery procedure.
+
 ### December stock recovery files
 
 Use the [stock file checker](tools/cp4a_recovery.py) before reviewing any change to the installed Android system. It extracts only eight pinned factory images under the ignored `build/private/cp4a/recovery/` directory. It never replaces an existing file. Keep the original ZIP and a separate backup of personal data.

@@ -22,7 +22,7 @@ class SurfaceTest(unittest.TestCase):
 
     def test_reject_unreviewed_firmware_before_disassembly(self):
         with self.assertRaisesRegex(ValueError, "unreviewed"):
-            surface.graphics(b"failed to get framebuffer\0", [])
+            surface.graphics(b"failed to get framebuffer\0", [], None, 0)
 
     def test_geometry(self):
         self.assertEqual(surface.surface_size(1080, 2424, 4, 17971200), (4320, 10471680))
