@@ -101,7 +101,7 @@ def resource_rows(text):
     return rows
 
 
-def observe(library, wireless=None, *, handover=False, surface_factory=None):
+def observe(library, wireless=None, *, handover=False, surface_factory=None, marker_baseline=False):
     expected = factory(library)
     if surface_factory is not None:
         from . import cp4a_mapping, cp4a_surface, cp4a_trigger
@@ -139,6 +139,13 @@ def observe(library, wireless=None, *, handover=False, surface_factory=None):
         raise ValueError("unexpected Android DPP0")
     panel = modes(privileged("cat " + MODES))
     evidence = {}
+    if marker_baseline:
+        listing = "ls -1p /proc/device-tree/"
+        names = privileged(listing, 128 << 10).splitlines()
+        evidence["marker_baseline"] = console.marker_baseline(tree, names)
+        if (names != privileged(listing, 128 << 10).splitlines() or
+                privileged("sha256sum /sys/firmware/fdt").split()[0] != hashlib.sha256(data).hexdigest()):
+            raise ValueError("changed marker baseline")
     if handover:
         from . import cp4a_handover
         evidence["handover"] = cp4a_handover.audit(library, tree, read, privileged)
@@ -164,6 +171,8 @@ if __name__ == "__main__":
     group.add_argument("--usb", action="store_true")
     group.add_argument("--wireless", metavar="IP:PORT")
     parser.add_argument("--libfdt", default="libfdt.so.1")
+    parser.add_argument("--marker-baseline", action="store_true",
+                        help="require an unmarked raw FDT and matching root names in proc")
     parser.add_argument("--handover", action="store_true",
                         help="compare the local vendor kernel boot image with loaded module and heap metadata")
     parser.add_argument("--surface-factory", type=Path, metavar="ZIP",
@@ -171,6 +180,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         print(json.dumps(observe(args.libfdt, args.wireless, handover=args.handover,
-                                 surface_factory=args.surface_factory), indent=2))
+                                 surface_factory=args.surface_factory, marker_baseline=args.marker_baseline), indent=2))
     except (OSError, ValueError, TypeError, ImportError, struct.error, subprocess.SubprocessError):
         parser.exit(1, "Panel metadata unavailable or inconsistent. No scanout inference.\n")

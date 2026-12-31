@@ -114,8 +114,8 @@ def check_extension(layout, rows, exclusions):
     return tail
 
 
-def guest_resources(log, record, layout, sections):
-    cp4a_relay.check_log(log, None, None, layout.image[0])
+def guest_resources(log, record, layout, sections, *, token=None, el=None):
+    cp4a_relay.check_log(log, token, el, layout.image[0])
     body = unique(re.findall(r"^RESOURCES BEGIN\n(.*?)^RESOURCES END\n", log, re.M | re.S))
     rows = [(k, int(a, 16), int(b, 16)+1) for a, b, k in re.findall(
         r"^ *([a-f0-9]+)-([a-f0-9]+) : (System RAM|Kernel code|Kernel data|reserved|Reserved)$", body, re.M)]
@@ -127,23 +127,32 @@ def guest_resources(log, record, layout, sections):
             raise ValueError("guest kernel sections differ")
 
 
-def prepare(folder, layout, kernel, machine, cmd):
+def prepare(folder, layout, kernel, machine, cmd, *, dual=False):
     # Use synthetic contents of the measured lengths. Never pass a phone DTB
     # or a phone command line to a running kernel.
+    extra = ["-DVM_DUAL_MARKER", "-DVM_CHECK_BOOTCONFIG"] if dual else []
     subprocess.run(["clang", "--target=aarch64-linux-gnu", "-fuse-ld=lld", "-static", "-nostdlib",
                     "-ffreestanding", "-fno-stack-protector", "-mgeneral-regs-only", "-Os",
-                    "-Wall", "-Wextra", "-Werror", "-DRELAY_READER", f"-DVM_RESOURCE_REPLAY={layout.tree_size}",
+                    "-Wall", "-Wextra", "-Werror", "-DRELAY_READER", *extra, f"-DVM_RESOURCE_REPLAY={layout.tree_size}",
                     first_entry.ROOT / "tests/entry_signal_init.c", "-o", "init"], cwd=folder, check=True)
     rd = ramoops_vm.initrd((folder / "init").read_bytes(), proc=True)
     length = layout.initrd[1] - layout.initrd[0]
     if len(rd) > length:
         raise ValueError("guest init does not fit")
+    if dual:
+        # Match the measured byte length, including the synthetic bootconfig.
+        aligned = length & ~3
+        trailer = entry_signal.add_bootconfig(b"")
+        if len(rd) + len(trailer) > aligned:
+            raise ValueError("no room for synthetic bootconfig")
+        rd = entry_signal.add_bootconfig(rd.ljust(aligned - len(trailer), b"\0"))
     (folder / "initrd").write_bytes(rd.ljust(length, b"\0"))
     (folder / "gki.Image").write_bytes(kernel)
     subprocess.run([*cmd, "-machine", machine + ",dumpdtb=virt.dtb"], cwd=folder, check=True)
     path = folder / "virt.dtb"
     entry_screen.put(path, "s", "/chosen", "bootargs",
-                     "console=ttyAMA0 earlycon=pl011,mmio32,0x9000000 panic=0 pci=off")
+                     "console=ttyAMA0 earlycon=pl011,mmio32,0x9000000 panic=0 pci=off" +
+                     (" bootconfig vmprobe.input=original" if dual else ""))
     for suffix, address in zip(("start", "end"), layout.initrd):
         entry_screen.put(path, "x", "/chosen", "linux,initrd-" + suffix, "0", f"{address:x}")
     tree = bytearray(path.read_bytes())
@@ -200,13 +209,18 @@ def check_guest_el(log, el):
         raise ValueError("guest CPU and KVM observations disagree")
 
 
-def exercise(folder, cmd, machine, layout, offset, el, *, review=None, collision=False, transition=False):
+def exercise(folder, cmd, machine, layout, offset, el, *, review=None, collision=False, transition=False,
+             relay=None):
     live_tree = review is not None
     base, pointer = layout.image[0], layout.tree_window[0] + offset
     if offset not in layout.offsets:
         raise ValueError("outside tree window")
     files = [("review.bin" if live_tree else "gki.Image", base),
              ("observed.dtb" if live_tree else "virt.dtb", pointer)]
+    if relay is not None:
+        if live_tree or collision or not transition:
+            raise ValueError("live tree and relay execution are mutually exclusive")
+        files[0] = ("virt-relay.bin", base)
     if not live_tree:
         files.append(("initrd", layout.initrd[0]))
     if transition:
@@ -273,6 +287,10 @@ def exercise(folder, cmd, machine, layout, offset, el, *, review=None, collision
                                   for i in range(0, size, 1024))
                 entry_signal.check_copy(folder, source, copied, expected)
                 return None
+            if relay is not None:
+                relay.check(ask, layout, pointer, el)
+                if relay.reject:
+                    return None
             guest.stdin.write(b"$c#63")
             guest.stdin.flush()
             deadline = time.monotonic() + 28

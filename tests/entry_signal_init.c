@@ -156,6 +156,11 @@ void _start(void)
             pos += length;
         }
     }
+#ifdef VM_DUAL_MARKER
+    for (int i = 0; i < 32; ++i)
+        if (raw_name[i] != found[i]) finish("VM FAIL marker mismatch\n");
+    send(serial, "FDT views agree\n");
+#endif
 #ifdef VM_RETAIN
     publish(found);
 #endif

@@ -312,3 +312,48 @@ the requested mode. Linux [checks hypervisor availability](https://github.com/to
 and has [special handling for protected KVM](https://github.com/torvalds/linux/blob/v6.1/arch/arm64/include/asm/virt.h#L76).
 This comparison is indirect evidence. Only a trace at entry could establish
 the actual registers for a custom image.
+
+### CP4A marker after the MMU transition
+
+On the Linux build host, use the private capture and adjacent `gki.Image`
+from the placement replay. The [marker test](../tools/cp4a_marker.py) has
+no device transport. It checks the capture and uses the measured layout
+to construct a new virtual machine. Only the virt device tree, synthetic
+command line and synthetic initramfs reach Linux. A padding property keeps
+the original byte count through DTB packing. The initramfs includes a test
+key and preserves its measured total length using the
+[Linux bootconfig padding rule](https://github.com/torvalds/linux/blob/v6.1/init/main.c#L268).
+
+```sh
+python3 -m tools.cp4a_marker --edk2 .work/mu-core --capture build/private/cp4a/runtime-magisk
+```
+
+At each EL, the direct GKI control reaches a test PID 1 with no marker.
+Two independent relay builds then add different empty `uxr-` children.
+The debugger checks the transition, stack, arguments, original source,
+workspace guards and copied tree before allowing Linux to start. Host
+`fdtput` reconstructs the expected bytes. PID 1 compares the raw structure
+block in `/sys/firmware/fdt` with directory entries in `/proc/device-tree`.
+The host requires the exact token and EL and checks the kernel sections
+shifted by 2 MiB, the new tree reservation, command line and bootconfig
+sentinels. Linux [conditionally exports the raw FDT](https://github.com/torvalds/linux/blob/v6.1/drivers/of/fdt.c#L1293).
+An unavailable view fails the test.
+
+The first log must fail against the second token. Replaying the first
+marked tree, adding a stale `uxr-` child or adding a stale `uvm-` child
+must each park before GKI entry with the entire copy workspace untouched.
+The token correlates observations from one run. It provides no authentication.
+
+For a separate read-only baseline on a running, already authorized CP4A
+Android system with privileged shell access and local panel inputs, run
+
+```sh
+python -m tools.cp4a_panel --wireless "$ADB_ENDPOINT" --marker-baseline
+```
+
+Use `--usb` in place of `--wireless "$ADB_ENDPOINT"` for an authorized cable
+connection. The check compares direct children of the raw root with proc
+directories, rejects names from either marker family, then rechecks the
+listing and raw digest. Keep output local. The baseline establishes only
+that both views are readable and unmarked during this Android session.
+It cannot recover an early hang or prove delivery of a future marker.

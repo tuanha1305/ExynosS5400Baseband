@@ -153,6 +153,24 @@ stock placement match provides no writable workspace, safe display update
 or proof of custom entry. Keep Android running. These checks need no
 partition changes or recovery procedure.
 
+### CP4A marker review
+
+**QEMU only.** The [MMU and marker test](docs/entry.md#cp4a-marker-after-the-mmu-transition)
+passed 12 cases across EL1 and EL2. Two direct controls and four relayed
+boots reached a Linux test PID 1. Both tree views agreed. Six stale input
+cases parked before Linux, and both previous logs failed the fresh token
+check. The local summary `build/cp4a/marker/result.json` has SHA-256
+`146cc363b4c5b62f3befc8050bf7b8c1e96578c86b1fd6f023e972bd52a7c419`.
+This run exercises the pinned Google GKI with virtual hardware.
+
+**Running Android, read only.** The CP4A baseline matched the raw root
+nodes to the proc directories and found neither marker family. No custom
+code ran on the phone in this test. Reading a marker requires a functioning
+kernel and access to the same boot's trees. A reset can lose that evidence.
+**STOP** pending a supported custom transport, verified memory ownership
+and diagnostics for a hang before Android starts. No phone image was
+created by this test and no recovery action is needed.
+
 ### December stock recovery files
 
 Use the [stock file checker](tools/cp4a_recovery.py) before reviewing any change to the installed Android system. It extracts only eight pinned factory images under the ignored `build/private/cp4a/recovery/` directory. It never replaces an existing file. Keep the original ZIP and a separate backup of personal data.

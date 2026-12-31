@@ -13,6 +13,20 @@ LIMIT = 2 << 20
 CONSOLE = "/sys/fs/pstore/console-ramoops-0"
 NODE = re.compile(r"uvm-([0-9a-f]{12})-([12])-([0-9a-f]{2})-([0-9a-f]{2})-([0-9a-f]{6})")
 TAG = "UXNU-VM1 "
+ROOT_NODES = {"chosen", "reserved-memory", "timer", "memory@80000000"}
+
+
+def marker_baseline(tree, listing):
+    """Compare direct children. Only directories from ls -1p count as nodes."""
+    raw = [path[1:] for path in tree.children("/")]
+    nodes = [n[:-1] for n in listing if n.endswith("/")]
+    for view in (raw, [n.removesuffix("/") for n in listing]):
+        if (len(view) != len(set(view)) or not ROOT_NODES.issubset(view) or
+                any(not n or "/" in n or n.startswith(("uvm-", "uxr-")) for n in view)):
+            raise ValueError("missing, ambiguous or marked root listing")
+    if set(raw) != set(nodes):
+        raise ValueError("inconsistent root directories")
+    return dict(raw_roots_visible_in_proc=True, unmarked=True, physical_marker_verified=False)
 
 
 def console_marker(text):
@@ -32,7 +46,7 @@ def console_marker(text):
 def summarize(raw, names, previous=None):
     if not 0 < len(raw) <= LIMIT:
         raise ValueError("missing or oversized console")
-    if not {"chosen", "reserved-memory", "timer", "memory@80000000"} <= set(names):
+    if not ROOT_NODES.issubset(names):
         raise ValueError("incomplete Android root listing")
     nodes = [n for n in names if n.startswith("uvm-")]
     if len(nodes) > 1 or (nodes and not NODE.fullmatch(nodes[0])):

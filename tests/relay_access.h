@@ -24,6 +24,50 @@ static unsigned long big(const unsigned char *data, long length)
     return result;
 }
 
+#ifdef VM_DUAL_MARKER
+// Read the packed FDT independently of the kernel's unflattened procfs tree.
+// Only a single empty child directly below the root can be the relay node.
+static char raw_name[32];
+static int raw_marker(const unsigned char *dt, unsigned long n)
+{
+    if (n < 40 || big(dt, 4) != 0xd00dfeed || big(dt + 4, 4) != n) return 0;
+    unsigned long pos = big(dt + 8, 4), bytes = big(dt + 36, 4);
+    if (pos < 40 || pos % 4 || pos > n || bytes > n - pos) return 0;
+    unsigned long limit = pos + bytes;
+    unsigned depth = 0, root = 0;
+    while (pos + 4 <= limit) {
+        unsigned long tag = big(dt + pos, 4);
+        pos += 4;
+        if (tag == 1) {
+            unsigned long start = pos;
+            while (pos < limit && dt[pos]) ++pos;
+            if (pos == limit || (!depth && (root || pos != start))) return 0;
+            root = 1;
+            unsigned long len = pos - start;
+            pos = (pos + 4) & ~3UL;
+            const unsigned char *s = dt + start;
+            if (len >= 4 && s[0] == 'u' && s[3] == '-' &&
+                ((s[1] == 'x' && s[2] == 'r') || (s[1] == 'v' && s[2] == 'm'))) {
+                if (depth != 1 || raw_name[0] || len != 31 || s[1] != 'x' ||
+                    pos + 4 > limit || big(dt + pos, 4) != 2) return 0;
+                for (int i = 0; i < 31; ++i) raw_name[i] = s[i];
+            }
+            ++depth;
+        } else if (tag == 2) {
+            if (!depth) return 0;
+            --depth;
+        } else if (tag == 3) {
+            if (!depth || pos + 8 > limit) return 0;
+            pos += 8 + ((big(dt + pos, 4) + 3) & ~3UL);
+        } else if (tag == 9) {
+            return root && !depth && pos == limit &&
+                   n == VM_RESOURCE_REPLAY + (raw_name[0] ? 40UL : 0UL);
+        } else if (tag != 4) return 0;
+    }
+    return 0;
+}
+#endif
+
 static void check_access(void)
 {
     static unsigned char data[(2 << 20) + 1];
@@ -33,7 +77,11 @@ static void check_access(void)
     for (unsigned i = 0; i < sizeof(virt); ++i) if (data[i] != virt[i]) park();
     long n = read_all("/sys/firmware/fdt", data, sizeof(data));
 #ifdef VM_RESOURCE_REPLAY
+#ifdef VM_DUAL_MARKER
+    if (n < 40 || !raw_marker(data, n)) finish("VM FAIL raw marker\n");
+#else
     if (n != VM_RESOURCE_REPLAY) finish("VM FAIL tree extent\n");
+#endif
     long count = read_all("/proc/misc", data + n, sizeof(data) - n);
     if (count <= 0 || data[n + count - 1] != '\n') finish("VM FAIL misc\n");
     unsigned found = 0;
