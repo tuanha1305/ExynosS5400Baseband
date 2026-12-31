@@ -113,13 +113,44 @@ def scanout(folder, stage, png=None):
     return hashlib.sha256(ppm).hexdigest()
 
 
-def external_initrd(path):
+def cp4a_extent(observation):
+    """Only the validated byte count crosses from the private record into the VM fixture."""
+    from . import cp4a
+    if observation.is_symlink() or not observation.is_file() or observation.stat().st_size > 1 << 20:
+        raise ValueError("invalid CP4A observation file")
+    record = json.loads(observation.read_bytes())
+    if not isinstance(record, dict):
+        raise ValueError("missing CP4A observation")
+    cp4a.validate_observation(record)
+    start, end = record["initrd"]
+    if (end - start) % 4 or record["remaining"] < len(ramdisk_vm.add_bootconfig(b"")):
+        raise ValueError("CP4A extent cannot hold aligned VM bootconfig")
+    return end - start
+
+
+def external_initrd(path, *, december_bytes=None):
     # A fresh marker in a synthetic CPIO, never executed or passed to XNU as md0.
     archive = ramoops_vm.newc([("probe", 0o100444, 0, 0, secrets.token_bytes(32)),
                                 ("TRAILER!!!", 0, 0, 0, b"")])
-    data = ramdisk_vm.add_bootconfig(ramdisk_vm.assemble(archive))
+    if december_bytes is None:
+        data = ramdisk_vm.add_bootconfig(ramdisk_vm.assemble(archive))
+    else:
+        data = ramdisk_vm.december_initrd(archive, december_bytes)
+        if len(data) != december_bytes:
+            raise ValueError("CP4A VM extent changed")
     path.write_bytes(data)
     return dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+
+
+def require_readbacks(rd, *, december, wrong_board, pid1):
+    required = {"sec_bytes_checked", "xnu_bytes_checked"}
+    if december and not wrong_board:
+        required.add("bootstrap_bytes_checked")
+        if pid1:
+            required.add("pid1_bytes_checked")
+    if ({k for k in rd if k.endswith("_bytes_checked")} != required or
+            any(rd[k] != rd["size"] for k in required)):
+        raise RuntimeError("missing or unexpected external ramdisk evidence")
 
 
 def incoming_tree(folder, address, read, size):

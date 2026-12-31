@@ -30,6 +30,35 @@ The host generates four synthetic LZ4 fragments using the [factory length profil
 
 The debugger reports under `build/xnu-virt/external-efi-*.json` include the source digest, byte counts and virtual machine address. The standard runs keep their existing output names. Both positive and wrong-board runs require both comparisons. Only the prelinked `--ramdisk` profile mounts the independent md0 and exercises the local PID 1. This test supplies no evidence of physical Stallion placement or bootloader fragment selection.
 
+### CP4A external initrd
+
+The December test uses the private [CP4A observation](../FIRST_BOOT.md#reproduce-the-offline-checks)
+to validate partition order, padding and the total extent. Run from the repository root.
+
+```sh
+obs=build/private/cp4a/observation.json
+python3 -m tools.xnu_virt --efi --cp4a-initrd "$obs"
+python3 -m tools.xnu_virt --efi --cp4a-initrd "$obs" --prelink
+python3 -m tools.xnu_virt --efi --cp4a-initrd "$obs" --prelink --ramdisk
+```
+
+Only the length from the private record is used to generate the fixture.
+The four synthetic LZ4 fragments use December lengths. The two vendor_boot
+fragments stay contiguous. The partition copies include 19 and 9 bytes
+of alignment padding. Their combined 51,182,691 bytes leave 32,769 bytes
+for zero fill and a synthetic bootconfig in this observation. QEMU supplies
+its own address. The external data is independent of the XNU md0 fixture.
+
+The three matching-board runs and three wrong-board controls passed.
+All six compared the full 51,215,460 bytes at SEC and physical XNU entry.
+The matching-board runs repeated the readback at `kernel_bootstrap`.
+The ramdisk profile checked it again at the final EL0 breakpoint, where
+PID 1 had read the 32-byte probe. This gives 16 complete comparisons.
+An incorrect board ID stopped each control at `arm_vm_init` before console
+creation. Inspect the private `build/xnu-virt/cp4a-efi-*` reports for
+the checkpoints, logs and screens. The checks use the QEMU memory map
+and cannot establish physical RAM ownership on Stallion.
+
 ## Handoff and evidence
 
 The [reader](../tests/dxe/Kernel.h) checks the command table and thread state, bounds file and memory extents, rejects overlaps and permits entry only in file-backed executable code. It copies each segment, zeroes the remainder and protects read-only segments. Kernel memory stays execute-never under EFI. The upper 2 MiB contains boot arguments, the ADT and any selected guest fixtures. The loader verifies the EFI memory map before installation, reacquires it after changing mappings and checks it again after exit. The physical entry path requires EL1, masks interrupts, synchronizes caches and disables EFI translation before branching. XNU establishes its own mappings.

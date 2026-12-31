@@ -289,6 +289,10 @@ def trace(p, syms, mode, report, layout, steps, reference=None, staged=None, dis
             raise RuntimeError(f"expected {expected} at EL{target_el}, got {name} at {pc:#x} ({reason})")
         if report.get("efi") and name in EARLY_LOGS:
             capture_early(ask, syms, report, name)
+        if report.get("cp4a_extent") and name in ("_kernel_bootstrap", "_done"):
+            rd = report["external_initrd"]
+            key = "bootstrap_bytes_checked" if name == "_kernel_bootstrap" else "pid1_bytes_checked"
+            rd[key] = efi_xnu.verify_external(display, rd)
         if steps == DISK_ROOT and name == "_IOSecureBSDRoot":
             # Only trace the root ioctl after mount. Earlier I/O calls are unrelated.
             points[syms["_VNOP_IOCTL"]] = "_VNOP_IOCTL"
@@ -554,9 +558,21 @@ def main():
     parser.add_argument("--docker", metavar="IMAGE", help="run QEMU in the specified container image")
     parser.add_argument("--diagnose", action="store_true", help="trace the guest through a known root failure, extend prelink timeouts and omit the wrong-ID run")
     parser.add_argument("--efi", action="store_true", help="boot via local Mu firmware and a FAT disk")
-    parser.add_argument("--external-initrd", action="store_true",
-                        help="verify a separate synthetic Linux ramdisk across the QEMU EFI handoff")
+    external = parser.add_mutually_exclusive_group()
+    external.add_argument("--external-initrd", action="store_true",
+                          help="verify a separate synthetic Linux ramdisk across the QEMU EFI handoff")
+    external.add_argument("--cp4a-initrd", type=Path, metavar="OBSERVATION",
+                          help="model CP4A fragment lengths and the observed external initrd size")
     opts = parser.parse_args()
+    december_bytes = None
+    if opts.cp4a_initrd:
+        if not opts.efi or not __package__:
+            parser.error("--cp4a-initrd requires python3 -m tools.xnu_virt --efi")
+        try:
+            december_bytes = efi_xnu.cp4a_extent(opts.cp4a_initrd)
+        except (OSError, ValueError, TypeError, KeyError):
+            parser.error("invalid CP4A observation")
+        opts.external_initrd = True
     if opts.external_initrd and not opts.efi:
         parser.error("--external-initrd requires --efi")
     opts.apfs = opts.apfs or opts.apfs_file or opts.system_data is not None
@@ -657,7 +673,10 @@ def main():
         report = {"mode": mode, "sha256": digest, "events": [], "passed": False}
         if opts.efi:
             filename = "efi-" + filename
-            if opts.external_initrd:
+            if december_bytes:
+                filename = "cp4a-" + filename
+                report.update(cp4a_extent=december_bytes, physical_boot_ready=False)
+            elif opts.external_initrd:
                 filename = "external-" + filename
             report.update(efi=True, prefix=filename)
             for name in EARLY_LOGS:
@@ -694,7 +713,8 @@ def main():
                     staged = efi_xnu.samples(layout, ram, syms["entry"])
                     efi_xnu.make_disk(path, data, metadata, retry=mode == "wrong-id")
                     if opts.external_initrd:
-                        report["external_initrd"] = efi_xnu.external_initrd(path.parent / "incoming.initrd")
+                        report["external_initrd"] = efi_xnu.external_initrd(
+                            path.parent / "incoming.initrd", december_bytes=december_bytes)
                 else:
                     path = Path(tmp) / "ram.bin"
                     path.write_bytes(ram)
@@ -713,8 +733,8 @@ def main():
                             raise RuntimeError("missing XNU subsystem initialization log")
                 if opts.external_initrd:
                     rd = report["external_initrd"]
-                    if (rd.get("sec_bytes_checked"), rd.get("xnu_bytes_checked")) != (rd["size"], rd["size"]):
-                        raise RuntimeError("missing external ramdisk evidence")
+                    efi_xnu.require_readbacks(rd, december=bool(december_bytes),
+                                              wrong_board=mode == "wrong-id", pid1=opts.ramdisk)
             if opts.prelink and mode != "wrong-id":
                 if opts.apfs_file and not report.get("apfs_file", {}).get("verified"):
                     raise RuntimeError("APFS file verification failed, see apfs_file in the JSON report")

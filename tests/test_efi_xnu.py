@@ -1,14 +1,56 @@
 import hashlib
+import json
 import struct
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.test_cp4a import record
 from tools import efi_xnu, handoff
 
 
 class EfiXnuTest(unittest.TestCase):
+    def test_cp4a_extent_uses_validated_lengths_only(self):
+        sample = record()
+        start, _ = sample["initrd"]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.json"
+            for spare in (1, 32, 4096, 4097, 32769):
+                extent = sample["copy_total"] + spare
+                path.write_text(json.dumps(dict(sample, remaining=spare, initrd=[start, start + extent])))
+                if spare in (4097, 32769):
+                    self.assertEqual(efi_xnu.cp4a_extent(path), extent)
+                else:
+                    with self.assertRaises(ValueError):
+                        efi_xnu.cp4a_extent(path)
+            for bad in ([], dict(sample, copy_total=0), dict(sample, padding=[0, 0, 0])):
+                path.write_text(json.dumps(bad))
+                with self.assertRaises(ValueError):
+                    efi_xnu.cp4a_extent(path)
+
+    def test_cp4a_fixture_rejects_size_change(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "incoming.initrd"
+            with patch.object(efi_xnu.ramdisk_vm, "december_initrd", return_value=b"short"):
+                with self.assertRaisesRegex(ValueError, "extent changed"):
+                    efi_xnu.external_initrd(path, december_bytes=51215460)
+            self.assertFalse(path.exists())
+
+    def test_cp4a_requires_each_reached_stage(self):
+        for wrong, pid1, count in ((True, True, 2), (False, False, 3), (False, True, 4)):
+            def check(evidence):
+                efi_xnu.require_readbacks(evidence, december=True, wrong_board=wrong, pid1=pid1)
+
+            keys = [stage + "_bytes_checked" for stage in ("sec", "xnu", "bootstrap", "pid1")]
+            expected = dict(size=64, **dict.fromkeys(keys[:count], 64))
+            check(expected)
+            for key in keys:
+                with self.subTest(key=key, count=count), self.assertRaises(RuntimeError):
+                    check({**expected, key: 63 if key in expected else 64})
+            with self.assertRaises(RuntimeError):
+                check({key: value for key, value in expected.items() if key != keys[count - 1]})
+
     def test_incoming_bounds_use_the_virt_dtb(self):
         tree = struct.pack(">II", 0xd00dfeed, 40) + bytes(32)
         with tempfile.TemporaryDirectory() as folder:

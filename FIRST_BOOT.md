@@ -251,6 +251,20 @@ The report `build/cp4a/envelope/result.json` has SHA-256
 All 343 host tests passed. The 141 Linux tests covering CP4A and the
 handoff are a subset. No device command or partition change was required.
 
+### December external initrd with XNU
+
+**QEMU only.** The [CP4A EFI run](docs/efi-xnu.md#cp4a-external-initrd)
+booted the native and prelinked XNU kernels through a clean Mu firmware
+build. The md0 profile reached EL0 PID 1 and verified the probe read.
+Three wrong-board controls stopped at `arm_vm_init`. All 16 comparisons
+of the synthetic external initrd matched. The phone's address and bytes
+were never supplied to QEMU. The private archive of 30 files under
+`build/private/cp4a/xnu-efi/` includes 12 early XNU logs. The SHA-256
+of its `SHA256SUMS` file is
+`60f896400f9d145ffcf1055f25b15e0e16dce33042f8fc9213c7a814e563212d`.
+All 346 host tests, 12 previous EFI runs and 18 EFI rejection cases passed.
+Custom transport and physical observability remain open.
+
 ### December transport review
 
 Run `python -m tools.cp4a_transport` offline. It checks the eight recovery
