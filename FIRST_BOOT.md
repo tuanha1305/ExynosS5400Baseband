@@ -16,6 +16,7 @@
 | [ARM64 entry](docs/entry.md) | 132 QEMU cases including framebuffer routing and bootloader memory conflicts. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
 | [QEMU entry marker](docs/entry.md#single-input-tree-and-bootconfig) | At EL1 and EL2 the diagnostic passed a virtual tree to the original Google kernel at two placements. Test PID 1 verified the marker, synthetic command line and bootconfig. The [large ramdisk tests](docs/entry.md#ramdisk-size-and-fragment-checks) used four synthetic LZ4 archives with factory-matched compressed lengths. | The VM owns the image and kernel placements. The live DTB size, vendor fragment selection, Android ramdisk handoff, marker visibility and custom entry remain unverified on Pixel. |
 | [QEMU Linux ramoops](docs/ramoops.md) | The original Google kernel recovered console and pmsg markers across a virtual reset in three independent trials. | The virtual machine used a synthetic DTB and test initramfs. Pixel RAM retention and an authorized way to recover early firmware logs remain unverified. |
+| [Combined handoff](docs/entry.md#contiguous-diagnostic-and-kernel) | One contiguous diagnostic and GKI block reached PID 1 with a virt tree. A separate stopped build accepted only augmented synthetic Stallion layouts. | All four unchanged factory trees failed review. The stopped build cannot enter the GKI. The offline v4 wrapper has QEMU magic and lacks authentication metadata. |
 
 The physical modem, PCIe link, DMA, radio and storage are outside the entry diagnostic. The EFI and Android samples are separate. The Android v4 file contains a DTB reader only. It cannot launch EFI or XNU.
 
@@ -103,6 +104,10 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/first-entry/vm-screen/entry-el2.png` | `c05da39ef4904270e54de6b772a59445291a15d5a850f8d64f1bdd069113a744` |
 
 ## Test record
+
+The combined VM block passed at two placements and both exception levels. All 68 marker cases matched their log digests. The separate Stallion review ran 42 cases, with ten synthetic stops at the handoff boundary and 32 rejections. The pinned kernel never executed with a Stallion tree. The 190 Python tests, 132 ARM64 diagnostic runs, 22 screen cases and four virtual ramoops cases passed.
+
+The local `build/first-entry/vm-handoff/OFFLINE-ONLY-review.v4` roundtrip produced 20,520,960 bytes with SHA-256 `c7d996696327e64b1456ad1e277360a7569956af6ef01a98db72b797d245309f`. The digest identifies this VM run only. A new fixture token changes it. The image is unsuitable for any physical transport test. The separate regular diagnostic and original stock control remain unchanged.
 
 The latest 62 entry marker runs yielded 14 matching markers, two direct controls, six expected PID 1 errors and 40 stops. The six additional cases exercised the 50,164,992-byte synthetic ramdisk, a wrong fragment and a reservation on the last page. All log digests matched. The pinned Android 17 ZIP passed the offline fragment check. All 185 Python tests, 132 ARM64 entry cases, 22 display cases and four virtual ramoops cases passed. The ordinary entry image and offline v4 digest are unchanged.
 

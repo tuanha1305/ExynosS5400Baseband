@@ -25,13 +25,16 @@ UEFI = ROOT / "boot/uefi"
 OUT = ROOT / "build/first-entry"
 
 
-def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None, vm_lz4=False):
+def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None, vm_lz4=False,
+          vm_review=False, vm_contiguous=False):
     signal = signal_token is not None
     if signal and (screen or not re.fullmatch("[0-9a-f]{12}", signal_token)):
         raise ValueError("expected a single VM fixture and a 12-digit hex token")
     limit = (64 if vm_lz4 else 1) << 20
     if vm_lz4 and vm_initrd_bytes is None:
         raise ValueError("missing VM fragment size")
+    if (vm_review or vm_contiguous) and not vm_lz4:
+        raise ValueError("combined image requires a diskless LZ4 VM fixture")
     if vm_initrd_bytes is not None and (not signal or type(vm_initrd_bytes) is not int or
                                         not 0 < vm_initrd_bytes <= limit):
         raise ValueError("invalid VM handoff size or mode")
@@ -49,7 +52,7 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
     flags = ["-std=c11", "-ffreestanding", "-fpie", "-fvisibility=hidden", "-fshort-wchar",
              "-ffunction-sections", "-fdata-sections", "-fno-stack-protector", "-mstrict-align",
              "-mgeneral-regs-only", "-Os", "-I", inc, "-I", inc / "AArch64", "-I", fdt,
-             "-I", dtc, "-I", out, "-I", UEFI, "-I", UEFI / "StallionPkg", "-include", "Uefi.h",
+             "-I", dtc, "-I", out, "-I", SRC, "-I", UEFI, "-I", UEFI / "StallionPkg", "-include", "Uefi.h",
              "-DMDEPKG_NDEBUG"]
     objects = ["start.o"]
     if screen:
@@ -60,6 +63,10 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
         target.append(f"-DVM_INITRD_BYTES={vm_initrd_bytes}")
     if vm_lz4:
         target.append("-DVM_LZ4")
+    if vm_review or vm_contiguous:
+        target.append("-DSTALLION_VM_CONTIGUOUS")
+    if vm_review:
+        target.append("-DSTALLION_VM_REVIEW")
     subprocess.run([*target, "-c", SRC / "Entry.S", "-o", objects[0]], cwd=out, check=True)
     sources = [SRC / "Entry.c", UEFI / "boot_fdt.c", UEFI / "StallionPkg/Review.c",
                fdt / "LibFdtWrapper.c", dtc / "fdt.c", dtc / "fdt_check.c", dtc / "fdt_ro.c"]
@@ -67,7 +74,7 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
         sources.append(ROOT / "tests/entry_screen.c")
         objects.append("--wrap=inspect_tree")
     if signal:
-        sources.extend([ROOT / "tests/entry_signal.c", dtc / "fdt_rw.c"])
+        sources.extend([ROOT / "tests/entry_signal.c", SRC / "Handoff.c", dtc / "fdt_rw.c"])
     for source in sources:
         warnings = [] if core in source.parents else ["-Wall", "-Wextra", "-Werror"]
         obj = source.stem + ".o"

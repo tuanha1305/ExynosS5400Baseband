@@ -140,6 +140,31 @@ The standard VM runner includes all four lengths in the listed order to exercise
 
 At each exception level a wrong file in the second archive must produce a fragment error. A reservation intersecting the last page must stop before the kernel. These tests cover compressed offsets, decompression and handoff. Actual vendor selection, runtime bootconfig, decompressed sizes and Android startup remain unknown. No vendor code runs in these fixtures.
 
+### Contiguous diagnostic and kernel
+
+The combined VM cases load one 38,404,096-byte block. The block contains a QEMU-tagged diagnostic, zero padding to 2 MiB, the pinned GKI and its zero-filled tail. The assembly checks DTB overlap against this entire block before switching stacks. The [shared checks](../boot/entry/Handoff.c) verify the kernel header and the synthetic bootconfig size and additive checksum before inserting a marker into a private DTB copy. Integrity checks on a trailer cannot authenticate a boot chain.
+
+Two paths exercise the block.
+
+* With the virt tree, `entry_signal.py` reaches Linux PID 1 at both placements and exception levels. A reservation in the alignment gap must stop before Linux.
+* With the Stallion trees, [entry_handoff.py](../tools/entry_handoff.py) compiles a separate diagnostic that ends in a wait loop at `review_stop`. It contains no branch to the GKI. The debugger checks x0 through x4, interrupt masks, stack, findings, guard pages, original inputs, GKI and padding. The input trees are loaded as data. The harness never starts Linux with simulated Pixel resources.
+
+After preparing the stock trees and GKI, run the following in the Linux build environment.
+
+```sh
+python3 tools/entry_handoff.py --edk2 .work/mu-core
+```
+
+The four unchanged trees return `0xe0` at both levels. Only copies with modeled banks, exclusions, display metadata and initrd bounds reach `review_stop`. The extra tests cover wrong board, stale marker, absent or short ramdisk, invalid checksums and lengths, and conflicts at the source DTB, gap, kernel tail and last ramdisk page. A DTB inside the alignment gap must leave the stack untouched. This test says nothing about whether a phone bootloader can safely place the block in the first place.
+
+For the optional v4 roundtrip, keep `handoff.json` and `review-probe.bin` together in `build/first-entry/vm-handoff/`. On the host with Python LZ4, the same four trees, stock control and GKI, run
+
+```sh
+python tools/handoff_image.py
+```
+
+This checks the complete case set and reconstructs the exact stopped fixture from its digest. It compares the compressed v4 size to the pinned stock partition and checks the header, 4 KiB padding, LZ4 decode and readback. The separate synthetic ramdisk is a VM input. No vendor partitions or signature metadata are packaged. The diagnostic retains the `QEMU` tag. A fresh test token changes the digest on rebuild. Keep the entire folder private and never send the resulting file to a device.
+
 ### Read-only visibility check
 
 On a separately authorized USB connection to an already configured, unlocked Android session, `python tools/entry_signal.py --usb-check` checks whether the root listing exposes known entries. It reports only booleans. An existing VM prefix remains inconclusive. No command creates a marker on the device. The phone has no verified GKI handoff layout or confirmed path for carrying a diagnostic across Android boot. A physical attempt would require independent verification of those conditions and separate owner approval.

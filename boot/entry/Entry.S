@@ -1,4 +1,5 @@
 // AArch64 Linux Image contract. Statically linked, relocatable, no fixed PA.
+#include "Handoff.h"
 .section .text.entry, "ax"
 .global _start
 _start:
@@ -42,12 +43,22 @@ check:
     tst x5, #0x1fffff
     b.ne parked
     adr x6, image_end
+#ifdef STALLION_VM_CONTIGUOUS
+    // The contiguous review fixture includes the gap and the entire
+    // kernel memory extent. Reject a colliding input before using SP.
+    mov x8, #(GKI_OFFSET + GKI_SPAN)
+    adds x8, x5, x8
+    b.cs parked
+#define IMAGE_LIMIT x8
+#else
+#define IMAGE_LIMIT x6
+#endif
     // x0 is a bootloader-supplied, accessible FDT according to the ABI.
     adds x7, x0, #40
     b.cs parked
     cmp x7, x5
     b.ls header
-    cmp x0, x6
+    cmp x0, IMAGE_LIMIT
     b.lo parked
 header:
     ldr w4, [x0]
@@ -65,12 +76,12 @@ header:
     b.cs parked
     cmp x7, x5
     b.ls inspect
-    cmp x0, x6
+    cmp x0, IMAGE_LIMIT
     b.lo parked
 inspect:
     mov sp, x6
     mov x2, x5
-    mov x3, x6
+    mov x3, IMAGE_LIMIT
     bl inspect_tree
     mov w21, w0
     mov x22, x1
@@ -84,9 +95,9 @@ inspect:
     mov x3, x23
     mov x4, x19
 #ifdef VM_INITRD_BYTES
-    // QEMU loads the pinned kernel separately, one 2 MiB slot after us.
+    // The pinned kernel starts one 2 MiB slot after the diagnostic.
     adr x24, _start
-    add x24, x24, #0x200, lsl #12
+    add x24, x24, #(GKI_OFFSET >> 12), lsl #12
 #else
     mov x24, #0x40200000
 #endif
@@ -99,7 +110,15 @@ inspect:
     mov x4, x24
     dsb sy
     isb
+#ifdef STALLION_VM_REVIEW
+    // Never execute a Pixel kernel with simulated Stallion resources.
+.global review_stop
+review_stop:
+    wfe
+    b review_stop
+#else
     br x4
+#endif
 #endif
 .global parked
 parked:

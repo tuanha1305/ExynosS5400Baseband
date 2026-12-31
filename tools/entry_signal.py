@@ -26,14 +26,30 @@ OUT = first_entry.OUT / "vm-signal"
 PLACEHOLDER = "uvm-000000000000-0-00-00-000000"
 # All placements below are exclusively QEMU virt addresses.
 RAM, GKI, PROBE, MP, VIRT, INITRD = 0x40000000, 0x40200000, 0x44000000, 0x48000000, 0x4a000000, 0x4c000000
-LARGE = ("fragments", "wrong-fragment", "reserved-last")
+COMBINED = ("combined", "combined-moved", "reserved-gap")
+LARGE = (*COMBINED, "fragments", "wrong-fragment", "reserved-last")
 PID_ERRORS = {"wrong-cmdline": "cmdline", "wrong-bootconfig": "bootconfig", "wrong-fragment": "fragment"}
 PARK_COPY = ("existing-node", "wrong-virt", "short-initrd", "aliased-initrd",
              "reserved-output", "reserved-gki", "reserved-initrd", "too-large", "reserved-stack",
              "reserved-tail", "reserved-source", "tree-tail", "initrd-tail", "no-gki",
-             "outside-initrd", "empty-initrd", "reserved-last")
-COPY_CASES = ("fragments", "copy", "moved", "adjacent", "at-limit", *PID_ERRORS, *PARK_COPY)
+             "outside-initrd", "empty-initrd", "reserved-last", "reserved-gap")
+COPY_CASES = ("combined", "combined-moved", "fragments", "copy", "moved", "adjacent",
+              "at-limit", *PID_ERRORS, *PARK_COPY)
 CAPACITY, GUARD = 896 << 10, b"\xa5" * 4096
+OFFSET = 2 << 20
+
+
+def bundle(probe, kernel):
+    if (not 16384 < len(probe) <= 1 << 20 or probe[56:60] != b"QEMU" or
+            struct.unpack_from("<Q", probe, 16)[0] != len(probe) or
+            probe[-16384:] != bytes(16384)):
+        raise ValueError("expected a QEMU-only diagnostic")
+    if hashlib.sha256(kernel).hexdigest() != ramoops_vm.GKI:
+        raise ValueError("expected unmodified GKI")
+    span = first_entry.boot_layout.arm64(kernel)["memory_bytes"]
+    if span != 0x22a0000 or span - len(kernel) < 4096:
+        raise ValueError("unexpected kernel extent")
+    return probe.ljust(OFFSET, b"\0") + kernel.ljust(span, b"\0")
 
 
 class Placement(NamedTuple):
@@ -48,11 +64,11 @@ class Placement(NamedTuple):
 def placement(case, parked, offset, span):
     if case not in COPY_CASES:
         return Placement(PROBE, GKI, MP, INITRD, PROBE + parked, VIRT)
-    # Linux is a separate QEMU loader input. The guest derives its target
-    # from its own PC, never from a destination supplied in a DT property.
-    moved = case in ("moved", "reserved-output", "reserved-stack", "reserved-source", "reserved-tail")
+    # The guest derives its target from its own PC.
+    moved = case in ("moved", "combined-moved", "reserved-output", "reserved-stack",
+                     "reserved-source", "reserved-tail")
     base, tree, initrd = (0x46000000, 0x50000000, 0x53000000) if moved else (PROBE, MP, INITRD)
-    gki = base + (2 << 20)
+    gki = base + OFFSET
     if case == "tree-tail":
         tree = gki + span - (512 << 10)
     if case in ("adjacent", "initrd-tail"):
@@ -123,7 +139,7 @@ def check_workspace(raw, offset):
         raise ValueError("invalid embedded DTB workspace")
 
 
-def prepare(folder, core, token, case, span):
+def prepare(folder, core, token, case, span, *, review=False):
     copy = case in COPY_CASES
     large = case in LARGE
     subprocess.run(["clang", "--target=aarch64-linux-gnu", "-fuse-ld=lld", "-static", "-nostdlib",
@@ -141,7 +157,7 @@ def prepare(folder, core, token, case, span):
         raise ValueError("unexpected initramfs")
     (folder / "initrd").write_bytes(initrd)
     first_entry.build(core, folder, signal_token=token, vm_initrd_bytes=len(initrd) if copy else None,
-                      vm_lz4=large)
+                      vm_lz4=large, vm_review=review, vm_contiguous=case in COMBINED)
     symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
     parked, = [int(s.split()[0], 16) for s in symbols if s.endswith(" T parked")]
     offset = 0
@@ -203,6 +219,7 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
         # Reserve the former external buffer in the relocated positive case.
         stack = base + (folder / "vm-signal.bin").stat().st_size - 16384
         addr = {"reserved-gki": gki, "reserved-output": output, "moved": VIRT,
+                "reserved-gap": base + (1 << 20),
                 "reserved-last": (end - 1) & ~4095,
                 "reserved-stack": stack, "reserved-tail": gki + span - 4096,
                 "reserved-source": tree_addr, "reserved-initrd": initrd_addr}[case]
@@ -246,9 +263,15 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
     cmd = [*vm, "-machine", machine + ",memory-backend=guest",
            "-object", "memory-backend-file,id=guest,mem-path=ram,size=512M,share=on",
            "-serial", "file:" + serial.name, "-S", "-gdb", "stdio"]
-    for file, addr in ((kernel, gki), ("vm-signal.bin", base), ("mp.dtb", tree_addr),
+    payload = "vm-signal.bin"
+    if case in COMBINED:
+        combined = bundle((folder / payload).read_bytes(), kernel.read_bytes())
+        payload = "combined.bin"
+        (folder / payload).write_bytes(combined)
+    for file, addr in ((kernel, gki), (payload, base), ("mp.dtb", tree_addr),
                        ("virt.dtb", VIRT), ("initrd", initrd_addr)):
-        if (direct and addr == base) or (copy and addr == VIRT) or (case == "no-gki" and addr == gki):
+        if ((direct and addr == base) or (copy and addr == VIRT) or
+                ((case == "no-gki" or case in COMBINED) and addr == gki)):
             continue
         cpu = ",cpu-num=0" if addr == (gki if direct else base) else ""
         cmd.extend(["-device", f"loader,file={file},addr={addr:#x},force-raw=on{cpu}"])
@@ -279,6 +302,13 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
                         raise ValueError("expected an absent kernel")
                 elif hashlib.sha256(ram.read(kernel.stat().st_size)).hexdigest() != ramoops_vm.GKI:
                     raise ValueError("GKI bytes changed before handoff")
+                if case in COMBINED:
+                    if any(ram.read(span - kernel.stat().st_size)):
+                        raise ValueError("nonzero GKI tail")
+                    length = (folder / "vm-signal.bin").stat().st_size
+                    ram.seek(base + length - RAM)
+                    if any(ram.read(OFFSET - length)):
+                        raise ValueError("combined image gap changed")
                 ram.seek(tree_addr - RAM)
                 if ram.read(len(source)) != source:
                     raise ValueError("input tree changed")
