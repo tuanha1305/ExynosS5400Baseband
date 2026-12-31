@@ -9,8 +9,25 @@
 enum { WIDTH = 1080, HEIGHT = 2424, VRAM = 0x82000000, EXTENT = 0xb00000 };
 #ifdef STALLION_VM_PACKED
 enum { PITCH = WIDTH * 4 };
-// The VM monitor consumes this word after the CPU parks. No controller access.
-__attribute__((section(".vm_workspace"))) volatile UINT32 vm_present;
+// Private VM mailbox. No physical controller, IRQ or guest device access.
+struct request { UINT32 bytes, armed, completion, result, polls; };
+__attribute__((section(".vm_workspace"))) volatile struct request vm_present;
+
+__attribute__((noinline)) void vm_wait_update(void)
+{
+    // A debugger can stop here between request and wait. The fixed poll
+    // budget tests forward progress and does not express hardware timing.
+    UINT32 completion = 0;
+    for (UINT32 poll = 1; poll <= 64; ++poll) {
+        vm_present.polls = poll;
+        completion = vm_present.completion;
+        if (completion) break;
+    }
+    vm_present.armed = 0;
+    __asm__ volatile("dsb sy" ::: "memory");
+    vm_present.result = completion == 1 ? 1 : 2;
+}
+
 static void present(void)
 {
     // QEMU Cortex-A72 fixture with 64-byte lines.
@@ -18,7 +35,14 @@ static void present(void)
     for (UINTN addr = VRAM; addr < VRAM + HEIGHT * PITCH; addr += 64)
         __asm__ volatile("dc cvac, %0" :: "r"(addr) : "memory");
     __asm__ volatile("dsb sy" ::: "memory");
-    vm_present = HEIGHT * PITCH;
+    if (vm_present.completion) {
+        vm_present.result = 3;  // No fresh request can own this completion.
+        return;
+    }
+    vm_present.bytes = HEIGHT * PITCH;
+    vm_present.armed = 1;
+    __asm__ volatile("dsb sy" ::: "memory");
+    vm_wait_update();
 }
 #else
 enum { PITCH = 4352 };

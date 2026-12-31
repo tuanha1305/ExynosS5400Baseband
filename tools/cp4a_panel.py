@@ -104,7 +104,7 @@ def resource_rows(text):
 def observe(library, wireless=None, *, handover=False, surface_factory=None):
     expected = factory(library)
     if surface_factory is not None:
-        from . import cp4a_mapping, cp4a_surface
+        from . import cp4a_mapping, cp4a_surface, cp4a_trigger
         abl = cp4a_surface.factory_abl(surface_factory, library)
         handover = True
 
@@ -123,6 +123,7 @@ def observe(library, wireless=None, *, handover=False, surface_factory=None):
         return p.stdout.decode("ascii").strip()
 
     raw = console.read_console(target)
+    route = pipeline(raw, expected[0][2])
     # Binary FDT remains in memory. Never emit its boot configuration or seeds.
     limit = handoff_tree.MAX_DTB
     encoded = privileged(f"head -c {limit + 1} /sys/firmware/fdt | base64", 2*limit)
@@ -142,6 +143,7 @@ def observe(library, wireless=None, *, handover=False, surface_factory=None):
         from . import cp4a_handover
         evidence["handover"] = cp4a_handover.audit(library, tree, read, privileged)
     if surface_factory is not None:
+        evidence["trigger_log"] = cp4a_trigger.log_check(raw)
         rows = resource_rows(privileged("cat /proc/iomem", 128 << 10))
         evidence["surface"] = cp4a_surface.graphics(abl, rows, tree, len(data))
         evidence["android_kvm"] = cp4a_mapping.android_kvm(privileged)
@@ -152,7 +154,7 @@ def observe(library, wireless=None, *, handover=False, surface_factory=None):
             or slot != console.identity(read) or target != select()):
         raise ValueError("changed Android observation")
     return dict(factory_mp_trees=4, same_runtime_dpps=True, source_count=len(expected),
-                android_dpp0_bound=True, panel=panel, abl=pipeline(raw, expected[0][2]),
+                android_dpp0_bound=True, panel=panel, abl=route,
                 physical_boot_ready=False, **evidence)
 
 

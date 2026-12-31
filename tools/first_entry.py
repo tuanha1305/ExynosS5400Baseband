@@ -181,6 +181,8 @@ def exercise(image, parked, dt, base, el2, expected, *, pointer=None, extra=0, l
                     raise RuntimeError("could not set test registers")
             if ask(f"Z1,{base + parked:x},4") != "OK":
                 raise RuntimeError("failed to initialize entry diagnostic")
+            if monitor is not None and hasattr(monitor, "service"):
+                monitor.service(ask)
             reason = ask("c")
             result = struct.unpack_from("<33QI", bytes.fromhex(ask("g")))
             if (not reason.startswith(("T05", "S05")) or result[32] != base + parked or

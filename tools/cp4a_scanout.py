@@ -103,35 +103,77 @@ class Scanout:
             raise ValueError("unexpected displayed pixels")
 
 
+PRESENT = {
+    # Outcome, completion supplied, expected result and number of polls.
+    "synthetic": ("displayed", 1, 1, 1),
+    "dropped-present": ("rendered-only", 0, 2, 64),
+    "lost-completion": ("visible-unconfirmed", 0, 2, 64),
+    "bad-completion": ("invalid-completion", 2, 2, 1),
+    "stale-completion": ("stale-rejected", 1, 3, 0),
+}
+MAILBOX = struct.Struct("<5I")
+
+
 class LatchedScanout(Scanout):
     """Model a separate present request. QEMU does not emulate Pixel DECON."""
-    def __init__(self, folder, expected, memory, offset, drop):
+    def __init__(self, folder, expected, memory, mailbox, wait, case):
         super().__init__(folder, expected, pitch=screen.WIDTH * 4)
-        self.memory, self.offset, self.drop = memory, offset, drop
+        self.memory, self.mailbox, self.wait, self.case = memory, mailbox, wait, case
+        if (case in PRESENT) != bool(expected):
+            raise ValueError("inconsistent present fixture")
 
-    def request_size(self):
+    def request(self):
         with self.memory.open("rb") as stream:
-            stream.seek(self.offset)
-            size, = struct.unpack("<I", stream.read(4))
-            return size
+            stream.seek(self.mailbox - screen.RAM_BASE)
+            return MAILBOX.unpack(stream.read(MAILBOX.size))
 
     def check_blank(self):
         if self.pixels() != bytes(screen.WIDTH * screen.HEIGHT * 3):
             raise ValueError("unexpected scanout before present")
 
     def before(self):
-        if self.request_size():
+        if any(self.request()):
             raise ValueError("stale VM present request")
         self.configure(BLANK)
         self.check_blank()
 
-    def after(self):
-        self.check_blank()
-        if self.request_size() != (self.pitch * screen.HEIGHT if self.expected else 0):
+    def service(self, ask):
+        if not self.expected:
+            return
+
+        def reply(code):
+            if ask(f"M{self.mailbox+8:x},4:" + struct.pack("<I", code).hex()) != "OK":
+                raise RuntimeError("failed to signal virtual completion")
+
+        _, code, _, _ = PRESENT[self.case]
+        if self.case == "stale-completion":
+            reply(code)
+            return
+        if (ask(f"Z1,{self.wait:x},4") != "OK" or not ask("c").startswith(("T05", "S05")) or
+                struct.unpack_from("<Q", bytes.fromhex(ask("g")), 32*8)[0] != self.wait or
+                ask(f"z1,{self.wait:x},4") != "OK"):
+            raise RuntimeError("guest did not reach the update wait")
+        if self.request() != (self.pitch * screen.HEIGHT, 1, 0, 0, 0):
             raise ValueError("unexpected VM present request")
-        if self.expected and not self.drop:
+        self.check_blank()
+        if self.case in ("synthetic", "lost-completion"):
             self.configure()
             super().after()
+        if code:
+            reply(code)
+
+    def after(self):
+        state = (0,)*5
+        if self.expected:
+            _, code, result, polls = PRESENT[self.case]
+            extent = self.pitch * screen.HEIGHT if polls else 0
+            state = (extent, 0, code, result, polls)
+        if self.request() != state:
+            raise ValueError("unexpected VM completion or armed state")
+        if self.case in ("synthetic", "lost-completion"):
+            super().after()
+        else:
+            self.check_blank()
 
 
 def cases(path, original, refs, pitch):
@@ -148,7 +190,9 @@ def cases(path, original, refs, pitch):
     owned = path.read_bytes()
     yield "synthetic", 0
     if pitch == screen.WIDTH * 4:
-        yield "dropped-present", 0
+        for case in PRESENT:
+            if case != "synthetic":
+                yield case, 0
     screen.put(path, "x", screen.DECON, "memory-region", "fe0001")
     yield "decon-release", 128
     subprocess.run(["fdtput", "-r", path, fb], check=True)
@@ -205,12 +249,15 @@ def run(core, capture, library, *, packed=False):
         folder = Path(tmp).resolve()
         first_entry.build(core, folder, screen=True, cp4a=True, runtime_abl_end=end, vm_packed=packed)
         image = folder / "vm-screen.bin"
-        symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
+        symbols = subprocess.check_output(["llvm-nm", "-S", folder / "entry.elf"], text=True).splitlines()
         parked, = [int(s.split()[0], 16) for s in symbols if s.endswith(" T parked")]
         base = 0x80200000
         if packed:
-            request, = [int(s.split()[0], 16) for s in symbols if s.endswith(" vm_present")]
-            if request % 4 or not 0 < request <= image.stat().st_size - 16384 - 4:
+            record, = [s.split() for s in symbols if s.endswith((" d vm_present", " D vm_present"))]
+            request = int(record[0], 16)
+            wait, = [int(s.split()[0], 16) for s in symbols if s.endswith((" t vm_wait_update", " T vm_wait_update"))]
+            if (int(record[1], 16) != MAILBOX.size or request % 4 or wait % 4 or not 0 < wait < request or
+                    request + MAILBOX.size > image.stat().st_size - 16384):
                 raise ValueError("invalid VM present word")
         dt, memory = folder / "review.dtb", folder / "ram"
         sentinel = b"\xa5" * (screen.SIZE + 2 * screen.GUARD)
@@ -222,10 +269,9 @@ def run(core, capture, library, *, packed=False):
                     stream.truncate(1152 << 20)
                     stream.seek(position)
                     stream.write(sentinel)
-                drop = case == "dropped-present"
-                valid = case == "synthetic" or drop
+                valid = case in PRESENT
                 expected = el if valid else None
-                monitor = (LatchedScanout(folder, expected, memory, base + request - screen.RAM_BASE, drop)
+                monitor = (LatchedScanout(folder, expected, memory, base + request, base + wait, case)
                            if packed else Scanout(folder, expected))
                 first_entry.exercise(image, parked, dt, base, el == 2, flags,
                                      layout=(1 << 64) - 1 if flags == 1 else 0,
@@ -235,11 +281,11 @@ def run(core, capture, library, *, packed=False):
                     data = stream.read(len(sentinel))
                 if valid:
                     _, png = screen.capture(data, el, pitch=pitch)
-                    if not drop:
+                    if case == "synthetic":
                         (out / f"entry-el{el}.png").write_bytes(png)
                 elif data != sentinel:
                     raise ValueError("rejected input changed memory")
-                results[f"{case}-el{el}"] = "rendered-only" if drop else "displayed" if valid else "unchanged"
+                results[f"{case}-el{el}"] = PRESENT[case][0] if valid else "unchanged"
     report.write_text(json.dumps(dict(passed=True, cases=results, pitch=pitch, scanlines_sha256=screen.EXPECTED,
                                       physical_boot_ready=False, hardware_scanout_verified=False),
                                  indent=2) + "\n")

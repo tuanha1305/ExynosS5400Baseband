@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools import cp4a_panel, cp4a_scanout as scan, cp4a_surface as surface, entry_screen as screen, first_entry
+from tools import cp4a_panel, cp4a_scanout as scan, cp4a_surface as surface, cp4a_trigger as trigger
+from tools import entry_screen as screen, first_entry
 
 
 class SurfaceTest(unittest.TestCase):
@@ -72,23 +73,67 @@ class SurfaceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 screen.capture(raw[:-3] + b"\0" + raw[-2:], 1, pitch=4)
 
+    def test_trigger_profiles_are_not_interchangeable(self):
+        modes = [(0, 1), (0, 1), (2, 0)]
+        result = trigger.command_path(modes, (1, 0), (0, 1))
+        self.assertTrue(result["mask_after_completion"] and result["mask_after_timeout"])
+        self.assertFalse(result["trigger_at_kernel_entry_verified"] or result["panel_power_at_entry_verified"])
+        for profiles in (modes[::-1], modes[:2], modes[:2] + [(2, 1)], modes[:2] + [(1, 0)]):
+            with self.assertRaises(ValueError):
+                trigger.command_path(profiles, (1, 0), (0, 1))
+        for bits in ((0, 0), (1, 1), (1, 0)):
+            with self.assertRaises(ValueError):
+                trigger.command_path(modes, (1, 0), bits)
+            with self.assertRaises(ValueError):
+                trigger.command_path(modes, bits[::-1], (0, 1))
+
+    def test_storage_shutdown_does_not_establish_display_shutdown(self):
+        window = b"[  1.100] [I] [DECON] decon0 registered successfully\n"
+        storage = b"[  2.000] [I] [UFS] shutdown complete\r\n"
+        evidence = trigger.log_check(window + storage)
+        self.assertTrue(evidence["late_storage_shutdown_reported"])
+        self.assertFalse(evidence["display_shutdown_verified"] or evidence["final_frame_observed"])
+        for raw in (window, storage, storage + window, window + storage*2, window + storage[:-1],
+                    window + storage.replace(b"[UFS]", b"[DECON]"),
+                    window + storage + b"decon_show_buffer_update: wait_for_update_timeout\n",
+                    b"decon0 timeout of updating decon registers\n" + window + storage,
+                    window + b"failed to change running status of DECON0\n" + storage,
+                    window + storage + b"INFOdisplay OFF\n"):
+            with self.assertRaises(ValueError):
+                trigger.log_check(raw)
+
     def test_no_present_on_missing_stale_or_dropped_request(self):
         with tempfile.TemporaryDirectory() as tmp, patch.multiple(screen, WIDTH=1, HEIGHT=2):
             path = Path(tmp)
             ram = path / "memory"
-            vm = scan.LatchedScanout(path, 1, ram, 0, False)
+            vm = scan.LatchedScanout(path, 1, ram, screen.RAM_BASE, 4, "dropped-present")
             with patch.object(vm, "pixels", return_value=bytes(6)), patch.object(vm, "configure") as flip:
-                ram.write_bytes(struct.pack("<I", 0))
+                ram.write_bytes(bytes(scan.MAILBOX.size))
                 with self.assertRaisesRegex(ValueError, "unexpected VM"):
                     vm.after()
-                ram.write_bytes(struct.pack("<I", 8))
+                ram.write_bytes(scan.MAILBOX.pack(8, 0, 0, 2, 64))
                 with self.assertRaisesRegex(ValueError, "stale VM"):
                     vm.before()
-                vm.drop = True
                 vm.after()
-                vm.expected = None
-                with self.assertRaisesRegex(ValueError, "unexpected VM"):
-                    vm.after()
+                for state in ((8, 1, 0, 2, 64), (8, 0, 0, 1, 64), (8, 0, 0, 2, 63), (8, 0, 1, 2, 64)):
+                    ram.write_bytes(scan.MAILBOX.pack(*state))
+                    with self.assertRaisesRegex(ValueError, "unexpected VM"):
+                        vm.after()
+                ram.write_bytes(scan.MAILBOX.pack(8, 0, 0, 2, 64))
                 flip.assert_not_called()
             with patch.object(vm, "pixels", return_value=b"x" * 6), self.assertRaises(ValueError):
                 vm.after()
+
+    def test_trigger_service_requires_guest_request(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(screen, WIDTH=1, HEIGHT=2):
+            path = Path(tmp)
+            ram = path / "memory"
+            vm = scan.LatchedScanout(path, 1, ram, screen.RAM_BASE, 4, "synthetic")
+            regs = struct.pack("<33Q", *([0]*32), 4).hex()
+            with patch.object(vm, "configure") as flip:
+                for state in ((8, 0, 0, 0, 0), (4, 1, 0, 0, 0), (8, 1, 1, 0, 0), (8, 1, 0, 0, 1)):
+                    ram.write_bytes(scan.MAILBOX.pack(*state))
+                    answers = iter(("OK", "T05", regs, "OK"))
+                    with self.assertRaisesRegex(ValueError, "unexpected VM"):
+                        vm.service(lambda cmd: next(answers))
+                flip.assert_not_called()

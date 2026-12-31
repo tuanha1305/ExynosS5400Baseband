@@ -52,14 +52,17 @@ The [display comparison](docs/uefi.md#december-cp4a-display-route) checks the pa
 A matching window provides geometry only. A display DMA address cannot establish a writable CPU mapping. Command-mode refresh also needs evidence that the panel receives a new frame after the handoff. Never use its packed end coordinates as an address. Before a hardware attempt, require evidence of writable memory, pitch, format, cache policy and an observable panel refresh, or an independently verified external console. Leave the USB role and serial configuration unchanged.
 
 The [runtime screen replay](docs/uefi.md#cp4a-runtime-screen-replay) passed
-106 QEMU cases across EL1 and EL2. The unmodified capture left the virtual
-display unchanged. Four positive controls displayed a card on synthetic
-surfaces. Two dropped updates left valid pixels in RAM and a blank display.
+112 QEMU cases across EL1 and EL2. The unmodified capture left the virtual
+display unchanged. Four positive controls displayed a card. In the
+[command panel controls](docs/uefi.md#cp4a-command-panel-updates), losing
+the update left a blank screen. Losing only the completion left the card
+visible. Both produced a bounded timeout. Stale and malformed completions
+were rejected at both ELs.
 
 | Report under `build/cp4a/runtime-screen/` | Cases | SHA-256 |
 | --- | ---: | --- |
 | `result.json` | 52 | `e0ba301bf7e65d56caecbb57e0f33a20507fe87414e8a02813b055212c36017e` |
-| `packed/result.json` | 54 | `ca9d6867b733c9451160c3d75ecc06b1227550edd45dcf6fcbce1915708a554f` |
+| `packed/result.json` | 60 | `a7d2826ef4dd69f38c6c8efcbdc00d38f3a1a92e7314b077d653f4236f44a153` |
 
 The display source checks do not authorize a boot or any memory access on a
 phone. Do not substitute a Linux plane capability or an ABL window number for a
@@ -80,6 +83,14 @@ map. Never use that conversion for a framebuffer, GOP, RAM reservation or
 workspace. A fresh build reproduced the normal `entry.Image` digest above.
 No screen fixture is part of that binary. Keep Android running. No recovery
 action is needed for the offline replay or read-only metadata checks.
+
+The ABL command-mode wait masks the trigger again on the inspected paths.
+A single subscriber's final events skip its explicit display-off cases.
+Neither observation proves the last hardware state. The late UFS shutdown
+message cannot establish display shutdown. Before a physical display test,
+require independent evidence of the CPU range and exclusive lifetime, a
+supported update mechanism and a way to detect a missed frame. Never infer
+successful entry from an unchanged splash or infer failure from a blank panel.
 
 ### CP4A diagnostic output
 

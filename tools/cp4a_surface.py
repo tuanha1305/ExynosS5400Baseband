@@ -8,7 +8,7 @@ import struct
 import zipfile
 
 from . import boot_layout, cp4a, cp4a_handover, cp4a_panel, cp4a_recovery, cp4a_runtime
-from . import display_module, firmware, handoff_tree, inventory, uefi
+from . import cp4a_trigger, display_module, firmware, handoff_tree, inventory, uefi
 
 ABL_SHA = "d3746cc6029fb69c84a20d15acf9f8bd4f0886ce62b5e61f90067c8afd6fc894"
 
@@ -49,7 +49,7 @@ def drm_order(table, code):
     return match.decode("ascii")
 
 
-def driver_format(code):
+def driver_review(code):
     from elftools.elf.elffile import ELFFile
 
     name = "vendor_kernel_boot.img"
@@ -64,7 +64,7 @@ def driver_format(code):
     if (symbol["st_info"]["type"] != "STT_OBJECT" or symbol["st_shndx"] != ro or
             start % 8 or start + size > len(data)):
         raise ValueError("unexpected DPU symbol")
-    return drm_order(data[start:start + size], code)
+    return drm_order(data[start:start + size], code), cp4a_trigger.driver_path(elf)
 
 
 def decoder_for(abl):
@@ -177,10 +177,13 @@ def graphics(abl, resources, tree, tree_size):
         raise ValueError("unexpected update path")
     startup = cp4a_mapping.compare(abl, decode, pointer, clear, tree, tree_size, resources,
                                    cp4a_recovery.OUT.parent / "gki.Image")
+    order, trigger = driver_review(0)
+    trigger.update(cp4a_trigger.abl_path(abl, decode))
     return dict(cpu_pitch_bytes=pitch, visible_bytes=length, initialization_bytes=clear, startup=startup,
+                trigger=trigger,
                 preassigned_cpu_surface=True, named_fill_input="0x00RRGGBB",
                 initial_cache_clean=True, flush_cache_clean=True, explicit_update_path=True,
-                primary_pointer_matches_dpp_table=True, linux_32bit_fourcc_for_dma_code=driver_format(0),
+                primary_pointer_matches_dpp_table=True, linux_32bit_fourcc_for_dma_code=order,
                 identity_hypothesis_overlaps_system_ram=conflict(resources, pointer & 0xffffffff, length),
                 cpu_physical_mapping_verified=False, hardware_color_order_verified=False,
                 handoff_ownership_verified=False, refresh_verified=False, physical_boot_ready=False)

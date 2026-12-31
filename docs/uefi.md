@@ -83,7 +83,7 @@ shared RAM comparison checks both guards, row padding and unused storage.
 The captured tree alone must leave the display unchanged. For the positive
 control the host adds a synthetic simple framebuffer and dedicated owner to a
 temporary copy. Only this build enables the extra source checks and renderer.
-The normal offline entry binary remains unchanged. Each EL has one displayed
+The normal offline entry binary remains unchanged. In the default replay each EL has one displayed
 card and 25 unchanged controls including the missing owner, malformed DPP
 references, allocator-managed memory, DECON release, unknown mappings, wrong
 format and an unsupported pitch. The
@@ -146,15 +146,52 @@ python3 -m tools.cp4a_panel --wireless "$ADB_ENDPOINT" --surface-factory "$FACTO
   mapping, exclusive handoff lifetime, memory attributes and an observed
   update mechanism before any physical use.
 
-Run the default replay above and then repeat it with `--packed`. Both use
-virtual XRGB only. The packed fixture cleans 64-byte lines on QEMU Cortex-A72
-and posts a byte count inside its own image. The monitor verifies a blank
-front buffer at the park breakpoint, then switches QEMU ramfb only for a
-valid request. In two additional controls it drops the update and separately
-checks the expected pixels in shared RAM. Each build rejects the other pitch.
-This models the need for a separate update without simulating DECON, DSC,
-DMA translation or panel timing. The exported EL1 and EL2 images match
-their respective padded controls byte for byte.
+### CP4A command panel updates
+
+The [trigger check](../tools/cp4a_trigger.py) runs with the surface
+comparison above. The reviewed ABL preset for the primary command panel
+uses the hardware trigger. The initial window and the later graphics flush
+request a shadow update, enable the trigger and wait for completion. The
+wait paths converge on the same mask operation after success or timeout.
+That sequence can leave an illuminated panel showing an old frame.
+
+The packaged DRM module independently calls the trigger helper with
+opposite arguments at start and after waiting. Compare Google's
+[start path](https://android.googlesource.com/kernel/google-modules/display/samsung/+/b7ce8097a8ec334143f2ec6397c5c72e62557b27/cal_9865/decon_reg.c#1979),
+[trigger and wait functions](https://android.googlesource.com/kernel/google-modules/display/samsung/+/b7ce8097a8ec334143f2ec6397c5c72e62557b27/cal_9865/decon_reg.c#2124)
+and [field definitions](https://android.googlesource.com/kernel/google-modules/display/samsung/+/b7ce8097a8ec334143f2ec6397c5c72e62557b27/cal_9865/regs-decon.h#95).
+The reference code explains the field roles. Its register addresses and
+mode enum values are never imported into the guest. The Android driver's
+[handover selection](https://android.googlesource.com/kernel/google-modules/display/samsung/+/b7ce8097a8ec334143f2ec6397c5c72e62557b27/exynos_drm_decon.c#2730)
+also depends on a reserved memory reference.
+
+In the checked ABL subscriber, events 0 and 1 enter the same display-off
+helper. The final events 3 and 4 before the Linux trampoline select other
+cases. This covers one dispatch table. Other subscribers and indirect calls
+remain possible. The live check requires a late **UFS** shutdown message
+after DECON registration and rejects known display failures. That message
+concerns storage. Absence of an error in the saved log cannot prove panel
+power, successful refresh or trigger state at kernel entry.
+
+Run the screen replay with `--packed` to exercise the VM-only wait protocol
+at both ELs. The fixture cleans its synthetic surface, posts a byte count
+in its own image and arms one request. GDB stops at the wait function.
+The host checks the request and blank front buffer before independently
+controlling the ramfb switch and completion word. At the park breakpoint
+the monitor checks the display, poll count, result and disarmed state.
+
+| Virtual event | QMP display | Guest result |
+| --- | --- | --- |
+| Request and completion | Verified card | Completed |
+| Missing update | Blank | Timed out |
+| Missing completion after update | Verified card | Timed out |
+| Invalid completion | Blank | Rejected |
+| Stale completion before arming | Blank | Rejected without polling |
+
+In all five cases the host verifies the rendered bytes and both guards
+separately. A cap of 64 polls tests bounded execution only. No physical
+timing, DECON, DSC, TE pulses or DMA translations are modeled. Both builds
+reject the other pitch. Their normal EL1 and EL2 PNGs match byte for byte.
 
 ### CP4A framebuffer handover
 
