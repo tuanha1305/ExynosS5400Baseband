@@ -24,12 +24,12 @@ def expected_profile():
             "abl_candidate_bytes": ABL[1] - ABL[0], "live_ownership_verified": False}
 
 
-def components(image):
+def components(image, *, version=boot_layout.BOOTLOADER):
     """Check the observed FBPK v2 layout, not a general-purpose unpacker."""
     if len(image) < 112 or struct.unpack_from("<4sIII", image) != (b"FBPK", 2, 112, 104):
         raise ValueError("unexpected FBPK header")
     if (image[16:32] != b"ripcurrentpro".ljust(16, b"\0") or
-            image[32:100] != boot_layout.BOOTLOADER.encode().ljust(68, b"\0")):
+            image[32:100] != version.encode().ljust(68, b"\0")):
         raise ValueError("unexpected FBPK identity")
     block, count, total = struct.unpack_from("<III", image, 100)
     if (block, count, total) != (512, 17, len(image)) or 112 + count * 104 > total:
@@ -82,8 +82,10 @@ def carveouts(tree):
     return expected_profile()
 
 
-def memory_profile(gcf, library):
-    if len(gcf) != 8192 or hashlib.sha256(gcf).hexdigest() != GCF_SHA:
+def memory_profile(gcf, library, *, expected_sha=None):
+    if expected_sha is None:
+        expected_sha = GCF_SHA
+    if len(gcf) != 8192 or hashlib.sha256(gcf).hexdigest() != expected_sha:
         raise ValueError("unexpected GCF component")
     # The registry starts after this build's wrapper. Resolve its relative
     # offset instead of treating every DTB signature as a candidate table.

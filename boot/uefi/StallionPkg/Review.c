@@ -155,6 +155,15 @@ unsigned review_stallion(const void *dt, size_t available, struct boot_fdt *s)
     if (abl.base != STALLION_ABL_START || abl.size != STALLION_ABL_BYTES ||
         !available_node(dt, fdt_path_offset(dt, STALLION_ABL_NODE)))
         issues |= INCOMPLETE_EXCLUSIONS;
+#ifdef STALLION_SEC_PT_BYTES
+    // Require the CP4A metadata to agree even if no candidate touches it.
+    // These comparisons never authorize reading the underlying secure RAM.
+    if (s->reserved[BOOT_SEC_DRAM].base != STALLION_SEC_DRAM_START ||
+        s->reserved[BOOT_SEC_DRAM].size != STALLION_SEC_DRAM_BYTES ||
+        s->reserved[BOOT_SEC_PT].base != STALLION_SEC_PT_START ||
+        s->reserved[BOOT_SEC_PT].size != STALLION_SEC_PT_BYTES)
+        issues |= INCOMPLETE_EXCLUSIONS;
+#endif
     for (unsigned i = 0; i < BOOT_RESERVED_COUNT; ++i) {
         struct boot_range r = s->reserved[i];
         if (!r.size || !inside(s, r)) issues |= INCOMPLETE_EXCLUSIONS;

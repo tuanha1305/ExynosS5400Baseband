@@ -34,7 +34,7 @@ def put(dt, kind, *args):
     subprocess.run(["fdtput", "-t", kind, dt, *args], check=True)
 
 
-def fixture(dt, *, abl_node=ABL, split_banks=False):
+def fixture(dt, *, abl_node=ABL, split_banks=False, cp4a=False):
     # Model missing banks and exclusions as metadata only. The VM backs just
     # the low slice used for the test image, tree and scratch surface.
     cells = []
@@ -58,7 +58,11 @@ def fixture(dt, *, abl_node=ABL, split_banks=False):
     for i, name in enumerate(("pkvm_guest_firmware", "sec_dram", "sec_pt"), 1):
         node = "/reserved-memory/" + name
         subprocess.run(["fdtput", "-c", dt, node], check=True)
-        put(dt, "x", node, "reg", "9", f"{0x200000 + 0x2000*i:x}", "1000")
+        if cp4a and i >= 2:
+            lo, hi = ram.cp4a_secure()[i - 2]
+            put(dt, "x", node, "reg", "0", f"{lo:x}", f"{hi-lo:x}")
+        else:
+            put(dt, "x", node, "reg", "9", f"{0x200000 + 0x2000*i:x}", "1000")
         put(dt, "x", node, "no-map")
     subprocess.run(["fdtput", "-c", dt, FB], check=True)
     put(dt, "s", FB, "compatible", "simple-framebuffer")
@@ -101,12 +105,14 @@ def capture(data, el):
     return digest, png
 
 
-def run(core):
-    OUT.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=OUT) as temp:
+def run(core, *, root=first_entry.OUT, cp4a_index=None):
+    cp4a = cp4a_index is not None
+    out = root / "vm-screen"
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out) as temp:
         folder = Path(temp)
-        first_entry.build(core, folder, screen=True)
-        image, dt, ram = folder / "vm-screen.bin", folder / "test.dtb", folder / "vm.ram"
+        first_entry.build(core, folder, screen=True, cp4a=cp4a)
+        image, dt, memory = folder / "vm-screen.bin", folder / "test.dtb", folder / "vm.ram"
         try:
             review_image.pack(image.read_bytes())
         except ValueError as exc:
@@ -116,13 +122,14 @@ def run(core):
             raise ValueError("offline packer accepted QEMU-only renderer")
         symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
         parked, = [int(s.split()[0], 16) for s in symbols if s.endswith(" T parked")]
-        stock = first_entry.OUT / "inputs/mp-0.dtb"
-        report = json.loads((first_entry.OUT / "entry.json").read_text())
+        index = cp4a_index if cp4a else 0
+        stock = root / f"inputs/mp-{index}.dtb"
+        report = json.loads((root / "entry.json").read_text())
         source = stock.read_bytes()
-        if review_image.sha(source) != report["stock_inputs"][0]:
+        if review_image.sha(source) != report["stock_inputs"][index]:
             raise ValueError("reference tree changed")
         dt.write_bytes(source)
-        fixture(dt)
+        fixture(dt, cp4a=cp4a, split_banks=cp4a)
         valid = dt.read_bytes()
         cases = [
             ("valid", 0, 0, None),
@@ -137,6 +144,13 @@ def run(core):
             ("image overlaps", 0, 1, ("x", FB, "reg", "0", "80200000", "b00000")),
             ("initrd overlaps", 0, 8, None),
         ]
+        if cp4a:
+            (dram, _), (pt, _) = ram.cp4a_secure()
+            cases.extend([
+                ("short secure PT", 0x40, 0, ("x", "/reserved-memory/sec_pt", "reg", "0", f"{pt:x}", "80000")),
+                ("moved secure PT", 0x40, 0, ("x", "/reserved-memory/sec_pt", "reg", "0", f"{pt+4096:x}", "3800000")),
+                ("short secure DRAM", 0x40, 0, ("x", "/reserved-memory/sec_dram", "reg", "0", f"{dram:x}", "1000")),
+            ])
         sentinel = b"\xa5" * (SIZE + 2 * GUARD)
         results = {}
         for name, flags, layout, change in cases:
@@ -148,13 +162,13 @@ def run(core):
                 put(dt, "x", "/chosen", "linux,initrd-end", "82001000")
             print(name, flush=True)
             for el in (1, 2):
-                with ram.open("wb") as stream:
+                with memory.open("wb") as stream:
                     stream.truncate(1152 << 20)
                     stream.seek(FRAME - RAM_BASE - GUARD)
                     stream.write(sentinel)
                 first_entry.exercise(image, parked, dt, 0x80200000, el == 2, flags,
-                                     layout=layout % (1 << 64), screen_ram=ram)
-                with ram.open("rb") as stream:
+                                     layout=layout % (1 << 64), screen_ram=memory)
+                with memory.open("rb") as stream:
                     stream.seek(FRAME - RAM_BASE - GUARD)
                     data = stream.read(len(sentinel))
                 if name == "valid":
@@ -162,11 +176,12 @@ def run(core):
                 elif data != sentinel:
                     raise ValueError(f"unexpected framebuffer write in {name}")
         for el, (_, png) in results.items():
-            (OUT / f"entry-el{el}.png").write_bytes(png)
+            (out / f"entry-el{el}.png").write_bytes(png)
         summary = dict(qemu_runs=2 * len(cases), unchanged_buffers=2 * (len(cases) - 1),
                        scanlines_sha256={el: result[0] for el, result in results.items()},
                        hardware_scanout_verified=False, physical_boot_ready=False)
-        (OUT / "screen.json").write_text(json.dumps(summary, indent=2) + "\n")
+        (out / "screen.json").write_text(json.dumps(summary, indent=2) + "\n")
+        return summary
 
 
 if __name__ == "__main__":

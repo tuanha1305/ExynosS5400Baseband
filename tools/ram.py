@@ -100,7 +100,14 @@ def fixed_reservations():
     return sorted(fixed)
 
 
-def header():
+def cp4a_secure():
+    # Keep GCF as a separate record. This wider interval is a deny policy
+    # for the December review only. A larger live region must fail review.
+    dram, pt = bootloader.EXCLUSIONS[1:3]
+    return dram, (pt[0], pt[0] + (56 << 20))
+
+
+def header(*, cp4a=False):
     """Generate deny checks for the EFI diagnostic, never a firmware allocation map."""
 
     def array(name, intervals):
@@ -111,8 +118,18 @@ def header():
     node = f"abl@{abl:x}"
     if node not in EXTRA or bootloader.ABL not in bootloader.EXCLUSIONS:
         raise ValueError("inconsistent ABL exclusion profile")
+    exclusions = bootloader.EXCLUSIONS
+    secure = ""
+    if cp4a:
+        dram, pt = cp4a_secure()
+        if not exclusions[2][1] <= pt[1] <= abl:
+            raise ValueError("invalid CP4A page table exclusion")
+        exclusions = (*exclusions[:2], pt, *exclusions[3:])
+        for label, (lo, hi) in (("DRAM", dram), ("PT", pt)):
+            secure += (f"#define STALLION_SEC_{label}_START 0x{lo:x}ULL\n"
+                       f"#define STALLION_SEC_{label}_BYTES 0x{hi-lo:x}ULL\n")
     return (array("dram", RANGES) + array("fixed_reservations", fixed_reservations()) +
-            array("firmware_exclusions", bootloader.EXCLUSIONS) +
+            array("firmware_exclusions", exclusions) + secure +
             f'#define STALLION_ABL_NODE "/reserved-memory/{node}"\n'
             f"#define STALLION_ABL_START 0x{abl:x}ULL\n"
             f"#define STALLION_ABL_BYTES 0x{end-abl:x}ULL\n")

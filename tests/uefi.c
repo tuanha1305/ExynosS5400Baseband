@@ -43,6 +43,16 @@ static EFI_STATUS exercise_ranges(EFI_BOOT_SERVICES *bs, UINTN pages)
         plausible_display_range(MAX_UINT64 - 3, 4))
         return EFI_DEVICE_ERROR;
 
+#ifdef STALLION_SEC_PT_BYTES
+    // Exercise the widened exclusion without mapping any of these addresses.
+    if (STALLION_SEC_PT_BYTES != 56ULL * 1024 * 1024 ||
+        !plausible_display_range(0xdffff000, EFI_PAGE_SIZE) ||
+        plausible_display_range(0xdffff000, EFI_PAGE_SIZE + 1) ||
+        plausible_display_range(0xe0080000, EFI_PAGE_SIZE) ||
+        plausible_display_range(0xe37fffff, 1) ||
+        !plausible_display_range(0xe3800000, EFI_PAGE_SIZE))
+        return EFI_DEVICE_ERROR;
+#endif
     // UEFI descriptors can have a larger stride than the fields we consume.
     struct entry { EFI_MEMORY_DESCRIPTOR desc; UINT64 pad; };
     static struct entry table[2];

@@ -26,7 +26,7 @@ OUT = ROOT / "build/first-entry"
 
 
 def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None, vm_lz4=False,
-          vm_review=False, vm_contiguous=False):
+          vm_review=False, vm_contiguous=False, cp4a=False):
     signal = signal_token is not None
     if signal and (screen or not re.fullmatch("[0-9a-f]{12}", signal_token)):
         raise ValueError("expected a single VM fixture and a 12-digit hex token")
@@ -44,7 +44,7 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
     if fixture and out.resolve() == OUT.resolve():
         raise ValueError("keep VM fixture outside the packer input directory")
     out.mkdir(parents=True, exist_ok=True)
-    (out / "stallion_ranges.inc").write_text(ram.header(), encoding="ascii")
+    (out / "stallion_ranges.inc").write_text(ram.header(cp4a=cp4a), encoding="ascii")
     inc = core / "MdePkg/Include"
     fdt = core / "MdePkg/Library/BaseFdtLib"
     dtc = fdt / "libfdt/libfdt"
@@ -155,7 +155,7 @@ def exercise(image, parked, dt, base, el2, expected, *, pointer=None, extra=0, l
     print(f"EL{2 if el2 else 1} base={base:#x} x0={result[19]:#x} findings={expected:#x} layout={result[22]:#x}")
 
 
-def placement_cases(image, parked, dt):
+def placement_cases(image, parked, dt, *, cp4a=False):
     # Deliberately synthetic QEMU addresses. Include a remote bank to test
     # the ARM64 window limit without ever mapping or reading that bank.
     end = 0x40200000 + image.stat().st_size
@@ -184,6 +184,16 @@ def placement_cases(image, parked, dt):
         ("fixed", None, None, 1),
         ("scanout", None, None, 2),
     ]
+    if cp4a:
+        _, (start, end_pt) = ram.cp4a_secure()
+        old_end = ram.bootloader.EXCLUSIONS[2][1]
+        cases.extend([
+            ("before-sec-pt", (start - 4096,), (start,), 0),
+            ("cross-sec-pt", (start - 4096,), (start + 1,), 8),
+            ("beyond-gcf", (old_end,), (old_end + 4096,), 8),
+            ("last-sec-pt-byte", (end_pt - 1,), (end_pt,), 8),
+            ("after-sec-pt", (end_pt,), (end_pt + 4096,), 0),
+        ])
     for name, start, stop, expected in cases:
         def prop(key, values):
             if values is None:
@@ -222,7 +232,7 @@ def placement_cases(image, parked, dt):
     return 2 * len(cases)
 
 
-def display_cases(image, parked, dt, source):
+def display_cases(image, parked, dt, source, *, cp4a=False):
     # Synthetic descriptions in a temporary tree. The candidate addresses
     # are outside QEMU's 512 MiB of RAM. Any pixel access would be a bug.
     dt.write_bytes(source)
@@ -260,6 +270,14 @@ def display_cases(image, parked, dt, source):
     put("x", fb, "panel", screen)
     run("direct padded stride", 0x60)
     direct = dt.read_bytes()
+    if cp4a:
+        _, (start, end) = ram.cp4a_secure()
+        for name, base, expected in (("before PT", start - 0xb00000, 0x60),
+                                     ("beyond GCF PT", ram.bootloader.EXCLUSIONS[2][1], 0xe0),
+                                     ("last PT page", end - 4096, 0xe0),
+                                     ("after PT", end, 0x60)):
+            put("x", fb, "reg", "0", f"{base:x}", "b00000")
+            run(name, expected)
     put("x", fb, "reg", "0", "f7d00000", "b00000")
     run("ends at firmware exclusion", 0x60)
     put("x", fb, "reg", "0", "f7d01000", "b00000")
@@ -307,16 +325,20 @@ def display_cases(image, parked, dt, source):
     return completed
 
 
-def test(inputs, library, stock):
-    prefix, ident, sha = inventory.TARGETS["stallion"]
-    base = inventory.checked(inputs / (prefix + "-zumapro-a1-ipop.dtb"), inventory.BASE)
-    table = inventory.checked(inputs / (prefix + "-dtbo.img"), sha)
-    tree = inventory.Tree(library, base, inventory.select_overlay(table, ident))
-    syms = subprocess.check_output(["llvm-nm", OUT / "entry.elf"], text=True).splitlines()
+def test(inputs, library, stock, *, out=OUT, cp4a_index=None):
+    cp4a = cp4a_index is not None
+    if cp4a:
+        tree = inventory.Tree.standalone(library, (stock / f"mp-{cp4a_index}.dtb").read_bytes())
+    else:
+        prefix, ident, sha = inventory.TARGETS["stallion"]
+        base = inventory.checked(inputs / (prefix + "-zumapro-a1-ipop.dtb"), inventory.BASE)
+        table = inventory.checked(inputs / (prefix + "-dtbo.img"), sha)
+        tree = inventory.Tree(library, base, inventory.select_overlay(table, ident))
+    syms = subprocess.check_output(["llvm-nm", out / "entry.elf"], text=True).splitlines()
     parked, = [int(s.split()[0], 16) for s in syms if s.endswith(" T parked")]
-    with tempfile.TemporaryDirectory(dir=OUT) as folder:
+    with tempfile.TemporaryDirectory(dir=out) as folder:
         dt = Path(folder) / "input.dtb"
-        image = OUT / "entry.Image"
+        image = out / "entry.Image"
         dt.write_bytes(bytes(tree.buf))
         for el2 in (False, True):
             exercise(image, parked, None, 0x40200000, el2, 2, linux=True)
@@ -329,8 +351,8 @@ def test(inputs, library, stock):
         exercise(image, parked, dt, 0x40200000, False, 2)
         dt.write_bytes(bytes(64))
         exercise(image, parked, dt, 0x40200000, False, 0x100)
-        placements = placement_cases(image, parked, dt)
-        displays = display_cases(image, parked, dt, bytes(tree.buf))
+        placements = placement_cases(image, parked, dt, cp4a=cp4a)
+        displays = display_cases(image, parked, dt, bytes(tree.buf), cp4a=cp4a)
         # Change one property at a time in a temporary copy. The diagnostic
         # must report BAD_UART without touching the described controller.
         uart = "/uart@10870000"
@@ -359,7 +381,8 @@ def test(inputs, library, stock):
                   display_cases=displays,
                   placement_cases=placements, uart_cases=2 * len(mutations),
                   stock_inputs=hashes)
-    (OUT / "entry.json").write_text(json.dumps(result, indent=2) + "\n")
+    (out / "entry.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
 
 
 if __name__ == "__main__":

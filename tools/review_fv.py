@@ -14,7 +14,7 @@ else:
     import uefi
 
 
-def build(core, out):
+def build(core, out, *, cp4a=False):
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != dxe.BASECORE:
         raise ValueError("unexpected Mu Basecore revision")
     work = out / "review"
@@ -25,7 +25,7 @@ def build(core, out):
         shutil.copy(uefi.SOURCE / "StallionPkg" / name, pkg)
     for name in ("boot_fdt.h", "boot_fdt.c", "ranges.h", "display_ranges.h", "gop.h"):
         shutil.copy(uefi.SOURCE / name, pkg)
-    (pkg / "stallion_ranges.inc").write_text(ram.header(), encoding="ascii")
+    (pkg / "stallion_ranges.inc").write_text(ram.header(cp4a=cp4a), encoding="ascii")
     width, height, _ = uefi.display_profile()
     (pkg / "Display.h").write_text(f"#define STALLION_WIDTH {width}\n#define STALLION_HEIGHT {height}\n")
     env = dict(os.environ, WORKSPACE=str(work), PACKAGES_PATH=str(core),
@@ -46,16 +46,20 @@ build -p StallionPkg/Stallion.dsc -a AARCH64 -t CLANGPDB -b RELEASE -n 4
         print(out / src.name)
 
 
-def check(core, inputs, library, out):
+def check(core, inputs, library, out, *, cp4a=False):
     source = uefi.SOURCE
     dtc = core / "MdePkg/Library/BaseFdtLib/libfdt/libfdt"
     sources = ("fdt", "fdt_check", "fdt_ro", "fdt_rw", "fdt_wip")
     probe = out / "review-test"
-    (out / "stallion_ranges.inc").write_text(ram.header(), encoding="ascii")
+    (out / "stallion_ranges.inc").write_text(ram.header(cp4a=cp4a), encoding="ascii")
     subprocess.run([os.environ.get("CLANG", "clang"), "-std=gnu11", "-I", dtc, "-I", source,
                     "-I", out, "-I", source / "StallionPkg", source / "boot_fdt.c", source / "StallionPkg/Review.c",
                     uefi.ROOT / "tests/stallion_review.c", *(dtc / f"{f}.c" for f in sources),
                     "-o", probe], check=True)
+    if cp4a:
+        for i in range(4):
+            subprocess.run([probe], input=(inputs / f"mp-{i}.dtb").read_bytes(), check=True)
+        return
     prefix, ident, sha = inventory.TARGETS["stallion"]
     base = inventory.checked(inputs / (prefix + "-zumapro-a1-ipop.dtb"), inventory.BASE)
     table = inventory.checked(inputs / (prefix + "-dtbo.img"), sha)

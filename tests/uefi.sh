@@ -2,12 +2,13 @@
 # Run from the repository root. Ubuntu qemu-efi-aarch64 2024.02, QEMU 8.2.
 set -eu
 firmware=${AAVMF:-/usr/share/qemu-efi-aarch64/QEMU_EFI.fd}
+efi_dir=${1:-build/uefi}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/esp/EFI/BOOT"
 
 run_efi() {
-    cp "build/uefi/$1.efi" "$tmp/esp/EFI/BOOT/BOOTAA64.EFI"
+    cp "$efi_dir/$1.efi" "$tmp/esp/EFI/BOOT/BOOTAA64.EFI"
     expected=$2
     shift 2
     result=0
@@ -26,6 +27,6 @@ run_efi fixture 'Stallion fixture PASS' -device ramfb
 run_efi probe 'Stallion GOP 800x600 stride-px=800 format=1' -device ramfb
 grep -aE 'bytes=[1-9][0-9]* UNSUPPORTED' "$tmp/log"
 run_efi probe 'Stallion GOP unavailable or ambiguous'
-if [ -f build/uefi/StallionReview.efi ]; then
+if [ -f "$efi_dir/StallionReview.efi" ]; then
     run_efi StallionReview 'Stallion review: (incompatible DTB|no valid EFI DTB)'
 fi

@@ -1,8 +1,38 @@
 # Pixel 10a first hardware boot review
 
-**Decision — STOP before a custom hardware boot.** The stock Android control is complete. No project-built image has been approved for the phone. The completed VM tests establish the EFI-to-XNU path on QEMU virt. The port still needs independent evidence of custom image entry, an observable diagnostic and a bootloader-provided memory map. Keep the Pixel running normal Android.
+**Decision — STOP before a custom hardware boot.** The earlier stock Android control covered CP3A only. No project-built image has been approved for the phone. The completed VM tests establish the EFI-to-XNU path on QEMU virt. The port still needs independent evidence of custom image entry, an observable diagnostic and a bootloader-provided memory map. Keep the Pixel running normal Android.
 
-## Evidence by environment
+## December CP4A.261205.008.B4 review
+
+**Offline only.** Build `stallion-17.0-16433847` uses a different GKI, vendor fragments and bootloader package from the October control. Keep the CP3A commands, digests and historical tests below separate. Never use the October control image for this build.
+
+The December [review tool](tools/cp4a.py) checks the full Google archive, FBPK version, GCF, board and baseband requirements, split v4 layout, GKI digest and four merged MP trees. The GCF contains a 512 KiB exclusion at the page table base. The CP4A policy conservatively excludes 56 MiB from that base. The generated ARM64 and EFI tables retain all other exclusions. Inconsistent secure DRAM or page table descriptors produce `0x40`. No candidate range is assigned to firmware.
+
+The local `build/cp4a/memory-map.json` records the GCF and runtime exclusions separately and leaves the usable list empty. The supplied initrd bounds apply to one observation only. They are replayed as metadata in a temporary tree. No recorded ramdisk pointer is compiled into the binaries. Keep the map, selected DTB index, logs, firmware, observation summaries and build output private.
+
+| Local artifact under `build/cp4a/` | SHA-256 |
+| --- | --- |
+| `entry.Image` | `d6a3e94425e5f9218534afd627d5d38aa1a25919dfabf2f769304129184325cb` |
+| `OFFLINE-ONLY-cp4a-v4.img` | `e747fc2b67a49e97da9e743804ff70f9a584bfc3fefee81d67a47212c42ba0ef` |
+| `uefi/StallionReview.efi` | `ff02f5b26578e5cd9cb3de419497151e289a8648cab4e397ad9833b7bbc4a8ff` |
+| `uefi/STALLION_REVIEW.Fv` | `357643984486de454c6b79f3243cbfeba60bffa456707f5bab3374789fe131b6` |
+
+The 16 KiB v4 wrapper contains a register-only diagnostic that parks. It lacks a Linux or XNU kernel, ramdisk, AVB footer, GKI signature area and phone-visible marker. The EFI application and FV require an existing UEFI host. They cannot initialize a Pixel on their own. The image and DTB load positions, available stack and heap, pKVM exclusion, working display or UART and supported custom transport remain unresolved. Keep the phone running Android.
+
+### Reproduce the offline checks
+
+Use the pinned [Mu toolchain](docs/uefi.md#build-the-stallion-review-volume) with Python LZ4, device-tree-compiler, libfdt, QEMU and AAVMF. Run from the repository root. The preparation step can run on a separate host with `--libfdt` pointing to its local library. Copy only the ignored `build/cp4a/inputs/` directory and the private observation summary to the local build environment.
+
+```sh
+python3 -m tools.cp4a --archive .work/stallion-cp4a.261205.008.b4-factory-1286adac.zip
+python3 -m tools.cp4a --edk2 .work/mu-core --mu .work/mu-stallion --observation build/private/cp4a/observation.json
+```
+
+The private JSON input comes from an independent ABL observation checked against the same build. It includes `soc_dtb_index`, `dtbo_matched`, `compressed_kernel_length_match`, `copy_lengths_match`, `copy_order`, `padding`, `copy_total`, `remaining`, `secure` and `initrd`. Secure DRAM and secure page tables appear in that order as half-open integer pairs. Use the same encoding for the initrd. The checks establish consistency only. Without an authentic observation stop after input preparation.
+
+All 213 Python tests passed. QEMU checked 150 ARM64 entries, four partial tree replays and 28 guarded framebuffer cases. Both EL1 and EL2 rejected a single byte crossing the secure boundary. All 26 negative screen controls preserved the buffer. Four generic EFI cases passed, including rejection of a missing board tree. The two builds matched byte for byte for the entry diagnostic, EFI application and FV. The legacy CP3A build reproduced the previous three digests and passed its 132 entry and 22 screen cases.
+
+## October CP3A evidence by environment
 
 | Environment | Confirmed | Remaining boundary |
 | --- | --- | --- |

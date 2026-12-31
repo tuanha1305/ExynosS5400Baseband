@@ -79,7 +79,7 @@ def check_device(read, size):
     print(f"Android {report['build']}, physical size, peripheral bindings and RAM topology match")
 
 
-def build(core, size, mu=None):
+def build(core, size, mu=None, *, out=OUT, cp4a=False):
     width, height, depth = size
     inc = core / "MdePkg/Include"
     flags = ["--target=aarch64-pc-windows-msvc", "-std=c11", "-Os", "-ffreestanding",
@@ -99,10 +99,10 @@ def build(core, size, mu=None):
                   "-Wno-unused-function", f"-D_PCD_VALUE_PcdFrameBufferWidth={width}",
                   f"-D_PCD_VALUE_PcdFrameBufferHeight={height}",
                   f"-D_PCD_VALUE_PcdFrameBufferColorDepth={depth}"]
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "stallion_ranges.inc").write_text(ram.header(), encoding="ascii")
-    flags += ["-I", OUT]
-    obj, app = OUT / (name + ".obj"), OUT / (name + ".efi")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "stallion_ranges.inc").write_text(ram.header(cp4a=cp4a), encoding="ascii")
+    flags += ["-I", out]
+    obj, app = out / (name + ".obj"), out / (name + ".efi")
     subprocess.run([os.environ.get("CLANG", "clang"), *flags, "-c", src, "-o", obj], check=True)
     subprocess.run([os.environ.get("LLD", shutil.which("ld.lld") or "ld.lld"), "-flavor", "link", "/nodefaultlib",
                     "/entry:efi_main", "/machine:arm64", "/subsystem:efi_application",
