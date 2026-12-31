@@ -171,6 +171,17 @@ kernel and access to the same boot's trees. A reset can lose that evidence.
 and diagnostics for a hang before Android starts. No phone image was
 created by this test and no recovery action is needed.
 
+### CP4A memory map visibility
+
+The [read-only source check](docs/entry.md#cp4a-memory-sources-on-running-android)
+matched the running kernel configuration to the pinned GKI. It enables
+memblock retention and debugfs. The Android session exposed neither native
+UEFI map fields under `/chosen` nor a readable sysfs firmware map. Neither
+the privileged shell nor init saw a debugfs mount. The two memblock files
+were unavailable. No mount was attempted. Current Linux resource records
+alone cannot establish bootloader ownership. The set of usable firmware
+ranges remains empty.
+
 ### December stock recovery files
 
 Use the [stock file checker](tools/cp4a_recovery.py) before reviewing any change to the installed Android system. It extracts only eight pinned factory images under the ignored `build/private/cp4a/recovery/` directory. It never replaces an existing file. Keep the original ZIP and a separate backup of personal data.

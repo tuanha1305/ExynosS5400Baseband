@@ -101,7 +101,8 @@ def resource_rows(text):
     return rows
 
 
-def observe(library, wireless=None, *, handover=False, surface_factory=None, marker_baseline=False):
+def observe(library, wireless=None, *, handover=False, surface_factory=None, marker_baseline=False,
+            memory_sources=None):
     expected = factory(library)
     if surface_factory is not None:
         from . import cp4a_mapping, cp4a_surface, cp4a_trigger
@@ -139,6 +140,12 @@ def observe(library, wireless=None, *, handover=False, surface_factory=None, mar
         raise ValueError("unexpected Android DPP0")
     panel = modes(privileged("cat " + MODES))
     evidence = {}
+    if memory_sources is not None:
+        from . import cp4a_memory_sources
+        evidence["memory_sources"] = cp4a_memory_sources.observe(memory_sources, tree, privileged,
+                                                                len(data), resource_rows)
+        if privileged("sha256sum /sys/firmware/fdt").split()[0] != hashlib.sha256(data).hexdigest():
+            raise ValueError("changed memory tree")
     if marker_baseline:
         listing = "ls -1p /proc/device-tree/"
         names = privileged(listing, 128 << 10).splitlines()
@@ -171,6 +178,8 @@ if __name__ == "__main__":
     group.add_argument("--usb", action="store_true")
     group.add_argument("--wireless", metavar="IP:PORT")
     parser.add_argument("--libfdt", default="libfdt.so.1")
+    parser.add_argument("--memory-sources", type=Path, metavar="GKI",
+                        help="check existing memory map interfaces against a pinned Google kernel")
     parser.add_argument("--marker-baseline", action="store_true",
                         help="require an unmarked raw FDT and matching root names in proc")
     parser.add_argument("--handover", action="store_true",
@@ -180,6 +189,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         print(json.dumps(observe(args.libfdt, args.wireless, handover=args.handover,
-                                 surface_factory=args.surface_factory, marker_baseline=args.marker_baseline), indent=2))
+                                 surface_factory=args.surface_factory, marker_baseline=args.marker_baseline,
+                                 memory_sources=args.memory_sources), indent=2))
     except (OSError, ValueError, TypeError, ImportError, struct.error, subprocess.SubprocessError):
         parser.exit(1, "Panel metadata unavailable or inconsistent. No scanout inference.\n")

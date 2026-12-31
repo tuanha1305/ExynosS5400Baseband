@@ -357,3 +357,28 @@ directories, rejects names from either marker family, then rechecks the
 listing and raw digest. Keep output local. The baseline establishes only
 that both views are readable and unmarked during this Android session.
 It cannot recover an early hang or prove delivery of a future marker.
+
+### CP4A memory sources on running Android
+
+The [memory evidence check](../tools/cp4a_memory_sources.py) requires the same
+authorized session and panel inputs. Give it the uncompressed, pinned Google
+kernel. The command does not mount debugfs or change the device.
+
+```sh
+python -m tools.cp4a_panel --wireless "$ADB_ENDPOINT" --memory-sources build/private/cp4a/gki.Image
+```
+
+The reader compares the compressed kernel configuration embedded in the
+local Image to a digest of `/proc/config.gz`. This match identifies build
+options only. It looks for the five native [Linux UEFI parameters](https://github.com/torvalds/linux/blob/v6.1/drivers/firmware/efi/fdtparams.c#L44-L51)
+under `/chosen`, checks sysfs map visibility and counts debugfs mounts
+visible to the shell and init. It reports availability without exporting
+the contents of either mount table, boot parameters or addresses.
+
+If both [Linux memblock tables](https://github.com/torvalds/linux/blob/v6.1/mm/memblock.c#L2006-L2041)
+are already readable at the standard debugfs paths, the reader checks row
+order, converts inclusive endpoints and repeats the snapshot with
+`/proc/iomem`. It compares coverage of the stock kernel, initrd, candidate
+FDT window and the simulated relay extension. This branch has synthetic
+test coverage only. Linux may have released or reserved memory since entry.
+Even full coverage provides no authorization to allocate at handoff.
