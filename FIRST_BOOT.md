@@ -69,7 +69,7 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 
 ## Test record
 
-The previous-boot report update passed 135 Python tests. Twelve temporary report fixtures containing existing QEMU serial traces also passed the offline scanner. These synthetic ZIPs exercise parsing only. No real Android bugreport was collected or analyzed in this review.
+The previous-boot report scanner passed 137 Python tests, including long unrelated lines, missing source files, permission errors and failed logcat commands. Twelve temporary report fixtures containing existing QEMU serial traces also passed the offline scanner. These synthetic ZIPs exercise parsing only. Keep actual reports and device-specific results local.
 
 The [ramoops experiment](docs/ramoops.md) passed 129 host tests and three rounds of four QEMU cases, spanning 18 Linux guest starts. Each round used a fresh token. The positive run recovered both channels. New VM, absent backend and missing pmsg controls behaved as expected. This experiment used the Google kernel with a test PID 1. It did not exercise XNU or change the EFI firmware.
 

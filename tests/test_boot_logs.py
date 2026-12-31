@@ -74,6 +74,34 @@ class BootLogTest(unittest.TestCase):
         with patch.object(logs, "LIMIT", 64), self.assertRaises(ValueError):
             logs.scan(io.BytesIO(HEADER))
 
+    def test_long_unrelated_lines_are_drained_at_newlines(self):
+        prefix = HEADER + b"------ OTHER ------\n" + b"padding\n" * 8192
+        oversized = b"x" * (logs.LINE_LIMIT + 1)
+        # A header-like continuation must not be parsed as a second section.
+        raw = prefix + oversized + KMSG + oversized + b"\r\n" + KMSG + LINE
+        report = logs.scan(io.BytesIO(raw))
+        self.assertEqual(report["last_kmsg"], "records")
+        self.assertEqual(report["last_logcat"], "absent")
+        self.assertEqual(logs.scan(io.BytesIO(prefix + oversized))["last_kmsg"], "absent")
+        for beginning in (KMSG, LOGCAT, b"------ ", b"*** Error dumping ", b"Build fingerprint:"):
+            with self.subTest(beginning=beginning), self.assertRaises(ValueError):
+                logs.scan(io.BytesIO(prefix + beginning + oversized))
+        with patch.object(logs, "LIMIT", len(prefix + oversized) + 2), self.assertRaises(ValueError):
+            logs.scan(io.BytesIO(prefix + oversized + b"more\n"))
+
+    def test_collection_failures_stay_distinct_and_private(self):
+        for error, expected in ((b"No such file or directory", "source_missing"),
+                                (b"Permission denied", "access_denied")):
+            raw = (HEADER + LOGCAT + b"*** private command failed: exit code 1\n"
+                   b"------ OTHER ------\n*** Error dumping /proc/last_kmsg (LAST KMSG): " + error + b"\n")
+            result = logs.scan(io.BytesIO(raw))
+            self.assertEqual(result["last_kmsg_error"], expected)
+            self.assertEqual(result["last_logcat_error"], "nonzero_exit")
+            self.assertEqual(result["last_kmsg"], "error")
+            self.assertEqual(result["last_logcat"], "error")
+            self.assertFalse(result["previous_boot_verified"])
+            self.assertNotIn("private", json.dumps(result))
+
     def test_archive_selection_and_no_extraction(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "report.zip"

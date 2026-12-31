@@ -24,7 +24,9 @@ Android's [dumpstate](https://android.googlesource.com/platform/frameworks/nativ
 python tools/boot_logs.py --archive build/bugreport-local.zip
 ```
 
-The [scanner](../tools/boot_logs.py) follows the ZIP's unique `main_entry.txt`, requires a matching Stallion Android 17 user-build fingerprint, and streams the main report without extracting it. The supported main entry is at most 256 MiB with individual lines up to 1 MiB. The output includes only section classifications and negative verification flags. An unfamiliar format can produce `unrecognized` or `absent`. A `records` result means the text resembles kernel or logcat records. It cannot identify the originating kernel or prove a particular boot reached a checkpoint.
+The [scanner](../tools/boot_logs.py) follows the ZIP's unique `main_entry.txt`, requires a matching Stallion Android 17 user-build fingerprint, and streams the main report without extracting it. The main entry is limited to 256 MiB. Identity, header and target section lines remain limited to 1 MiB. The scanner discards longer unrelated lines in bounded chunks and counts their bytes against the total limit.
+
+The output contains section classifications and verification flags only. A `source_missing` error refers to the file dumpstate tried to open. It cannot distinguish missing pstore data from a failed lookup of another candidate. An `access_denied` error identifies a permission failure. A `nonzero_exit` means the previous-logcat command failed. An unfamiliar format can produce `unrecognized` or `absent`. A `records` result means the text resembles kernel or logcat records. It cannot identify the originating kernel or prove a particular boot reached a checkpoint.
 
 ## QEMU experiment
 

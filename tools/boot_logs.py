@@ -13,6 +13,7 @@ else:
 
 TAGS = ("SYSTEM_BOOT", "SYSTEM_LAST_KMSG")
 LIMIT = 256 << 20
+LINE_LIMIT = 1 << 20
 SOURCES = (b"/sys/fs/pstore/console-ramoops", b"/sys/fs/pstore/console-ramoops-0", b"/proc/last_kmsg")
 
 
@@ -66,12 +67,24 @@ def scan(stream):
     prefix = b"Build fingerprint: 'google/stallion/stallion:17/" + boot_layout.BUILD.encode() + b"/"
     total = 0
     while True:
-        line = stream.readline((1 << 20) + 1)
+        line = stream.readline(LINE_LIMIT + 1)
         if not line:
             break
         total += len(line)
-        if total > LIMIT or len(line) > 1 << 20:
-            raise ValueError("oversized report or line")
+        if total > LIMIT:
+            raise ValueError("oversized report")
+        if len(line) > LINE_LIMIT:
+            # Some dumpsys sections have huge single-line values. Drain only
+            # unrelated lines. A continuation can never start a new section.
+            if (active or total - len(line) < 65536 or
+                    line.startswith((b"------ ", b"*** Error dumping ", b"Build fingerprint:"))):
+                raise ValueError("oversized report line")
+            while line and not line.endswith(b"\n"):
+                line = stream.readline(65536)
+                total += len(line)
+                if total > LIMIT:
+                    raise ValueError("oversized report")
+            continue
         line = line.rstrip(b"\r\n")
         if total <= 65536 and line.startswith(b"Build fingerprint: "):
             if fingerprint is not None:
@@ -90,11 +103,17 @@ def scan(stream):
             continue
         if any(line.startswith(b"*** Error dumping " + path + b" (LAST KMSG):") for path in SOURCES):
             result["last_kmsg"] = "error"
+            if b"No such file or directory" in line:
+                result["last_kmsg_error"] = "source_missing"
+            elif b"Permission denied" in line:
+                result["last_kmsg_error"] = "access_denied"
             active = None
         if not active or not line.strip():
             continue
         if line.startswith(b"***") or b"skipped on dry run" in line:
             result[active] = "error"
+            if active == "last_logcat" and re.search(rb"exit code [1-9]\d*\b", line):
+                result["last_logcat_error"] = "nonzero_exit"
             active = None
         elif active == "last_kmsg" and re.match(rb"^(?:<[0-7]>)?\[\s*\d+\.\d+\]", line):
             result[active] = "records"
