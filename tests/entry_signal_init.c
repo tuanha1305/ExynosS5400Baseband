@@ -1,5 +1,8 @@
 // Diskless Linux PID 1. Receives no token or expected result from the host.
 #include "vm_init.h"
+#ifdef RELAY_READER
+#include "relay_access.h"
+#endif
 
 static unsigned char buf[4096] __attribute__((aligned(8)));
 
@@ -85,6 +88,12 @@ void _start(void)
     if (call(172, 0, 0, 0, 0, 0) != 1) park();
     serial = open_file("/dev/ttyAMA0", 1);
     if (mount_fs("sysfs", "/sys") || mount_fs("proc", "/proc")) finish("VM FAIL mount\n");
+#ifdef RELAY_READER
+    check_access();
+    static const char prefix[] = "uxr-";
+#else
+    static const char prefix[] = "uvm-";
+#endif
 #ifdef VM_CHECK_BOOTCONFIG
     if (!has_field("/proc/cmdline", "vmprobe.input=original", 1)) finish("VM FAIL cmdline\n");
     if (!has_field("/proc/bootconfig", "vmprobe.handoff = \"preserved\"", 0))
@@ -108,7 +117,7 @@ void _start(void)
             unsigned length = entry[16] | (entry[17] << 8);
             if (length < 24 || length > n - pos) finish("VM FAIL length\n");
             const unsigned char *name = entry + 19;
-            if (name[0] == 'u' && name[1] == 'v' && name[2] == 'm' && name[3] == '-') {
+            if (name[0] == prefix[0] && name[1] == prefix[1] && name[2] == prefix[2] && name[3] == prefix[3]) {
                 if (found[0] || entry[18] != 4 || length < 51 || name[31])
                     finish("VM FAIL ambiguous\n");
                 for (int i = 0; i < 31; ++i) found[i] = name[i];

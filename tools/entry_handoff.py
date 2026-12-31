@@ -70,10 +70,11 @@ def configure(folder, raw, case, base, total, initrd, *, december=False):
     return path.read_bytes(), initrd
 
 
-def exercise(folder, image, source, initrd, case, el, token, offsets, base):
+def exercise(folder, image, source, initrd, case, el, token, offsets, base, *, relay_capacity=None):
     tree = base + (1 << 20) if case == "tree-in-gap" else TREE
-    expected = case in ("synthetic", "moved")
-    board, layout = CASES[case]
+    expected = case in ("synthetic", "moved", "headless")
+    board, layout = (0x80, 0) if case == "headless" else CASES[case]
+    capacity = relay_capacity or signal.CAPACITY
     output = base + offsets["vm_tree"]
     bp = base + offsets["review_stop" if expected else "parked"]
     (folder / "ramdisk").write_bytes(initrd)
@@ -121,6 +122,8 @@ def exercise(folder, image, source, initrd, case, el, token, offsets, base):
                 raise ValueError("private stack did not unwind")
             if expected and regs[:5] != (output, 0, 0, 0, base + OFFSET):
                 raise ValueError("bad kernel arguments or target")
+            if relay_capacity and expected and regs[23:26] != (6, base + OFFSET, base):
+                raise ValueError("wrong ordering or image base in stopped relay")
             with memory.open("rb") as ram:
                 def read(addr, length):
                     ram.seek(addr - RAM)
@@ -135,11 +138,13 @@ def exercise(folder, image, source, initrd, case, el, token, offsets, base):
                     raise ValueError("GKI or zero-fill changed")
                 guard = signal.GUARD
                 if (read(output - len(guard), len(guard)) != guard or
-                        read(output + signal.CAPACITY, len(guard)) != guard):
+                        read(output + capacity, len(guard)) != guard):
                     raise ValueError("workspace guard changed")
-                data = read(output, signal.CAPACITY)
+                data = read(output, capacity)
                 if expected:
                     name = signal.marker(token, el, board, layout, regs[23])
+                    if relay_capacity:
+                        name = "uxr-" + name[4:]
                     signal.check_copy(folder, source, data[:len(source) + 40], name)
                 elif any(data):
                     raise ValueError("rejected input modified output")

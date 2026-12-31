@@ -37,6 +37,14 @@ The [diskless December tests](docs/entry.md#december-cp4a-handoff) checked both 
 
 Use the read-only `--handoff` comparison to distinguish copy events from final initrd bounds. Neither a staging pointer nor a length match establishes a kernel or DTB load address. The actual bootconfig, memory ownership and a physical early output channel remain unresolved. There is no new image for the phone.
 
+### CP4A privileged visibility
+
+**QEMU only.** The [native Linux loader experiment](docs/entry.md#cp4a-native-linux-loader) reached a UID 0 test init with the pinned Google kernel at EL1 and EL2, both directly and via the ARM64 relay. It read a raw FDT, initrd bounds, a synthetic bootconfig key and an unmasked kernel code range. In all four runs the code resource started 64 KiB after the GKI entry observed separately by the debugger. Do not apply this offset to a phone. None of the 38 Stallion tree cases entered Linux.
+
+The local `build/cp4a/relay/OFFLINE-ONLY-relay.Image` is a raw QEMU input of 38,535,168 bytes. This run produced SHA-256 `aa1a66b2ef4dea745c09a019e73fe3f85a6a8b862151fa3ccf3679c989bc09f0`. A fresh marker changes the digest each build. Keep the image and logs private. There is no Android packaging, signature or hardware authorization for this input.
+
+On the running CP4A phone the ordinary ADB shell could list root DT nodes but was denied the raw FDT, initrd properties, iomem and bootconfig. Privileged visibility under Android policy remains untested. A runtime snapshot could help check reserved regions. The input DTB pointer, original entry state, writable workspace and early failure channel still require independent evidence. Leave the phone on stock Android.
+
 ### Reproduce the offline checks
 
 Use the pinned [Mu toolchain](docs/uefi.md#build-the-stallion-review-volume) with Python LZ4, device-tree-compiler, libfdt, QEMU and AAVMF. Run from the repository root. The preparation step can run on a separate host with `--libfdt` pointing to its local library. Copy only the ignored `build/cp4a/inputs/` directory and the private observation summary to the local build environment.

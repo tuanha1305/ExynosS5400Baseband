@@ -223,3 +223,19 @@ This checks the complete case set and reconstructs the exact stopped fixture fro
 ### Read-only visibility check
 
 On a separately authorized USB connection to an already configured, unlocked Android session, `python tools/entry_signal.py --usb-check` checks whether the root listing exposes known entries. It reports only booleans. An existing VM prefix remains inconclusive. No command creates a marker on the device. The phone has no verified GKI handoff layout or confirmed path for carrying a diagnostic across Android boot. A physical attempt would require independent verification of those conditions and separate owner approval.
+
+### CP4A native Linux loader
+
+Run the following on the Linux build host with the checked December MP inputs and local uncompressed GKI. The command has no USB or partition operations.
+
+```sh
+python3 -m tools.cp4a_relay --edk2 .work/mu-core --kernel build/private/cp4a/gki.Image
+```
+
+The ARM64 header covers the entire relay, alignment gap and GKI memory extent. The local builder verifies the kernel digest before including it unchanged. The relay derives the target from its own PC and uses the incoming x0. It checks the MMU, data cache, alignment, overlap and declared memory restrictions before copying the tree. Only a single-bank virt tree with the exact QEMU compatible string can take the kernel branch. This is a test guard, not authentication. On Stallion even a fully modeled layout stops before the branch. The code relies on a loader that already owns the image extent and supplies readable data at x0. It cannot establish those prerequisites itself.
+
+For each exception level the test compares a direct GKI boot and a relay boot. The debugger observes entry and kernel arguments without supplying x0. Separate QEMU runs use the native Linux loader with no debugger. The diskless init gets no expected token. It verifies a synthetic command line and bootconfig key, checks the raw FDT header and bounds, and reads the initrd endpoints and kernel code resource. Only the relay run may contain the fresh `uxr-` node. Its last three bits encode whether the original tree follows the image, the initrd follows the image and the initrd follows the tree. No absolute pointer goes in the node. The report and VM logs stay in `build/cp4a/relay/`.
+
+The separate stopped tests supply x0 in a virtual machine and compare the full copied tree against host dtc, including the headless case. The four unchanged MP trees park without producing an output. The tests also check guard pages, stale markers, a missing initrd, invalid board identity, conflicting reservations and the GKI tail.
+
+Android enforces [SELinux policy](https://source.android.com/docs/security/features/selinux) for privileged processes. Linux 6.1 [checks capabilities for iomem](https://github.com/torvalds/linux/blob/v6.1/kernel/resource.c#L105-L120) and [conditionally exports the FDT](https://github.com/torvalds/linux/blob/v6.1/drivers/of/fdt.c#L1284-L1308). The diskless tests do not run Android userspace. A readable DTB would give its contents without the original x0 value. If an authorized private capture becomes available, run `python3 -m tools.handoff_tree path/to/private.dtb` offline. Keep the raw tree private because it may contain boot parameters and unique identifiers.

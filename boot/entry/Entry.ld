@@ -14,6 +14,6 @@ SECTIONS {
         image_end = .;
     }
     image_size = ABSOLUTE(image_end);
-    ASSERT(_start == 0 && image_size <= 0x100000, "invalid diagnostic layout")
+    ASSERT(_start == 0 && image_size <= (DEFINED(relay_ready) ? 0x200000 : 0x100000), "invalid diagnostic layout")
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }

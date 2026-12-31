@@ -30,8 +30,13 @@ int bootconfig_valid(const void *initrd, size_t bytes)
 
 int copy_marked_tree(const void *source, void *target, size_t capacity, const char *name)
 {
+#ifdef STALLION_RELAY
+    static const char prefix[] = "uxr-";
+#else
+    static const char prefix[] = "uvm-";
+#endif
     if (!source || !target || !name || capacity < 80 || capacity > 2U << 20 ||
-        strlen(name) != 31 || memcmp(name, "uvm-", 4)) return 0;
+        strlen(name) != 31 || memcmp(name, prefix, 4)) return 0;
     uintptr_t src = (uintptr_t)source, dst = (uintptr_t)target;
     size_t size = fdt_totalsize(source);
     if ((src | dst) & 7 || size > capacity - 40 ||
@@ -42,6 +47,9 @@ int copy_marked_tree(const void *source, void *target, size_t capacity, const ch
         int length;
         const char *old = fdt_get_name(source, child, &length);
         if (!old || (length >= 4 && !memcmp(old, "uvm-", 4))) return 0;
+#ifdef STALLION_RELAY
+        if (length >= 4 && !memcmp(old, prefix, 4)) return 0;
+#endif
     }
     if (child != -FDT_ERR_NOTFOUND || fdt_open_into(source, target, capacity) ||
         fdt_add_subnode(target, 0, name) < 0 || fdt_pack(target)) return 0;

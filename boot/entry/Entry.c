@@ -64,3 +64,43 @@ struct findings inspect_tree(const void *dt, size_t size, uint64_t image, uint64
                       placement(dt, &snapshot, image, end);
     return (struct findings){issues, layout};
 }
+
+#ifdef STALLION_RELAY
+#include "Handoff.h"
+extern char vm_tree[RELAY_CAPACITY] __attribute__((visibility("hidden")));
+struct relay_result { void *tree; uint64_t order; };
+
+// Record relative ordering only. Absolute input pointers stay in registers.
+// The initrd is described by /chosen and is never dereferenced here.
+struct relay_result relay_measure(const void *dt, uint64_t el, uint64_t board,
+                                  uint64_t layout, uint64_t base)
+{
+    const struct relay_result stop = {0};
+    if (board == BAD_BOARD) {
+        static const char virt[] = "linux,dummy-virt";
+        struct boot_fdt s;
+        int n;
+        const char *value = fdt_getprop(dt, 0, "compatible", &n);
+        if (!value || n != sizeof(virt) || memcmp(value, virt, n) ||
+            read_boot_fdt(dt, fdt_totalsize(dt), &s) || s.count != 1 ||
+            placement(dt, &s, base, base + GKI_OFFSET + GKI_SPAN)) return stop;
+    } else if ((board != 0 && board != NO_SCANOUT) || layout) return stop;
+    int chosen = fdt_path_offset(dt, "/chosen"), n;
+    if (chosen < 0) return stop;
+    const fdt32_t *start = fdt_getprop(dt, chosen, "linux,initrd-start", &n);
+    if (!start || (n != 4 && n != 8) || !gki_header_matches((void *)(base + GKI_OFFSET)))
+        return stop;
+    uint64_t disk = address(start, n), tree = (uintptr_t)dt;
+    unsigned order = (tree > base) | ((disk > base) << 1) | ((disk > tree) << 2);
+    static const char hex[] = "0123456789abcdef";
+    char name[] = "uxr-" RELAY_TOKEN "-0-00-00-000000";
+    name[17] = '0' + el / 4;
+    name[19] = hex[board >> 4];
+    name[20] = hex[board & 15];
+    name[22] = hex[(layout >> 4) & 15];
+    name[23] = hex[layout & 15];
+    name[30] = hex[order];
+    if (!copy_marked_tree(dt, vm_tree, sizeof(vm_tree), name)) return stop;
+    return (struct relay_result){vm_tree, order};
+}
+#endif

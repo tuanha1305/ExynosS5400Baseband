@@ -1,8 +1,12 @@
 #pragma once
 // Pinned uncompressed GKI extents. The offset is a QEMU fixture choice.
 #define GKI_OFFSET 0x200000
-#ifdef STALLION_VM_CP4A
-#ifndef STALLION_VM_SIGNAL
+#ifdef STALLION_RELAY
+// QEMU's native Linux loader supplies a padded 1 MiB FDT.
+#define RELAY_CAPACITY 0x110000
+#endif
+#if defined(STALLION_VM_CP4A) || defined(STALLION_RELAY)
+#if !defined(STALLION_VM_SIGNAL) && !defined(STALLION_RELAY)
 #error "CP4A GKI handoff is limited to QEMU fixtures"
 #endif
 #define GKI_SPAN 0x22c0000

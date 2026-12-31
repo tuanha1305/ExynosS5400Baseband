@@ -26,8 +26,11 @@ OUT = ROOT / "build/first-entry"
 
 
 def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None, vm_lz4=False,
-          vm_review=False, vm_contiguous=False, cp4a=False):
+          vm_review=False, vm_contiguous=False, cp4a=False, relay_token=None):
     signal = signal_token is not None
+    relay = relay_token is not None
+    if relay and (not cp4a or screen or signal or not re.fullmatch("[0-9a-f]{12}", relay_token)):
+        raise ValueError("expected a separate CP4A relay and 12-digit hex token")
     if signal and (screen or not re.fullmatch("[0-9a-f]{12}", signal_token)):
         raise ValueError("expected a single VM fixture and a 12-digit hex token")
     limit = (64 if vm_lz4 else 1) << 20
@@ -41,7 +44,7 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
     fixture = screen or signal
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != dxe.BASECORE:
         raise ValueError("expected pinned Mu Basecore")
-    if fixture and out.resolve() == OUT.resolve():
+    if (fixture or relay) and out.resolve() == OUT.resolve():
         raise ValueError("keep VM fixture outside the packer input directory")
     out.mkdir(parents=True, exist_ok=True)
     (out / "stallion_ranges.inc").write_text(ram.header(cp4a=cp4a), encoding="ascii")
@@ -55,6 +58,8 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
              "-I", dtc, "-I", out, "-I", SRC, "-I", UEFI, "-I", UEFI / "StallionPkg", "-include", "Uefi.h",
              "-DMDEPKG_NDEBUG"]
     objects = ["start.o"]
+    if relay:
+        target.extend(["-DSTALLION_RELAY", f'-DRELAY_TOKEN="{relay_token}"'])
     if screen:
         target.append("-DSTALLION_ENTRY_SCREEN")
     if signal:
@@ -76,7 +81,9 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
         sources.append(ROOT / "tests/entry_screen.c")
         objects.append("--wrap=inspect_tree")
     if signal:
-        sources.extend([ROOT / "tests/entry_signal.c", SRC / "Handoff.c", dtc / "fdt_rw.c"])
+        sources.append(ROOT / "tests/entry_signal.c")
+    if signal or relay:
+        sources.extend([SRC / "Handoff.c", dtc / "fdt_rw.c"])
     for source in sources:
         warnings = [] if core in source.parents else ["-Wall", "-Wextra", "-Werror"]
         obj = source.stem + ".o"
@@ -85,6 +92,8 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
     subprocess.run([os.environ.get("LLD", "ld.lld"), "--gc-sections", "-T", SRC / "Entry.ld",
                     *objects, "-o", "entry.elf"], cwd=out, check=True)
     filename = "vm-signal.bin" if signal else ("vm-screen.bin" if screen else "entry.Image")
+    if relay:
+        filename = "relay-prefix.bin"
     subprocess.run([os.environ.get("OBJCOPY", "llvm-objcopy"), "-O", "binary", "entry.elf",
                     filename], cwd=out, check=True)
     raw = (out / filename).read_bytes()
@@ -94,7 +103,7 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
         size, = struct.unpack_from("<Q", raw, 16)
     else:
         size = boot_layout.arm64(raw)["memory_bytes"]
-    if size != len(raw) or raw[-16384:] != bytes(16384):
+    if size != (0x24c0000 if relay else len(raw)) or raw[-16384:] != bytes(16384):
         raise ValueError("invalid ARM64 image or stack")
     print(f"{filename} {len(raw)} bytes SHA-256 {hashlib.sha256(raw).hexdigest()}")
 

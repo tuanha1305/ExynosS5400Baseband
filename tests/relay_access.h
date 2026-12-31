@@ -1,0 +1,56 @@
+// QEMU initramfs only. No Android userspace or Pixel SELinux policy.
+static long read_all(const char *path, unsigned char *data, long cap)
+{
+    long fd = open_file(path, 0);
+    if (fd < 0) return -1;
+    long n = 0;
+    while (n < cap) {
+        long got = call(63, fd, (long)data + n, cap - n, 0, 0);
+        if (got <= 0) {
+            if (got < 0) n = -1;
+            break;
+        }
+        n += got;
+    }
+    call(57, fd, 0, 0, 0, 0);
+    return n == cap ? -1 : n;
+}
+
+static unsigned long big(const unsigned char *data, long length)
+{
+    unsigned long result = 0;
+    if (length != 4 && length != 8) return 0;
+    for (long i = 0; i < length; ++i) result = (result << 8) | data[i];
+    return result;
+}
+
+static void check_access(void)
+{
+    static unsigned char data[(2 << 20) + 1];
+    static const char virt[] = "linux,dummy-virt";
+    if (call(174, 0, 0, 0, 0, 0) != 0 ||
+        read_all("/proc/device-tree/compatible", data, sizeof(data)) != sizeof(virt)) park();
+    for (unsigned i = 0; i < sizeof(virt); ++i) if (data[i] != virt[i]) park();
+    long n = read_all("/sys/firmware/fdt", data, sizeof(data));
+    if (n >= 40 && big(data, 4) == 0xd00dfeed && big(data+4, 4) == (unsigned long)n)
+        send(serial, "ACCESS raw-fdt\n");
+    n = read_all("/proc/device-tree/chosen/linux,initrd-start", data, 9);
+    unsigned long start = big(data, n);
+    if (start && n == read_all("/proc/device-tree/chosen/linux,initrd-end", data, 9) &&
+        big(data, n) > start) send(serial, "ACCESS initrd\n");
+    n = read_all("/proc/iomem", data, sizeof(data));
+    static const char tag[] = " : Kernel code\n";
+    for (long i = 0; i + (long)sizeof(tag) - 1 <= n; ++i) {
+        unsigned j = 0;
+        while (tag[j] && tag[j] == data[i+j]) ++j;
+        if (tag[j]) continue;
+        long p = i;
+        while (p && data[p-1] != '\n') --p;
+        while (p < i && data[p] == ' ') ++p;
+        data[i] = 0;
+        send(serial, "ACCESS code ");
+        send(serial, (char *)data + p);
+        send(serial, "\n");
+    }
+    send(serial, "ACCESS uid0\n");
+}

@@ -6,7 +6,11 @@ _start:
     b run
     .long 0
     .quad 0
+#ifdef STALLION_RELAY
+    .quad GKI_OFFSET + GKI_SPAN
+#else
     .quad image_size
+#endif
     .quad 10
     .quad 0, 0, 0
 #if defined(STALLION_ENTRY_SCREEN) || defined(STALLION_VM_SIGNAL)
@@ -33,6 +37,9 @@ el1:
     mrs x4, sctlr_el1
 check:
     tbnz x4, #0, parked
+#ifdef STALLION_RELAY
+    tbnz x4, #2, parked
+#endif
     orr x4, x1, x2
     orr x4, x4, x3
     cbnz x4, parked
@@ -42,8 +49,13 @@ check:
     adr x5, _start
     tst x5, #0x1fffff
     b.ne parked
+#ifdef STALLION_RELAY
+    adrp x6, image_end
+    add x6, x6, :lo12:image_end
+#else
     adr x6, image_end
-#ifdef STALLION_VM_CONTIGUOUS
+#endif
+#if defined(STALLION_VM_CONTIGUOUS) || defined(STALLION_RELAY)
     // The contiguous review fixture includes the gap and the entire
     // kernel memory extent. Reject a colliding input before using SP.
     mov x8, #(GKI_OFFSET + GKI_SPAN)
@@ -85,7 +97,34 @@ inspect:
     bl inspect_tree
     mov w21, w0
     mov x22, x1
-#ifdef STALLION_VM_SIGNAL
+#ifdef STALLION_RELAY
+    adr x25, _start
+    add x24, x25, #(GKI_OFFSET >> 12), lsl #12
+    mov x0, x19
+    mov x1, x20
+    mov x2, x21
+    mov x3, x22
+    mov x4, x25
+    bl relay_measure
+    cbz x0, parked
+    mov x23, x1
+    mov x1, xzr
+    mov x2, xzr
+    mov x3, xzr
+    mov x4, x24
+    dsb sy
+    isb
+    // Only the exact QEMU virt root accepted by relay_measure can continue.
+    cmp x21, #2
+    b.ne review_stop
+.global relay_ready
+relay_ready:
+    br x4
+.global review_stop
+review_stop:
+    wfe
+    b review_stop
+#elif defined(STALLION_VM_SIGNAL)
     // QEMU-only GKI test. The ordinary diagnostic parks here.
     mov x0, x20
     mov x1, x21
@@ -126,7 +165,7 @@ parked:
 1:  wfe
     b 1b
 
-#if defined(STALLION_VM_SIGNAL) && defined(VM_INITRD_BYTES)
+#if defined(STALLION_RELAY) || (defined(STALLION_VM_SIGNAL) && defined(VM_INITRD_BYTES))
     // Writable storage travels with the QEMU diagnostic. Both guards are
     // checked at the first GKI instruction or the rejection breakpoint.
     .section .vm_workspace, "aw"
@@ -134,6 +173,10 @@ parked:
     .fill 4096, 1, 0xa5
     .global vm_tree
 vm_tree:
+#ifdef STALLION_RELAY
+    .space RELAY_CAPACITY
+#else
     .space 0xe0000
+#endif
     .fill 4096, 1, 0xa5
 #endif
