@@ -30,6 +30,11 @@ void _start(void)
     if (!has_field("/proc/cmdline", "vmprobe.input=original", 1)) finish("VM FAIL cmdline\n");
     if (!has_field("/proc/bootconfig", "vmprobe.handoff = \"preserved\"", 0))
         finish("VM FAIL bootconfig\n");
+#ifdef VM_LZ4
+    if (!has_field("/vm-part-0", "vm-part-0", 0) ||
+        !has_field("/vm-part-1", "vm-part-1", 0) ||
+        !has_field("/vm-part-2", "vm-part-2", 0)) finish("VM FAIL fragment\n");
+#endif
 #endif
     long fd = open_file("/proc/device-tree", 0);
     if (fd < 0) finish("VM FAIL root\n");

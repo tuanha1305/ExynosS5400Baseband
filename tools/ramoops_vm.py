@@ -41,13 +41,17 @@ def extract(archive):
 
 def initrd(elf, *, proc=False):
     # newc, with device metadata in memory only. No host mknod or root access.
-    archive = bytearray()
     entries = [("dev", 0o40755, 0, 0, b""), ("sys", 0o40755, 0, 0, b""),
                ("store", 0o40755, 0, 0, b""), ("dev/console", 0o20600, 5, 1, b""),
                ("dev/kmsg", 0o20600, 1, 11, b""), ("dev/ttyAMA0", 0o20600, 204, 64, b""),
                ("init", 0o100755, 0, 0, elf), ("TRAILER!!!", 0, 0, 0, b"")]
     if proc:
         entries.insert(0, ("proc", 0o40755, 0, 0, b""))
+    return newc(entries)
+
+
+def newc(entries):
+    archive = bytearray()
     for ino, (name, mode, major, minor, body) in enumerate(entries, 1):
         fields = [ino, mode, 0, 0, 1, 0, len(body), 0, 0, major, minor, len(name)+1, 0]
         archive.extend(("070701" + "".join(f"{x:08x}" for x in fields) + name + "\0").encode())

@@ -65,8 +65,12 @@ static int accept_virt(const void *src, uint64_t kernel)
     const uint64_t *header = (const uint64_t *)(uintptr_t)kernel;
     if (header[1] || header[2] != span || header[3] != 10 ||
         memcmp((const char *)header + 56, "ARM\x64", 4) ||
-        memcmp((const void *)(uintptr_t)lo, "070701", 6) ||
         memcmp((const void *)(uintptr_t)(hi - 12), "#BOOTCONFIG\n", 12)) return 0;
+#ifdef VM_LZ4
+    if (memcmp((const void *)(uintptr_t)lo, "\x02\x21\x4c\x18", 4)) return 0;
+#else
+    if (memcmp((const void *)(uintptr_t)lo, "070701", 6)) return 0;
+#endif
     int child;
     fdt_for_each_subnode(child, src, 0) {
         int len;

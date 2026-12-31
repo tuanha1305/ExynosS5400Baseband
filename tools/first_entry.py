@@ -25,12 +25,15 @@ UEFI = ROOT / "boot/uefi"
 OUT = ROOT / "build/first-entry"
 
 
-def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None):
+def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None, vm_lz4=False):
     signal = signal_token is not None
     if signal and (screen or not re.fullmatch("[0-9a-f]{12}", signal_token)):
         raise ValueError("expected a single VM fixture and a 12-digit hex token")
+    limit = (64 if vm_lz4 else 1) << 20
+    if vm_lz4 and vm_initrd_bytes is None:
+        raise ValueError("missing VM fragment size")
     if vm_initrd_bytes is not None and (not signal or type(vm_initrd_bytes) is not int or
-                                        not 0 < vm_initrd_bytes <= 1 << 20):
+                                        not 0 < vm_initrd_bytes <= limit):
         raise ValueError("invalid VM handoff size or mode")
     fixture = screen or signal
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != dxe.BASECORE:
@@ -55,6 +58,8 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
         target.extend(["-DSTALLION_VM_SIGNAL", f'-DVM_TOKEN="{signal_token}"'])
     if vm_initrd_bytes is not None:
         target.append(f"-DVM_INITRD_BYTES={vm_initrd_bytes}")
+    if vm_lz4:
+        target.append("-DVM_LZ4")
     subprocess.run([*target, "-c", SRC / "Entry.S", "-o", objects[0]], cwd=out, check=True)
     sources = [SRC / "Entry.c", UEFI / "boot_fdt.c", UEFI / "StallionPkg/Review.c",
                fdt / "LibFdtWrapper.c", dtc / "fdt.c", dtc / "fdt_check.c", dtc / "fdt_ro.c"]

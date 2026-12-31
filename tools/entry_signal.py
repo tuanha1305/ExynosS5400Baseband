@@ -13,10 +13,11 @@ import time
 from typing import NamedTuple
 
 if __package__:
-    from . import first_entry, phone_review, ramoops_vm, xnu_virt
+    from . import first_entry, phone_review, ramdisk_vm, ramoops_vm, xnu_virt
 else:
     import first_entry
     import phone_review
+    import ramdisk_vm
     import ramoops_vm
     import xnu_virt
 
@@ -25,12 +26,13 @@ OUT = first_entry.OUT / "vm-signal"
 PLACEHOLDER = "uvm-000000000000-0-00-00-000000"
 # All placements below are exclusively QEMU virt addresses.
 RAM, GKI, PROBE, MP, VIRT, INITRD = 0x40000000, 0x40200000, 0x44000000, 0x48000000, 0x4a000000, 0x4c000000
-PID_ERRORS = {"wrong-cmdline": "cmdline", "wrong-bootconfig": "bootconfig"}
+LARGE = ("fragments", "wrong-fragment", "reserved-last")
+PID_ERRORS = {"wrong-cmdline": "cmdline", "wrong-bootconfig": "bootconfig", "wrong-fragment": "fragment"}
 PARK_COPY = ("existing-node", "wrong-virt", "short-initrd", "aliased-initrd",
              "reserved-output", "reserved-gki", "reserved-initrd", "too-large", "reserved-stack",
              "reserved-tail", "reserved-source", "tree-tail", "initrd-tail", "no-gki",
-             "outside-initrd", "empty-initrd")
-COPY_CASES = ("copy", "moved", "adjacent", "at-limit", *PID_ERRORS, *PARK_COPY)
+             "outside-initrd", "empty-initrd", "reserved-last")
+COPY_CASES = ("fragments", "copy", "moved", "adjacent", "at-limit", *PID_ERRORS, *PARK_COPY)
 CAPACITY, GUARD = 896 << 10, b"\xa5" * 4096
 
 
@@ -123,18 +125,23 @@ def check_workspace(raw, offset):
 
 def prepare(folder, core, token, case, span):
     copy = case in COPY_CASES
+    large = case in LARGE
     subprocess.run(["clang", "--target=aarch64-linux-gnu", "-fuse-ld=lld", "-static", "-nostdlib",
                     "-ffreestanding", "-fno-stack-protector", "-mgeneral-regs-only", "-Os",
                     *(["-DVM_CHECK_BOOTCONFIG"] if copy else []),
+                    *(["-DVM_LZ4"] if large else []),
                     "-Wall", "-Wextra", "-Werror", first_entry.ROOT / "tests/entry_signal_init.c",
                     "-o", "init"], cwd=folder, check=True)
     initrd = ramoops_vm.initrd((folder / "init").read_bytes(), proc=True)
+    if large:
+        initrd = ramdisk_vm.assemble(initrd, missing=case == "wrong-fragment")
     if copy:
         initrd = add_bootconfig(initrd, wrong=case == "wrong-bootconfig")
-    if token.encode() in initrd or len(initrd) > 1 << 20:
+    if token.encode() in initrd or len(initrd) > (64 if large else 1) << 20:
         raise ValueError("unexpected initramfs")
     (folder / "initrd").write_bytes(initrd)
-    first_entry.build(core, folder, signal_token=token, vm_initrd_bytes=len(initrd) if copy else None)
+    first_entry.build(core, folder, signal_token=token, vm_initrd_bytes=len(initrd) if copy else None,
+                      vm_lz4=large)
     symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
     parked, = [int(s.split()[0], 16) for s in symbols if s.endswith(" T parked")]
     offset = 0
@@ -196,6 +203,7 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
         # Reserve the former external buffer in the relocated positive case.
         stack = base + (folder / "vm-signal.bin").stat().st_size - 16384
         addr = {"reserved-gki": gki, "reserved-output": output, "moved": VIRT,
+                "reserved-last": (end - 1) & ~4095,
                 "reserved-stack": stack, "reserved-tail": gki + span - 4096,
                 "reserved-source": tree_addr, "reserved-initrd": initrd_addr}[case]
         parent = "/reserved-memory"
@@ -363,6 +371,7 @@ def run(core):
                 print(key, flush=True)
                 results[key] = exercise(folder, kernel, reference, layout, span, token, case, el)
                 results[key]["placement"] = layout._asdict()
+                results[key]["initrd_bytes"] = (folder / "initrd").stat().st_size
                 results[key]["log_sha256"] = hashlib.sha256((OUT / f"{key}.log").read_bytes()).hexdigest()
     report.write_text(json.dumps(dict(passed=True, machine="QEMU virt", cases=results,
                                       kernel_sha256=ramoops_vm.GKI, kernel_memory_bytes=span,

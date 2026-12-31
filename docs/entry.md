@@ -110,7 +110,7 @@ The second experiment supplies just the QEMU virt tree in x0. It needs no placeh
 
 The VM diagnostic carries its own 896 KiB buffer between two 4 KiB guards, ahead of the private stack. This keeps the image below the linker's 1 MiB limit. The host checks the raw bytes against the ELF symbol before launch and the relocated pointer in x0 at GKI entry. The second placement moves the diagnostic and kernel by 32 MiB, changes the source tree and initramfs addresses and reserves the first page of the old external buffer. The harness checks that page for writes.
 
-In single-tree tests QEMU loads the digest-pinned kernel separately, 2 MiB above the diagnostic. The diagnostic derives this address from its own PC. The harness checks x24 and the actual kernel entry PC. The source tree arrives in x0 and its 64-bit chosen properties supply the ramdisk bounds. VM checks require four non-overlapping extents in the virtual bank with no fixed reservations. They cover the entire diagnostic, kernel memory, source tree and synthetic ramdisk. The 4 KiB initrd alignment, exact test size, newc header and bootconfig trailer are specific to this fixture. Header checks do not authenticate the images.
+In single-tree tests QEMU loads the digest-pinned kernel separately, 2 MiB above the diagnostic. The diagnostic derives this address from its own PC. The harness checks x24 and the actual kernel entry PC. The source tree arrives in x0 and its 64-bit chosen properties supply the ramdisk bounds. VM checks require four non-overlapping extents in the virtual bank with no fixed reservations. They cover the entire diagnostic, kernel memory, source tree and synthetic ramdisk. The 4 KiB initrd alignment, exact test size, newc or legacy LZ4 header and bootconfig trailer are specific to this fixture. Header checks do not authenticate the images.
 
 The pinned GKI file contains 35,637,760 bytes. Its ARM64 header declares 36,306,944 bytes of memory. A DTB, ramdisk or reservation within the extra 669,184 bytes must stop the diagnostic even when the kernel file digest matches. A ramdisk beginning exactly at the exclusive upper bound reaches PID 1. An absent kernel, an empty or out-of-bank ramdisk location and a reservation on the source tree must also stop before handoff. The VM placement record is local. No phone bootloader contract for these placements has been established.
 
@@ -121,6 +121,24 @@ The VM also rejects reservations covering the relocated buffer or stack. The lat
 The test initramfs carries a synthetic key in a [Linux bootconfig trailer](https://docs.kernel.org/admin-guide/bootconfig.html) following the [Android bootconfig layout](https://source.android.com/docs/core/architecture/bootloader/implementing-bootconfig). Its size and checksum cover the padded configuration. PID 1 requires an exact command-line field and bootconfig line in `/proc/cmdline` and `/proc/bootconfig` before reporting the node. It uses no production Android keys, ramdisk or userspace.
 
 At EL1 and EL2 the node must match the entry registers for both placements and the full buffer. Changing the command-line value or supplying a different bootconfig value with a valid checksum must produce the corresponding PID 1 error. A pre-existing marker, incompatible tree, short or aliased ramdisk, or a reservation covering the output, GKI or ramdisk must park with an untouched output buffer before Linux. A device would still need independently established load addresses, memory ownership and visibility after Android starts. A Linux failure before PID 1 leaves this route silent.
+
+### Ramdisk size and fragment checks
+
+With Python LZ4 available, verify the [vendor v4 tables](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) against the local factory ZIP. The [reader](../tools/ramdisk_vm.py) checks the whole archive digest, partition layouts, offsets, types, board identifiers, LZ4 signatures, total coverage and bootconfig lengths. It exports no image data.
+
+```sh
+python tools/ramdisk_vm.py --factory .work/stallion-cp3a.261005.005-factory-d1d25502.zip
+```
+
+| CP3A.261005.005 input | Compressed bytes | Bootconfig bytes on disk |
+| --- | ---: | ---: |
+| vendor_boot, two fragments | 23,970,643 + 16,863,133 | 38 |
+| vendor_kernel_boot, one fragment | 6,641,020 | 0 |
+| init_boot, generic ramdisk | 2,690,142 | Separate from generic ramdisk |
+
+The standard VM runner includes all four lengths in the listed order to exercise the combined size. It creates independent [newc archives](https://docs.kernel.org/driver-api/early-userspace/buffer-format.html) with trailing zeros and LZ4 literal blocks. Each of the first three archives contributes a test file. The fourth supplies PID 1. Adding a synthetic bootconfig and trailer to the 50,164,938 compressed bytes yields a 50,164,992-byte test initrd. PID 1 must read all three files and the expected configuration before it reports the entry node.
+
+At each exception level a wrong file in the second archive must produce a fragment error. A reservation intersecting the last page must stop before the kernel. These tests cover compressed offsets, decompression and handoff. Actual vendor selection, runtime bootconfig, decompressed sizes and Android startup remain unknown. No vendor code runs in these fixtures.
 
 ### Read-only visibility check
 
