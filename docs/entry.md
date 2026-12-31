@@ -34,6 +34,10 @@ The CPU has already entered the image and used the private stack when x22 become
 
 ## Bootloader memory evidence
 
+Both CP3A.261005.005 vendor v4 headers contain the same four [address fields](https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/include/bootimg/bootimg.h). All four equal the base plus the default offsets from [AOSP mkbootimg](https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/mkbootimg.py). The kernel, ramdisk, tags and DTB fields are respectively `0x10008000`, `0x11000000`, `0x10000100` and `0x11f00000`. All are below the inferred first bank. Applying the [ARM64 Image memory size](https://docs.kernel.org/arch/arm64/booting.html) at that kernel field would also put both the ramdisk and DTB starts inside the kernel. These values are rejected as placement evidence. Do not relocate them by guessing a different base.
+
+The offline reader checks this contradiction in both images and records `vendor_placement`. Recreate the stock report when using an older checkout's results. A changed or missing profile stops the offline diagnostic packer for review. Agreement between two headers never establishes an actual bootloader address.
+
 For CP3A.261005.005, [the offline reader](../tools/bootloader.py) checks the bootloader image digest, the 17-member FBPK v2 table and the GCF digest. It validates the two embedded trees with libfdt and follows the registry reference to `/mem-co`. The 12 low-bank records merge into four half-open intervals totaling 172,494,848 bytes. These intervals may overlap existing Android reservations. The total cannot be subtracted from the Android memory map to infer usable RAM.
 
 The ARM64 placement and EFI display reviewers reject intersections with these intervals even if the incoming tree omits them. The GCF entry for ABL spans `[0xf8800000, 0xf8c00000)`. The USB review compares the actual `reg` property when readable. An inaccessible property leaves `abl_reg_matches_gcf` null. A matching node name alone supplies no length. Even a match leaves the boot-time owner and the lifetime of each reservation unresolved.

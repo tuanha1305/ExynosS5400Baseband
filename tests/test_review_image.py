@@ -76,15 +76,23 @@ class ReviewImageTest(unittest.TestCase):
             report = out / "stock.json"
             stock = {
                 "factory_sha256": review_image.FACTORY, "bootloader": boot_layout.BOOTLOADER,
-                "boot_layout": {"boot.img": {"sha256": review_image.BOOT, "bytes": 1 << 20}},
+                "boot_layout": {"boot.img": {"sha256": review_image.BOOT, "bytes": 1 << 20,
+                                             "memory_bytes": 0x22a0000},
+                                "vendor_boot.img": {"vendor_fields": boot_layout.DEFAULT_VENDOR_FIELDS},
+                                "vendor_kernel_boot.img": {"vendor_fields": boot_layout.DEFAULT_VENDOR_FIELDS}},
                 "overlay_index": 8, "stock_tree": {"matched_bases": 4},
             }
+            stock["vendor_placement"] = boot_layout.vendor_placement(stock["boot_layout"])
             entry = dict(sha256=review_image.sha(self.raw), stock_inputs=inputs, qemu_cases=28)
             record = out / "entry.json"
             complete = entry | {"placement_cases": 46, "uart_cases": 8, "display_cases": 50, "qemu_cases": 132}
             record.write_text(json.dumps(complete))
             package = dict(image_sha256=bootloader.IMAGE_SHA, version=boot_layout.BOOTLOADER,
                            gcf=bootloader.expected_profile())
+            for bad in (None, stock["vendor_placement"] | {"usable_as_load_map": True}):
+                report.write_text(json.dumps(stock | {"bootloader_package": package, "vendor_placement": bad}))
+                with self.assertRaisesRegex(ValueError, "test evidence"):
+                    review_image.package(report)
             for bad in (None, package | {"gcf": {}}, package | {"image_sha256": "old"}):
                 report.write_text(json.dumps(stock | {"bootloader_package": bad}))
                 with self.assertRaisesRegex(ValueError, "test evidence"):

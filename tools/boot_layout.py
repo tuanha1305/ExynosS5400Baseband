@@ -12,6 +12,42 @@ HEADER = 1584
 LZ4_LEGACY = b"\x02\x21\x4c\x18"
 BUILD = "CP3A.261005.005"
 BOOTLOADER = "stallion-17.0-15819938"
+# AOSP mkbootimg defaults. These are a rejection fingerprint, never a load map.
+DEFAULT_VENDOR_FIELDS = dict(kernel=0x10008000, ramdisk=0x11000000, tags=0x10000100, dtb=0x11f00000)
+
+
+def vendor_fields(data):
+    if len(data) < 2128 or data[:8] != b"VNDRBOOT" or struct.unpack_from("<I", data, 8)[0] != 4:
+        raise ValueError("expected vendor v4 header")
+    kernel, ramdisk = struct.unpack_from("<II", data, 16)
+    tags, = struct.unpack_from("<I", data, 2076)
+    dtb, = struct.unpack_from("<Q", data, 2104)
+    return dict(kernel=kernel, ramdisk=ramdisk, tags=tags, dtb=dtb)
+
+
+def vendor_placement(layout):
+    """Require the known contradictory metadata before using this build's report."""
+    if __package__:
+        from . import ram
+    else:
+        import ram
+    try:
+        first = layout["vendor_boot.img"]["vendor_fields"]
+        second = layout["vendor_kernel_boot.img"]["vendor_fields"]
+        span = layout["boot.img"]["memory_bytes"]
+    except (KeyError, TypeError) as exc:
+        raise ValueError("missing vendor placement evidence") from exc
+    if first != DEFAULT_VENDOR_FIELDS or second != first:
+        raise ValueError("vendor v4 fields changed, review the pinned build")
+    if type(span) is not int or span != 0x22a0000:
+        raise ValueError("unexpected pinned GKI span")
+    outside = sum(not any(lo <= address < hi for lo, hi in ram.RANGES) for address in first.values())
+    inside = [key for key in ("ramdisk", "dtb")
+              if first["kernel"] <= first[key] < first["kernel"] + span]
+    if outside != 4 or len(inside) != 2:
+        raise ValueError("unexpected vendor v4 placement profile")
+    return dict(matching_headers=2, matches_mkbootimg_defaults=True, outside_ram=outside,
+                starts_within_kernel=inside, runtime_load_verified=False, usable_as_load_map=False)
 
 
 def align(n, page=PAGE):
@@ -105,7 +141,8 @@ def inspect(name, data):
                 not count or table != count * stride or bool(dtb) != (name == "vendor_kernel_boot.img") or
                 sum(align(n, page) for n in (length, ramdisk, dtb, table, config)) != original):
             raise ValueError("invalid vendor boot layout")
-        result.update(page=page, header=length, ramdisk=ramdisk, dtb_bytes=dtb, fragments=count)
+        result.update(page=page, header=length, ramdisk=ramdisk, dtb_bytes=dtb, fragments=count,
+                      vendor_fields=vendor_fields(data))
         result["console_args"] = uart.arguments(data[28:2076].split(b"\0", 1)[0].decode("ascii"))
     elif name == "dtbo.img":
         if struct.unpack_from(">II", data) != (0xd7b7ab1e, original):

@@ -88,7 +88,9 @@ def package(report):
     raw = (OUT / "entry.Image").read_bytes()
     stock_boot = reference["boot_layout"]["boot.img"]
     package = reference.get("bootloader_package")
+    placement = boot_layout.vendor_placement(reference["boot_layout"])
     if (reference["factory_sha256"] != FACTORY or stock_boot["sha256"] != BOOT or
+            reference.get("vendor_placement") != placement or
             not isinstance(package, dict) or package.get("image_sha256") != bootloader.IMAGE_SHA or
             package.get("version") != boot_layout.BOOTLOADER or package.get("gcf") != bootloader.expected_profile() or
             reference["bootloader"] != boot_layout.BOOTLOADER or reference["overlay_index"] != 8 or
@@ -108,7 +110,7 @@ def package(report):
         raise ValueError("failed image readback")
     result = dict(name=image.name, sha256=sha(data), bytes=len(data), layout=fields,
                   entry=entry, stock_boot_sha256=BOOT, bootloader_sha256=package["image_sha256"],
-                  gcf=package["gcf"], physical_boot_ready=False,
+                  gcf=package["gcf"], vendor_placement=placement, physical_boot_ready=False,
                   unverified=["current device build and lock state", "temporary boot support",
                               "load and DTB placement", "physical observation and recovery"],
                   absent=["GKI signature region", "AVB footer", "EFI stub", "XNU"])

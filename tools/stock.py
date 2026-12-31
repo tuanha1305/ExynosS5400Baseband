@@ -113,6 +113,7 @@ def check_images(outer, libfdt, board, build, radio, index, digest, *, boot=Fals
     result = compare(data["dtbo.img"], data["vendor_kernel_boot.img"], libfdt, board, index)
     report = {"stock_tree": result, "modem_image": data["modem.img"]}
     if boot:
+        report["vendor_placement"] = boot_layout.vendor_placement(layout)
         name = f"{prefix}/bootloader-{board}-{boot_layout.BOOTLOADER}.img"
         report["bootloader_package"] = bootloader.inspect(outer.read(unique(outer, name, 32 << 20)), libfdt)
         report["display_module"] = display_module.profile(data["vendor_kernel_boot.img"],
