@@ -73,19 +73,26 @@ def prepare(tmp, vm, token):
     run([*vm, "-machine", "virt,gic-version=3,dumpdtb=empty.dtb"])
     run(["fdtput", "-ts", "empty.dtb", "/", "ramoops-test", token])
     (tmp / "vm.dtb").write_bytes((tmp / "empty.dtb").read_bytes())
+    add_backend(tmp / "vm.dtb")
+    (tmp / "partial.dtb").write_bytes((tmp / "vm.dtb").read_bytes())
+    run(["fdtput", "partial.dtb", "/", "console-only-test"])
+
+
+def add_backend(dtb):
+    def run(cmd):
+        subprocess.run(cmd, check=True, timeout=30)
+
     parent = "/reserved-memory"
     # Synthetic address in QEMU virt RAM. Never load a Pixel DTB here.
     region = parent + "/ramoops@5c000000"
-    run(["fdtput", "-cp", "vm.dtb", region])
+    run(["fdtput", "-cp", dtb, region])
     for path, key, values in [
         (parent, "#address-cells", ["2"]), (parent, "#size-cells", ["2"]), (parent, "ranges", []),
         (region, "reg", ["0", "5c000000", "0", "400000"]),
         (region, "console-size", ["200000"]), (region, "pmsg-size", ["200000"]),
     ]:
-        run(["fdtput", "-tx", "vm.dtb", path, key, *values])
-    run(["fdtput", "-ts", "vm.dtb", region, "compatible", "ramoops"])
-    (tmp / "partial.dtb").write_bytes((tmp / "vm.dtb").read_bytes())
-    run(["fdtput", "partial.dtb", "/", "console-only-test"])
+        run(["fdtput", "-tx", dtb, path, key, *values])
+    run(["fdtput", "-ts", dtb, region, "compatible", "ramoops"])
 
 
 def validate(text, expected, stage, backend):

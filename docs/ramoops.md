@@ -2,6 +2,30 @@
 
 **Decision — keep the phone reservation untouched.** The [Linux ramoops driver](https://docs.kernel.org/admin-guide/ramoops.html) stores records in a reserved RAM region. Recovery depends on that RAM surviving a reset and remaining intact until the next kernel imports it. An Android mount cannot demonstrate either condition.
 
+## CP4A entry output
+
+After the [December offline review](../FIRST_BOOT.md#december-cp4a261205008b4-review), keep the uncompressed GKI from the matching factory `boot.img` private. The VM runner checks its digest, the previously reviewed trees and the diagnostic image. Run on Linux with the review toolchain and QEMU.
+
+```sh
+python3 -m tools.cp4a_output --kernel build/private/cp4a/gki.Image --edk2 .work/mu-core --observation build/private/cp4a/observation.json
+```
+
+1. The debugger supplies the starting registers. A VM build of the ARM64 diagnostic inspects the selected MP tree as data. It replaces a fixed-size placeholder in a separate QEMU virt tree. The marker includes a fresh token, exception level, board findings, layout byte and guest timer sample. The harness checks the registers and the unchanged GKI, initramfs and MP tree before the Linux handoff.
+2. Guest PID 1 checks the virt compatible string and reads the marker from the live device tree. It writes a single `UXNU-VM1` line to the guest kernel log. QMP resets the VM after the guest reports the node.
+3. A reset stub enters the GKI directly with a fresh collector tree containing no marker. PID 1 looks for the previous line in `console-ramoops-0`. The host checks the order of the two Linux starts, backend registrations and messages. It compares the recovered value with the first entry and separately checks the parked diagnostic on the same MP bytes.
+
+Each EL runs five cases. Reference, secure page table overlap and wrong board must return their own findings after reset. The no-backend case must emit the marker and recover no record. The direct GKI control must reject the placeholder before reset. The ten cases run 18 Linux boots. Inspect the ignored `build/cp4a/output/result.json` and per-case logs locally. These tests use a virtual RAM reservation and a guest-only initramfs. They do not run Pixel firmware, Mu firmware, Android userspace or XNU.
+
+### Read an existing CP4A console
+
+Use an already authorized USB connection to a fully booted Android system. The private baseline needs the original console SHA-256 in `source_sha256`. Omit `--baseline` if there is no prior capture.
+
+```sh
+python -m tools.cp4a_console --usb --baseline build/private/cp4a/observation.json
+```
+
+The reader checks the USB transport, build and slot around a root node listing and a bounded read of `/sys/fs/pstore/console-ramoops-0`. It emits only summary flags. Identical bytes mean the capture offers no new evidence. Changed bytes, a matching stock length or a bootloader notice about missing logs cannot identify a new kernel execution. A dummy buffer notice leaves persistence unproven. VM markers never count as hardware evidence. The offline image has no guest logger and stops before Linux. Do not write to a phone reservation or use this test as authorization to boot.
+
 ## Firmware and read-only Android checks
 
 The [factory inspection](unixnu.md#inspect-android-17-boot-partitions) checks all four merged MP device trees. The pinned Android 17 build has one 4 MiB reservation. The [layout checker](../tools/ramoops.py) requires 2 MiB for console records and 2 MiB for userspace messages. This consumes the entire reservation. There is no dedicated dmesg crash record or spare diagnostic space. These sizes describe the reserved regions, including metadata.

@@ -19,6 +19,12 @@ The local `build/cp4a/memory-map.json` records the GCF and runtime exclusions se
 
 The 16 KiB v4 wrapper contains a register-only diagnostic that parks. It lacks a Linux or XNU kernel, ramdisk, AVB footer, GKI signature area and phone-visible marker. The EFI application and FV require an existing UEFI host. They cannot initialize a Pixel on their own. The image and DTB load positions, available stack and heap, pKVM exclusion, working display or UART and supported custom transport remain unresolved. Keep the phone running Android.
 
+### CP4A diagnostic output
+
+**QEMU only.** The [output test](docs/ramoops.md#cp4a-entry-output) carried all six expected diagnostic values through a warm reset at EL1 and EL2. Two runs without a persistent backend recovered nothing. Two direct Linux boots rejected the unchanged placeholder. The eight instrumented runs matched the corresponding registers of the unmodified `entry.Image` on identical input trees. The local report is `build/cp4a/output/result.json`. All 218 Python tests passed, along with the 68 earlier CP3A entry cases and four virtual ramoops controls.
+
+The [USB reader](tools/cp4a_console.py) checks an existing Android console against a private baseline. A matching ABL record alone cannot distinguish a failed custom entry from an entry that ran and stopped. The offline image still parks before Linux and produces no persistent marker. Require an independently verified early output channel and memory ownership before proposing a hardware test. Never boot the VM harness on a phone.
+
 ### Reproduce the offline checks
 
 Use the pinned [Mu toolchain](docs/uefi.md#build-the-stallion-review-volume) with Python LZ4, device-tree-compiler, libfdt, QEMU and AAVMF. Run from the repository root. The preparation step can run on a separate host with `--libfdt` pointing to its local library. Copy only the ignored `build/cp4a/inputs/` directory and the private observation summary to the local build environment.

@@ -3,6 +3,65 @@
 
 static unsigned char buf[4096] __attribute__((aligned(8)));
 
+#ifdef VM_RETAIN
+// Only the diskless virt guest has this binary. The second guest must not
+// obtain the result from a DT node or a token compiled into its initramfs.
+static char console[2 << 20];
+#define TAG "UXNU-VM1 "
+
+static void recover(void)
+{
+    if (mount_fs("pstore", "/store")) finish("VM FAIL mount pstore\n");
+    long fd = open_file("/store/console-ramoops-0", 0);
+    if (fd == -2) finish("VM NO RECORD\n");
+    if (fd < 0) finish("VM FAIL pstore open\n");
+    long n = 0;
+    while (n < (long)sizeof(console)) {
+        long got = call(63, fd, (long)console + n, sizeof(console) - n, 0, 0);
+        if (got < 0) finish("VM FAIL pstore read\n");
+        if (!got) break;
+        n += got;
+    }
+    if (n == (long)sizeof(console)) finish("VM FAIL full record\n");
+    char value[32] = {0};
+    for (long i = 0; i < n; ++i) {
+        long j = 0;
+        while (TAG[j] && i + j < n && console[i + j] == TAG[j]) ++j;
+        if (TAG[j]) continue;
+        if (value[0] || i+j+31 >= n || console[i+j+31] != '\n')
+            finish("VM FAIL ambiguous record\n");
+        for (int k = 0; k < 31; ++k) {
+            char c = console[i+j+k];
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'))
+                finish("VM FAIL bad record\n");
+            value[k] = c;
+        }
+    }
+    if (!value[0]) finish("VM NO RECORD\n");
+    send(serial, "VM RECOVERED ");
+    send(serial, value);
+    finish("\n");
+}
+
+static void publish(const char *found)
+{
+    long fd = open_file("/sys/firmware/devicetree/base/compatible", 0);
+    static const char virt[] = "linux,dummy-virt";
+    if (fd < 0 || call(63, fd, (long)buf, sizeof(buf), 0, 0) != sizeof(virt)) park();
+    for (unsigned i = 0; i < sizeof(virt); ++i) if (buf[i] != virt[i]) park();
+    if (open_file("/proc/device-tree/uxnu-collect", 0) >= 0) {
+        if (found[0]) finish("VM FAIL inherited marker\n");
+        recover();
+    }
+    if (!found[0] || (found[17] != '1' && found[17] != '2'))
+        finish("VM FAIL unmarked\n");
+    static char line[sizeof("<3>" TAG) + 32] = "<3>" TAG;
+    for (int i = 0; i < 31; ++i) line[sizeof("<3>" TAG) - 1 + i] = found[i];
+    line[sizeof(line)-2] = '\n';
+    if (!send(open_file("/dev/kmsg", 1), line)) finish("VM FAIL kmsg\n");
+}
+#endif
+
 #ifdef VM_CHECK_BOOTCONFIG
 static int has_field(const char *path, const char *needle, int cmdline)
 {
@@ -57,6 +116,9 @@ void _start(void)
             pos += length;
         }
     }
+#ifdef VM_RETAIN
+    publish(found);
+#endif
     if (!found[0]) finish("VM NO NODE\n");
     send(serial, "VM NODE ");
     send(serial, found);

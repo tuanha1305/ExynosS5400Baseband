@@ -133,12 +133,13 @@ def check_workspace(raw, offset):
         raise ValueError("invalid embedded DTB workspace")
 
 
-def prepare(folder, core, token, case, span, *, review=False):
+def prepare(folder, core, token, case, span, *, review=False, retain=False):
     copy = case in COPY_CASES
     large = case in LARGE
     subprocess.run(["clang", "--target=aarch64-linux-gnu", "-fuse-ld=lld", "-static", "-nostdlib",
                     "-ffreestanding", "-fno-stack-protector", "-mgeneral-regs-only", "-Os",
                     *(["-DVM_CHECK_BOOTCONFIG"] if copy else []),
+                    *(["-DVM_RETAIN"] if retain else []),
                     *(["-DVM_LZ4"] if large else []),
                     "-Wall", "-Wextra", "-Werror", first_entry.ROOT / "tests/entry_signal_init.c",
                     "-o", "init"], cwd=folder, check=True)
@@ -151,7 +152,7 @@ def prepare(folder, core, token, case, span, *, review=False):
         raise ValueError("unexpected initramfs")
     (folder / "initrd").write_bytes(initrd)
     first_entry.build(core, folder, signal_token=token, vm_initrd_bytes=len(initrd) if copy else None,
-                      vm_lz4=large, vm_review=review, vm_contiguous=case in COMBINED)
+                      vm_lz4=large, vm_review=review, vm_contiguous=case in COMBINED, cp4a=retain)
     symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
     parked, = [int(s.split()[0], 16) for s in symbols if s.endswith(" T parked")]
     offset = 0
@@ -184,7 +185,7 @@ def fill_tree(folder):
         raise ValueError("cannot construct exact-limit packed DTB")
 
 
-def exercise(folder, kernel, reference, layout, span, token, case, el):
+def exercise(folder, kernel, reference, layout, span, token, case, el, *, retention=None):
     base, gki, tree_addr, initrd_addr, parked, output = layout
     vm = ["qemu-system-aarch64", "-cpu", "max", "-m", "512M", "-nodefaults",
           "-display", "none", "-monitor", "none", "-nic", "none", "-no-reboot"]
@@ -195,6 +196,8 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
         subprocess.run(["fdtput", *args[:1], tree, *args[1:]], cwd=folder, check=True)
 
     copy = case in COPY_CASES
+    if retention and (copy or (base, gki, tree_addr, output) != (PROBE, GKI, MP, VIRT)):
+        raise ValueError("retention requires separate QEMU input and output trees")
     args = "console=ttyAMA0 earlycon=pl011,mmio32,0x9000000 panic=0 pci=off"
     if copy:
         args += " bootconfig vmprobe.input=original"
@@ -224,6 +227,8 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
             put("virt.dtb", "-tx", parent, key, "2")
         put("virt.dtb", "-tx", parent, "ranges")
         put("virt.dtb", "-tx", child, "reg", "0", f"{addr:x}", "0", "1000")
+    if retention:
+        retention.configure(folder, case, token)
     if (not copy and case != "absent") or case == "existing-node":
         put("virt.dtb", "-c", "/" + PLACEHOLDER)
     if case == "duplicate":
@@ -257,6 +262,11 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
     cmd = [*vm, "-machine", machine + ",memory-backend=guest",
            "-object", "memory-backend-file,id=guest,mem-path=ram,size=512M,share=on",
            "-serial", "file:" + serial.name, "-S", "-gdb", "stdio"]
+    if retention:
+        cmd.remove("-no-reboot")
+        cmd.extend(["-qmp", "unix:qmp,server=on,wait=off",
+                    "-device", "loader,file=collect.dtb,addr=0x4b000000,force-raw=on",
+                    "-device", "loader,file=reset.bin,addr=0x40100000,force-raw=on,cpu-num=0"])
     payload = "vm-signal.bin"
     if case in COMBINED:
         combined = bundle((folder / payload).read_bytes(), kernel.read_bytes())
@@ -267,7 +277,7 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
         if ((direct and addr == base) or (copy and addr == VIRT) or
                 ((case == "no-gki" or case in COMBINED) and addr == gki)):
             continue
-        cpu = ",cpu-num=0" if addr == (gki if direct else base) else ""
+        cpu = ",cpu-num=0" if not retention and addr == (gki if direct else base) else ""
         cmd.extend(["-device", f"loader,file={file},addr={addr:#x},force-raw=on{cpu}"])
 
     with subprocess.Popen(cmd, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as guest:
@@ -280,6 +290,8 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
             if not ask("?").startswith(("T05", "S05")):
                 raise RuntimeError("unexpected VM startup")
             regs = bytearray.fromhex(ask("g"))
+            if retention:
+                struct.pack_into("<Q", regs, 32 * 8, gki if direct else base)
             struct.pack_into("<4Q", regs, 0, VIRT if direct else tree_addr, 0, 0, 0)
             if ask("G" + regs.hex()) != "OK":
                 raise RuntimeError("cannot supply guest DTB pointer")
@@ -294,7 +306,8 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
                 if case == "no-gki":
                     if ram.read(64) != bytes(64):
                         raise ValueError("expected an absent kernel")
-                elif hashlib.sha256(ram.read(kernel.stat().st_size)).hexdigest() != ramoops_vm.GKI:
+                elif hashlib.sha256(ram.read(kernel.stat().st_size)).hexdigest() != (
+                        retention.kernel_digest if retention else ramoops_vm.GKI):
                     raise ValueError("GKI bytes changed before handoff")
                 if case in COMBINED:
                     if any(ram.read(span - kernel.stat().st_size)):
@@ -323,6 +336,8 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
                 after = ram.read(min(CAPACITY, len(before) + 40) if copy else len(before))
             if not direct:
                 board, finding = (2, 2**64-1) if copy or case == "wrong-board" else (0xe0, 3)
+                if retention and case == "pt-conflict":
+                    finding = 11
                 if regs[19:23] != (tree_addr, el * 4, board, finding) or regs[24] != gki:
                     raise RuntimeError(f"unexpected entry registers {regs[19:25]}")
                 if ask(f"z1,{bp:x},4") != "OK":
@@ -345,6 +360,8 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
                     check_tree(before, after, expected)
             guest.stdin.write(b"$c#63")
             guest.stdin.flush()
+            if retention:
+                return retention.observe(folder, serial, guest, case, expected)
             deadline = time.monotonic() + 25
             while time.monotonic() < deadline and guest.poll() is None:
                 text = serial.read_text(errors="replace")
@@ -363,7 +380,7 @@ def exercise(folder, kernel, reference, layout, span, token, case, el):
                 guest.kill()
             guest.wait()
             if serial.exists():
-                serial.replace(OUT / serial.name)
+                serial.replace((retention.out if retention else OUT) / serial.name)
 
 
 def run(core):
