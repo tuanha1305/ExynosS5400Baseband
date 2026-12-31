@@ -16,6 +16,20 @@ python3 tools/xnu_virt.py --efi --prelink --ramdisk
 
 The first command builds `xnu.Image`, `xnu.dtb` and `XnuLoader.efi` in `build/bootshim`. Each execution creates a fresh 64 MiB FAT12 volume with 32 KiB clusters. The host checks every file after copying. Only this disk is preloaded at `0x60000000`. The kernel and the direct runner's trampoline are never preloaded into the XNU window. QEMU starts the shim with a single virtual CPU, GICv3, a 24.576 MHz counter and LPA2 disabled to match the SEC translation setup. The VM uses a dedicated 8 MiB heap and a read-only disk mapping.
 
+## External initrd preservation
+
+Use the same Linux workspace with `fdtget` installed. The optional test adds a Linux initrd to QEMU separately from the virtual FAT disk and XNU's md0.
+
+```sh
+python3 tools/xnu_virt.py --efi --external-initrd
+python3 tools/xnu_virt.py --efi --external-initrd --prelink
+python3 tools/xnu_virt.py --efi --external-initrd --prelink --ramdisk
+```
+
+The host generates four synthetic LZ4 fragments using the [factory length profile](entry.md#ramdisk-size-and-fragment-checks), a fresh marker and a synthetic bootconfig trailer. The combined size is 50,164,992 bytes. These bytes are never executed. At the first SEC instruction, GDB reads the actual DTB via x0 and the harness checks the initrd endpoints supplied by QEMU. With the guest paused, QMP saves that physical interval for a full comparison with the source. The test repeats the comparison at the physical Mach-O entry after ExitBootServices. The two readbacks check the endpoints of the experiment. They cannot detect an intervening write restored before the second stop.
+
+The debugger reports under `build/xnu-virt/external-efi-*.json` include the source digest, byte counts and virtual machine address. The standard runs keep their existing output names. Both positive and wrong-board runs require both comparisons. Only the prelinked `--ramdisk` profile mounts the independent md0 and exercises the local PID 1. This test supplies no evidence of physical Stallion placement or bootloader fragment selection.
+
 ## Handoff and evidence
 
 The [reader](../tests/dxe/Kernel.h) checks the command table and thread state, bounds file and memory extents, rejects overlaps and permits entry only in file-backed executable code. It copies each segment, zeroes the remainder and protects read-only segments. Kernel memory stays execute-never under EFI. The upper 2 MiB contains boot arguments, the ADT and any selected guest fixtures. The loader verifies the EFI memory map before installation, reacquires it after changing mappings and checks it again after exit. The physical entry path requires EL1, masks interrupts, synchronizes caches and disables EFI translation before branching. XNU establishes its own mappings.

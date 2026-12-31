@@ -252,6 +252,34 @@ def check_reference(core, inputs, library):
     subprocess.run([OUT / "check-reference"], input=bytes(tree.buf), check=True, cwd=OUT)
 
 
+def check_initrd(template, success):
+    # These are incoming Linux DTB properties, independent of any XNU md0.
+    # Use byte-granular endpoints so a rounded-down tail cannot hide a collision.
+    for name, start, end, result in (
+        ("adjacent", "0 0x43fff000", "0 0x44000000", success),
+        ("short", "0x49000000", "0x49001001", success),
+        ("dtb", "0x48000000", "0x48001001", ["map rejected"]),
+        ("heap", "0 0x44000000", "0 0x44001000", ["map rejected"]),
+        ("tail", "0 0x43fff000", "0 0x44000001", ["map rejected"]),
+        ("stack", "0x43000000", "0x43000001", ["map rejected"]),
+        ("firmware", "0 0x42000000", "0 0x42001000", ["map rejected"]),
+        ("reserved", "0 0x51000000", "0 0x51000001", ["map rejected"]),
+        ("display", "0 0x55000000", "0 0x55000001", ["map rejected"]),
+        ("outside", "1 0x44000000", "1 0x44100000", ["map rejected"]),
+        ("absent-end", "0 0x48000000", None, ["FDT rejected"]),
+        ("absent-start", None, "0 0x48001000", ["FDT rejected"]),
+        ("mixed", "0 0x48000000", "0x48001000", ["FDT rejected"]),
+        ("wide", "0 0 0x48000000", "0 0 0x48001000", ["FDT rejected"]),
+        ("empty", "0 0x48000000", "0 0x48000000", ["FDT rejected"]),
+        ("reversed", "0x48001000", "0x48000000", ["FDT rejected"]),
+    ):
+        props = "".join(f"linux,initrd-{k} = <{v}>;" for k, v in (("start", start), ("end", end)) if v)
+        (OUT / "initrd.dts").write_text(template.replace("chosen {", "chosen { " + props))
+        run("dtc", "-q", "-I", "dts", "-O", "dtb", "-o", "initrd.dtb", "initrd.dts")
+        for el2 in (False, True):
+            exercise(f"initrd {name} EL{2 if el2 else 1}", "capture", "initrd.dtb", result, el2=el2)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mu", type=Path, required=True)
@@ -316,6 +344,7 @@ def main():
     exercise("EL2", guest, "panel.dtb", memory + reservations + display, el2=True)
     exercise("disabled display", guest, "disabled.dtb", memory + reservations + absent)
     if guest == "capture":
+        check_initrd(template, memory + reservations + display)
         # Decode the very same scanout using a reserved-memory reference.
         reg = "reg = <0 0x55000000 0x00b00000>;"
         linked = template.replace(reg, "memory-region = <&screen>;").replace(

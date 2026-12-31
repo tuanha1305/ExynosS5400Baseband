@@ -95,6 +95,15 @@ def literal_stream(archive, size):
     return stream
 
 
+def add_bootconfig(archive, wrong=False):
+    # Synthetic test key only. The Linux bootconfig trailer covers padded text.
+    data = b'vmprobe.handoff = "preserved"\n\0'
+    if wrong:
+        data = data.replace(b"preserved", b"different")
+    data += bytes(-(len(archive) + len(data)) % 4)
+    return archive + data + struct.pack("<II", len(data), sum(data)) + b"#BOOTCONFIG\n"
+
+
 def assemble(init, missing=False):
     output = bytearray()
     for index, size in enumerate(SIZES[:-1]):

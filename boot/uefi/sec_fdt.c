@@ -16,9 +16,9 @@ static BOOLEAN overlaps(UINT64 start_addr, UINT64 end, UINT64 start, UINT64 byte
     return bytes && (bytes > MAX_UINT64 - start || (start < end && start_addr < start + bytes));
 }
 
-BOOLEAN stallion_range_in_ram(const struct boot_fdt *s, UINT64 start_addr, UINT64 length)
+static BOOLEAN bytes_in_ram(const struct boot_fdt *s, UINT64 start_addr, UINT64 length)
 {
-    if (!s || !start_addr || length < EFI_PAGE_SIZE || ((start_addr | length) & EFI_PAGE_MASK) ||
+    if (!s || !start_addr || !length ||
         length > MAX_UINT64 - start_addr || s->count > ARRAY_SIZE(s->memory))
         return FALSE;
     UINT64 end = start_addr + length;
@@ -41,6 +41,60 @@ BOOLEAN stallion_range_in_ram(const struct boot_fdt *s, UINT64 start_addr, UINT6
     return TRUE;
 }
 
+BOOLEAN stallion_range_in_ram(const struct boot_fdt *s, UINT64 start_addr, UINT64 length)
+{
+    return !((start_addr | length) & EFI_PAGE_MASK) && bytes_in_ram(s, start_addr, length);
+}
+
+// The bootloader's ramdisk is external to the SEC map and may end mid-page.
+// Inspect only the property values, never memory at the supplied addresses.
+static EFI_STATUS initrd_range(const void *dt, const struct boot_fdt *s, struct boot_range *rd)
+{
+    int node, chosen = -1;
+    fdt_for_each_subnode(node, dt, 0) {
+        int n;
+        const char *name = fdt_get_name(dt, node, &n);
+        if (!name) return EFI_COMPROMISED_DATA;
+        if (n < 6 || memcmp(name, "chosen", 6) || (n > 6 && name[6] != '@')) continue;
+        if (n != 6 || chosen >= 0) return EFI_COMPROMISED_DATA;
+        chosen = node;
+    }
+    if (node != -FDT_ERR_NOTFOUND) return EFI_COMPROMISED_DATA;
+    if (chosen < 0) return EFI_SUCCESS;
+
+    UINT64 bounds[2] = {0, 0};
+    unsigned seen = 0;
+    int offset, width = 0;
+    fdt_for_each_property_offset(offset, dt, chosen) {
+        const char *name;
+        int n;
+        const fdt32_t *value = fdt_getprop_by_offset(dt, offset, &name, &n);
+        if (!value || !name) return EFI_COMPROMISED_DATA;
+        unsigned i;
+        if (strlen(name) == sizeof("linux,initrd-start") - 1 &&
+            !memcmp(name, "linux,initrd-start", sizeof("linux,initrd-start"))) i = 0;
+        else if (strlen(name) == sizeof("linux,initrd-end") - 1 &&
+                 !memcmp(name, "linux,initrd-end", sizeof("linux,initrd-end"))) i = 1;
+        else continue;
+        if ((seen & (1U << i)) || (width && width != n) || (n != 4 && n != 8))
+            return EFI_COMPROMISED_DATA;
+        seen |= 1U << i;
+        width = n;
+        bounds[i] = fdt32_ld(value);
+        if (n == 8) bounds[i] = (bounds[i] << 32) | fdt32_ld(value + 1);
+    }
+    if (offset != -FDT_ERR_NOTFOUND) return EFI_COMPROMISED_DATA;
+    if (!seen) return EFI_SUCCESS;
+    if (seen != 3 || bounds[0] >= bounds[1]) return EFI_COMPROMISED_DATA;
+    rd->base = bounds[0];
+    rd->size = bounds[1] - bounds[0];
+    if (!bytes_in_ram(s, rd->base, rd->size) ||
+        overlaps(rd->base, bounds[1], (UINTN)dt, fdt_totalsize(dt)) ||
+        boot_fdt_reserved(dt, rd->base, bounds[1]))
+        return EFI_ACCESS_DENIED;
+    return EFI_SUCCESS;
+}
+
 EFI_STATUS stallion_prepare(UINTN address, UINT64 heap, UINT64 length, struct boot_fdt *s)
 {
     const void *dt = (const void *)address;
@@ -48,6 +102,9 @@ EFI_STATUS stallion_prepare(UINTN address, UINT64 heap, UINT64 length, struct bo
     if (address < STALLION_DTB_START || address >= STALLION_DTB_END ||
         read_boot_fdt(dt, STALLION_DTB_END - address, s))
         return EFI_COMPROMISED_DATA;
+    struct boot_range rd = {0, 0};
+    EFI_STATUS status = initrd_range(dt, s, &rd);
+    if (EFI_ERROR(status)) return status;
     EFI_MEMORY_REGION_DESCRIPTOR *map;
     UINT8 count;
     GetMemoryMap(&map, &count);
@@ -71,6 +128,7 @@ EFI_STATUS stallion_prepare(UINTN address, UINT64 heap, UINT64 length, struct bo
                        map[i].MemoryType == EfiReservedMemoryType;
 #endif
         if (!expected || !stallion_range_in_ram(s, start, bytes) ||
+            overlaps(start, end, rd.base, rd.size) ||
             overlaps(start, end, address, fdt_totalsize(dt)) || boot_fdt_reserved(dt, start, end))
             return EFI_ACCESS_DENIED;
     }

@@ -183,6 +183,18 @@ def trace(p, syms, mode, report, layout, steps, reference=None, staged=None, dis
 
     if not ask("?").startswith(("T05", "S05")):
         raise RuntimeError("unexpected QEMU initial stop")
+    if "external_initrd" in report:
+        rd = report["external_initrd"]
+        sec = 0x42000000  # QEMU firmware destination in tools/bootshim.py
+        breakpoint("Z", sec)
+        if not ask("c").startswith(("T05", "S05")):
+            raise RuntimeError("failed to stop before SEC")
+        regs = struct.unpack_from("<33Q", bytes.fromhex(ask("g")))
+        if regs[32] != sec:
+            raise RuntimeError("unexpected SEC entry")
+        breakpoint("z", sec)
+        rd["start"] = efi_xnu.incoming_tree(display, regs[0], lambda a, n: read_memory(ask, a, n), rd["size"])
+        rd["sec_bytes_checked"] = efi_xnu.verify_external(display, rd)
     deferred = {"mount return", "rootauth return", "_VNOP_IOCTL"}
     points = {syms[name]: name for name in (*steps, *PANICS) if name not in deferred}
     if steps in (ROOT_STEPS, DISK_STEPS, DIRECT_STEPS, APFS_STEPS):
@@ -312,6 +324,9 @@ def trace(p, syms, mode, report, layout, steps, reference=None, staged=None, dis
             if name == "_done":
                 return
         if name == "entry" and report.get("efi"):
+            if "external_initrd" in report:
+                rd = report["external_initrd"]
+                rd["xnu_bytes_checked"] = efi_xnu.verify_external(display, rd)
             if regs[1:4] != (0, 0, 0) or regs[31] != layout.top or pstate & 0x3c0 != 0x3c0:
                 raise RuntimeError("invalid EFI entry state")
             report["events"][-1].update(x0=hex(regs[0]), sp=hex(regs[31]), daif=hex(pstate & 0x3c0))
@@ -407,6 +422,8 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=
         screen.unlink(missing_ok=True)
         cmd = [*efi_xnu.command(path, serial), "-S", "-gdb", "stdio",
                "-qmp", f"unix:{path.parent / 'qmp'},server=on,wait=off"]
+        if "external_initrd" in report:
+            cmd.extend(["-initrd", path.parent / "incoming.initrd"])
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
         watchdog = threading.Timer(35, p.kill)
         watchdog.start()
@@ -506,7 +523,11 @@ def main():
     parser.add_argument("--docker", metavar="IMAGE", help="run QEMU in the specified container image")
     parser.add_argument("--diagnose", action="store_true", help="trace the guest through a known root failure, extend prelink timeouts and omit the wrong-ID run")
     parser.add_argument("--efi", action="store_true", help="boot via local Mu firmware and a FAT disk")
+    parser.add_argument("--external-initrd", action="store_true",
+                        help="verify a separate synthetic Linux ramdisk across the QEMU EFI handoff")
     opts = parser.parse_args()
+    if opts.external_initrd and not opts.efi:
+        parser.error("--external-initrd requires --efi")
     opts.apfs = opts.apfs or opts.apfs_file or opts.system_data is not None
     system_dir = opts.system_root or opts.system_media or opts.system_uuid or opts.system_data
     if opts.snapshot is not None and not opts.installed_root:
@@ -605,6 +626,8 @@ def main():
         report = {"mode": mode, "sha256": digest, "events": [], "passed": False}
         if opts.efi:
             filename = "efi-" + filename
+            if opts.external_initrd:
+                filename = "external-" + filename
             report.update(efi=True, prefix=filename)
         if profile:
             report.update(system_profile=profile, disk_sha256=disk_sha, root_uuid=root_uuid,
@@ -637,10 +660,16 @@ def main():
                     metadata = ram[layout.args - layout.physical:]
                     staged = efi_xnu.samples(layout, ram, syms["entry"])
                     efi_xnu.make_disk(path, data, metadata, retry=mode == "wrong-id")
+                    if opts.external_initrd:
+                        report["external_initrd"] = efi_xnu.external_initrd(path.parent / "incoming.initrd")
                 else:
                     path = Path(tmp) / "ram.bin"
                     path.write_bytes(ram)
                 guest(opts.docker, path, syms, mode, report, layout, steps, disk, reference, staged)
+                if opts.external_initrd:
+                    rd = report["external_initrd"]
+                    if (rd.get("sec_bytes_checked"), rd.get("xnu_bytes_checked")) != (rd["size"], rd["size"]):
+                        raise RuntimeError("missing external ramdisk evidence")
             if opts.prelink and mode != "wrong-id":
                 if opts.apfs_file and not report.get("apfs_file", {}).get("verified"):
                     raise RuntimeError("APFS file verification failed, see apfs_file in the JSON report")

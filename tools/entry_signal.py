@@ -110,13 +110,7 @@ def check_serial(text, expected, error=None):
         raise ValueError("missing, repeated or stale VM observation")
 
 
-def add_bootconfig(archive, wrong=False):
-    # Synthetic test key only. The Linux bootconfig trailer covers padded text.
-    data = b'vmprobe.handoff = "preserved"\n\0'
-    if wrong:
-        data = data.replace(b"preserved", b"different")
-    data += bytes(-(len(archive) + len(data)) % 4)
-    return archive + data + struct.pack("<II", len(data), sum(data)) + b"#BOOTCONFIG\n"
+add_bootconfig = ramdisk_vm.add_bootconfig
 
 
 def check_copy(folder, source, after, expected):

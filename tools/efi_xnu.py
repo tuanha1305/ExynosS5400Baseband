@@ -2,14 +2,15 @@
 import hashlib
 import json
 from pathlib import Path
+import secrets
 import socket
 import struct
 import subprocess
 
 if __package__:
-    from . import ramfb
+    from . import ramdisk_vm, ramfb, ramoops_vm
 else:
-    import ramfb
+    import ramdisk_vm, ramfb, ramoops_vm
 
 MEDIA = 64 << 20
 ADDRESS = 0x60000000
@@ -78,27 +79,30 @@ def console_markers(rgb, font):
     return results
 
 
-def scanout(folder, stage, png=None):
-    """Capture the paused VM through its private QMP socket, independently of GDB."""
-    target = folder / (stage + ".ppm")
+def qmp(folder, commands):
+    """Query the paused VM through its private QMP socket, independently of GDB."""
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(4)
         client.connect(str(folder / "qmp"))
         with client.makefile("rb") as replies:
             if "QMP" not in json.loads(replies.readline()):
                 raise RuntimeError("no QMP greeting")
-            commands = [{"execute": "qmp_capabilities"},
-                        {"execute": "screendump", "arguments": {"filename": str(target), "format": "ppm"}}]
-            if png:
-                commands.append({"execute": "screendump", "arguments": {"filename": str(png), "format": "png"}})
-            for cmd in commands:
+            for cmd in [{"execute": "qmp_capabilities"}, *commands]:
                 client.sendall(json.dumps(cmd).encode() + b"\n")
                 while True:
                     reply = json.loads(replies.readline())
                     if "event" not in reply:
                         break
                 if "return" not in reply:
-                    raise RuntimeError("VM display capture failed")
+                    raise RuntimeError("VM capture failed")
+
+
+def scanout(folder, stage, png=None):
+    target = folder / (stage + ".ppm")
+    commands = [{"execute": "screendump", "arguments": {"filename": str(target), "format": "ppm"}}]
+    if png:
+        commands.append({"execute": "screendump", "arguments": {"filename": str(png), "format": "png"}})
+    qmp(folder, commands)
     ppm = target.read_bytes()
     if stage == "entry":
         ramfb.check_screen(ppm, False, application=True)
@@ -107,6 +111,49 @@ def scanout(folder, stage, png=None):
         if not ppm.startswith(header) or len(ppm) != len(header) + 1080 * 2424 * 3:
             raise RuntimeError("VM display changed geometry")
     return hashlib.sha256(ppm).hexdigest()
+
+
+def external_initrd(path):
+    # A fresh marker in a synthetic CPIO, never executed or passed to XNU as md0.
+    archive = ramoops_vm.newc([("probe", 0o100444, 0, 0, secrets.token_bytes(32)),
+                                ("TRAILER!!!", 0, 0, 0, b"")])
+    data = ramdisk_vm.add_bootconfig(ramdisk_vm.assemble(archive))
+    path.write_bytes(data)
+    return dict(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+
+
+def incoming_tree(folder, address, read, size):
+    # QEMU virt only. Check the actual x0 and /chosen after the shim copies its payload.
+    if address & 7 or not 0x40000000 <= address <= 0x90000000 - 40:
+        raise ValueError("invalid VM DTB address")
+    magic, length = struct.unpack(">II", read(address, 8))
+    if magic != 0xd00dfeed or not 40 <= length <= 2 << 20 or address + length > 0x90000000:
+        raise ValueError("invalid VM DTB header")
+    tree = folder / "incoming.dtb"
+    tree.write_bytes(read(address, length))
+    bounds = []
+    for key in ("start", "end"):
+        cells = subprocess.check_output(["fdtget", "-t", "x", tree, "/chosen", "linux,initrd-" + key]).split()
+        if len(cells) != 2 or int(cells[0], 16):
+            raise ValueError("unexpected VM ramdisk encoding")
+        bounds.append(int(cells[1], 16))
+    start, end = bounds
+    if (start != 0x48000000 or size <= 0 or end - start != size or end > 0x4c000000 or
+            (start < address + length and address < end)):
+        raise ValueError("unexpected VM ramdisk placement")
+    return start
+
+
+def verify_external(folder, evidence):
+    target = folder / "ramdisk.readback"
+    target.unlink(missing_ok=True)
+    qmp(folder, [{"execute": "pmemsave", "arguments": {
+        "val": evidence["start"], "size": evidence["size"], "filename": str(target)}}])
+    data = target.read_bytes()
+    if (len(data) != evidence["size"] or hashlib.sha256(data).hexdigest() != evidence["sha256"] or
+            data != (folder / "incoming.initrd").read_bytes()):
+        raise RuntimeError("external VM ramdisk changed")
+    return len(data)
 
 
 def samples(layout, ram, entry):

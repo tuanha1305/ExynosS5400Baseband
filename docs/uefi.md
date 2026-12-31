@@ -144,7 +144,7 @@ The [Linux AArch64 boot protocol](https://docs.kernel.org/arch/arm64/booting.htm
 
 The [SEC changes](../tools/mu_sec.py) pass the DTB address from `SecEntry` through `SecMain` to `InitializeMemory`. The S5P9875 platform hook writes to the display controller and the debug banner can clear the framebuffer. The VM harness runs before both calls and skips them.
 
-1. Before `HobConstructor` writes to the DXE heap, [the handoff code](../boot/uefi/sec_fdt.c) checks the DTB against a separately supplied guest RAM window. Each RAM mapping for firmware, stack or heap must fit inside a single bank and avoid the DTB, framebuffer, fixed reservations and FDT reservation table. The UART page must fall outside RAM. Size-only pools have no fixed placement to check.
+1. Before `HobConstructor` writes to the DXE heap, [the handoff code](../boot/uefi/sec_fdt.c) checks the DTB against a separately supplied guest RAM window. Each RAM mapping for firmware, stack or heap must fit inside a single bank and avoid the DTB, incoming initrd, framebuffer, fixed reservations and FDT reservation table. The UART page must fall outside RAM. Size-only pools have no fixed placement to check.
 2. Mu Basecore constructs the handoff block (HOB) list. SEC copies a 256-byte snapshot into a private GUID HOB. The snapshot contains no pointers into the original tree.
 3. `MemoryPeim` retrieves the HOB, checks its size and validates the heap again before building its resource descriptors. The [VM harness](../tests/bootshim.c) verifies the heap resource HOB, allocation records and active CPU mappings after `ArmConfigureMmu` returns. A second invocation with a heap outside guest RAM must fail.
 
@@ -187,6 +187,12 @@ The [MemoryMapLib instance](../boot/uefi/StallionPkg/Library/MemoryMapLib/Memory
 | Firmware | `0x42000000` | 1 MiB | Read-only, executable |
 | SEC stack | `0x43000000` | 64 KiB | Read/write, execute-never |
 | DXE heap | `0x44000000` | 1 MiB | Read/write, execute-never |
+
+The capture suite also exercises 16 initrd cases at each of EL1 and EL2. For a VM with no external initrd, both `/chosen` properties may be absent. If supplied, `linux,initrd-start` and `linux,initrd-end` must form one matching pair of 32-bit or 64-bit addresses. The end is exclusive. The entire range must fit in one RAM bank and avoid the tree, display, reservations and SEC map. No initrd content is read by SEC. The snapshot ABI remains 256 bytes.
+
+In the regression fixture, a ramdisk at the start of the DXE heap used to reach HOB construction. SEC now returns `EFI_ACCESS_DENIED` for that description and for a single byte of overlap. The exact adjacent range passes. A separate test covers a non-page-aligned end. Six malformed pairs at each level return `EFI_COMPROMISED_DATA`. The [end-to-end check](efi-xnu.md#external-initrd-preservation) uses actual bytes and QEMU's runtime tree.
+
+This guard runs before `HobConstructor`. BootShim has already copied firmware and the entry assembly has already selected the stack. A device port still needs independent proof of those placements before the first write.
 
 The capture image links Mu Basecore's [ArmMmuLib](https://github.com/microsoft/mu_basecore/blob/3c9c7b2e211e62d2a954ad760a36fe05adc43aa3/UefiCpuPkg/Library/ArmMmuLib/AArch64/ArmMmuLibCore.c), PrePi page allocator, cache maintenance and sorting code. The allocator takes pages from the top of the heap and records each allocation in the HOB list. SEC emits the stack allocation once.
 

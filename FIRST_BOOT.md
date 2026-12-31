@@ -115,7 +115,7 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `bbf13b360ccc2588f92dae36f4419148b999d280f54674323cf466fa9b08e853` |
 | `build/uefi/StallionReview.efi` | `c661eb1bc47684497c2a7c34adb7563fc59a7ef469de1d972aeeda9277a8ad58` |
 | `build/uefi/STALLION_REVIEW.Fv` | `d01f8cb4629d5632d49ca74c5e2effce4d6d53f4767247689e28d2418a32cecd` |
-| `build/bootshim/xnu.Image` | `6ad45400d845a6c65ae39cb4cc0d6ba3b3412828a5c6b37b171aad19808f72e5` |
+| `build/bootshim/xnu.Image` | `db0a5663dfde47b24e57e957510f98e64825e10351a98025f568868fa61e9b45` |
 | `build/bootshim/xnu.dtb` | `5ca294348517eb0af898508ded634c187b1af7f8dc0a8104fdc40f2b4cb31de0` |
 | `build/bootshim/XnuLoader.efi` | `ff76b1e21bfd86d89a9449b341955f76b67dfc03b17b30bb86144e0b480f694c` |
 | `build/unixnu/stallion-native/kernel.macho` | `1e6b70803c56551df05d864346a0252cc3b7d7b1e33e51044e74415f3c66f4ac` |
@@ -125,7 +125,13 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 
 ## Test record
 
-All 204 Python tests passed. The latest review checked 24 DTBs offline across the four MP inputs. The reader identified four unchanged trees, accepted eight modeled descriptions and rejected twelve ABL mismatches. QEMU ran 48 Stallion handoff cases. Ten modeled layouts reached `review_stop` and 38 stopped earlier, including all six wrong ABL cases at EL1 and EL2. No Stallion case entered the kernel.
+All 206 Python tests passed. The seven BootShim modes passed 196 QEMU cases, including 32 new initrd cases. In the old capture build, a ramdisk at the DXE heap base reached HOB construction. SEC now rejects this case before writing the first HOB at both EL1 and EL2. The copy performed by BootShim and the initial stack still precede this check. Neither placement has been proven on the phone.
+
+[External initrd preservation](docs/efi-xnu.md#external-initrd-preservation) passed with native, prelinked and md0 EFI guests and all three wrong-board controls. Each run used a fresh synthetic 50,164,992-byte ramdisk. QMP readbacks at SEC and XNU entry matched every byte. The same three profiles without an external initrd and their controls passed. Both sets reached 20, 26 and 37 checkpoints respectively on the matching board. Only md0 reached the test PID 1. All 18 malformed EFI inputs stopped before exit. The clean firmware rebuild reproduced `xnu.Image`, `xnu.dtb` and `XnuLoader.efi` with existing kernel binaries. All 13 table digests were rechecked.
+
+### Stallion metadata review
+
+The 204-test run checked 24 DTBs offline across the four MP inputs. The reader identified four unchanged trees, accepted eight modeled descriptions and rejected twelve ABL mismatches. QEMU ran 48 Stallion handoff cases. Ten modeled layouts reached `review_stop` and 38 stopped earlier, including all six wrong ABL cases at EL1 and EL2. No Stallion case entered the kernel.
 
 The 132 ARM64 diagnostic cases, 22 display checks, four virtual ramoops cases and four generic EFI tests passed. All 68 virtual marker logs matched their hashes. Fresh builds reproduced the diagnostic, Stallion EFI application and review FV byte for byte. Generic QEMU firmware still lacks the required Stallion metadata.
 

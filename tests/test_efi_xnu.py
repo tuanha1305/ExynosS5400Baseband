@@ -1,12 +1,47 @@
+import hashlib
 import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tools import efi_xnu, handoff
 
 
 class EfiXnuTest(unittest.TestCase):
+    def test_incoming_bounds_use_the_virt_dtb(self):
+        tree = struct.pack(">II", 0xd00dfeed, 40) + bytes(32)
+        with tempfile.TemporaryDirectory() as folder:
+            def check(start=b"0 48000000", stop=b"0 48001001", base=0x48200000, blob=tree):
+                with patch.object(efi_xnu.subprocess, "check_output", side_effect=[start, stop]):
+                    return efi_xnu.incoming_tree(Path(folder), base, lambda a, n: blob[:n], 4097)
+
+            self.assertEqual(check(), 0x48000000)
+            for bad in (dict(stop=b"0 48001000"), dict(start=b"1 48000000"),
+                        dict(start=b"48000000"), dict(base=0x48001000), dict(base=0x48200001),
+                        dict(base=0x90000000), dict(blob=bytes(40)),
+                        dict(blob=struct.pack(">II", 0xd00dfeed, (2 << 20) + 1))):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    check(**bad)
+
+    def test_external_ramdisk_fresh_complete_readback(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            original = b"intact"
+            evidence = dict(size=len(original), start=0x48000000, sha256=hashlib.sha256(original).hexdigest())
+            (folder / "incoming.initrd").write_bytes(original)
+            target = folder / "ramdisk.readback"
+            with patch.object(efi_xnu, "qmp") as capture:
+                capture.side_effect = lambda *_: target.write_bytes(original)
+                self.assertEqual(efi_xnu.verify_external(folder, evidence), len(original))
+                capture.side_effect = None
+                with self.assertRaises(FileNotFoundError):
+                    efi_xnu.verify_external(folder, evidence)
+                for data in (original[:-1], b"intac!", original + b"!"):
+                    capture.side_effect = lambda *_: target.write_bytes(data)
+                    with self.assertRaisesRegex(RuntimeError, "changed"):
+                        efi_xnu.verify_external(folder, evidence)
+
     def test_media_bounds(self):
         for kernel, meta in ((bytes(31), bytes(2 << 20)), (bytes(32), bytes(8))):
             with self.assertRaises(ValueError):
