@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from . import boot_layout, bootloader, firmware, inventory, ram, review_image, stock
+from . import boot_layout, bootloader, firmware, inventory, ram, ramdisk_vm, review_image, stock
 
 OUT = stock.ROOT / "build/cp4a"
 FACTORY = "1286adacf8f289f5f974eddf09220b143a17dce937f51cc6d6ed97c15924a557"
@@ -52,6 +52,10 @@ def factory(path, library):
             any(layout[n]["vendor_fields"] != boot_layout.DEFAULT_VENDOR_FIELDS for n in ORDER[:2])):
         raise ValueError("unexpected CP4A layout")
     table, vendor = data["dtbo.img"], data["vendor_kernel_boot.img"]
+    parts = ramdisk_vm.fragments(vendor, layout[ORDER[0]], (1,), 0)
+    parts.extend(ramdisk_vm.fragments(data[ORDER[1]], layout[ORDER[1]], (1, 0), 38))
+    if (*parts, layout[ORDER[2]]["ramdisk"]) != ramdisk_vm.CP4A_PARTS:
+        raise ValueError("unexpected CP4A vendor fragment boundaries")
     if stock.compare(table, vendor, library, "stallion", 8)["matched_bases"] != 4:
         raise ValueError("expected four Stallion MP trees")
     overlay = inventory.select_overlay(table[:layout["dtbo.img"]["original_bytes"]], 0x61306, expected_index=8)
@@ -121,7 +125,9 @@ def validate_observation(record):
         pad = -total % 32
         pads.append(pad)
         total += pad + n
-    if (record.get("padding") != pads or record.get("copy_total") != total or
+    if (record.get("padding") != pads or any(type(n) is not int for n in record["padding"]) or
+            type(record.get("copy_total")) is not int or type(record.get("remaining")) is not int or
+            record["copy_total"] != total or
             record.get("remaining") != hi - lo - total or not 0 <= hi - lo - total <= 1 << 20 or
             not ram.BANKS[0] <= lo < hi <= ram.BANKS[0] + ram.BANK_BYTES or
             any(lo < b and a < hi for a, b in [*ram.fixed_reservations(), *bootloader.EXCLUSIONS, *secure])):

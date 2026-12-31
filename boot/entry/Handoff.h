@@ -1,7 +1,14 @@
 #pragma once
-// CP3A.261005.005 uncompressed Image. Offset is a fixture layout choice.
+// Pinned uncompressed GKI extents. The offset is a QEMU fixture choice.
 #define GKI_OFFSET 0x200000
+#ifdef STALLION_VM_CP4A
+#ifndef STALLION_VM_SIGNAL
+#error "CP4A GKI handoff is limited to QEMU fixtures"
+#endif
+#define GKI_SPAN 0x22c0000
+#else
 #define GKI_SPAN 0x22a0000
+#endif
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>

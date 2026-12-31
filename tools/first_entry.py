@@ -59,6 +59,8 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
         target.append("-DSTALLION_ENTRY_SCREEN")
     if signal:
         target.extend(["-DSTALLION_VM_SIGNAL", f'-DVM_TOKEN="{signal_token}"'])
+        if cp4a:
+            target.append("-DSTALLION_VM_CP4A")
     if vm_initrd_bytes is not None:
         target.append(f"-DVM_INITRD_BYTES={vm_initrd_bytes}")
     if vm_lz4:

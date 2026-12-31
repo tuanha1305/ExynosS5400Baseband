@@ -35,12 +35,12 @@ CASES = {
 }
 
 
-def configure(folder, raw, case, base, total, initrd):
+def configure(folder, raw, case, base, total, initrd, *, december=False):
     path = folder / "input.dtb"
     path.write_bytes(raw)
     if case == "stock":
         return raw, initrd
-    screen.fixture(path, split_banks=case != "moved",
+    screen.fixture(path, split_banks=case != "moved", cp4a=december,
                    abl_node="/reserved-memory/abl@f8700000" if case == "abl-node" else screen.ABL)
     if case == "abl-base":
         screen.put(path, "x", screen.ABL, "reg", "0", "f8700000", "400000")
@@ -180,21 +180,28 @@ def run(core, library="libfdt.so.1"):
     if [hashlib.sha256(tree).hexdigest() for tree in trees] != hashes:
         raise ValueError("unexpected stock trees")
     kernel = (ramoops_vm.OUT / "gki.Image").read_bytes()
+    result = review(core, library, trees, kernel, OUT)
+    report.write_text(json.dumps(result, indent=2) + "\n")
+
+
+def review(core, library, trees, kernel, out, *, cp4a_extent=None):
+    december = cp4a_extent is not None
+    digest, span = signal.kernel_profile(december)
     cases, audits = {}, {}
-    with tempfile.TemporaryDirectory(dir=OUT) as temp:
+    with tempfile.TemporaryDirectory(dir=out) as temp:
         folder = Path(temp)
         token = secrets.token_hex(6)
-        signal.prepare(folder, core, token, "fragments", 0x22a0000, review=True)
+        signal.prepare(folder, core, token, "fragments", span, review=True, cp4a_extent=cp4a_extent)
         initrd = (folder / "initrd").read_bytes()
         probe = (folder / "vm-signal.bin").read_bytes()
-        image = signal.bundle(probe, kernel)
+        image = signal.bundle(probe, kernel, december=december)
         (folder / "review.bin").write_bytes(image)
         symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
         offsets = {s.split()[-1]: int(s.split()[0], 16) for s in symbols if len(s.split()) == 3}
         for index, tree in enumerate(trees):
             for case in (CASES if index == 0 else AUDIT):
                 base = BASE + (32 << 20) if case == "moved" else BASE
-                src, rd = configure(folder, tree, case, base, len(image), initrd)
+                src, rd = configure(folder, tree, case, base, len(image), initrd, december=december)
                 if case in AUDIT:
                     audits[f"mp-{index}-{case}"] = audit(folder / "input.dtb", case, library)
                 if index and case not in ("stock", "synthetic"):
@@ -203,13 +210,14 @@ def run(core, library="libfdt.so.1"):
                     key = f"mp-{index}-{case}-el{el}"
                     print(key, flush=True)
                     cases[key] = exercise(folder, image, src, rd, case, el, token, offsets, base)
-    (OUT / "review-probe.bin").write_bytes(probe)
-    report.write_text(json.dumps(dict(passed=True, cases=cases, host_tree_audit=audits, kernel_entered=False,
-                                      physical_boot_ready=False, fixture_bytes=len(image),
-                                      fixture_sha256=hashlib.sha256(image).hexdigest(),
-                                      probe_sha256=hashlib.sha256(probe).hexdigest(),
-                                      stock_inputs=hashes,
-                                      kernel_sha256=ramoops_vm.GKI), indent=2) + "\n")
+    if not december:
+        (out / "review-probe.bin").write_bytes(probe)
+    return dict(passed=True, cases=cases, host_tree_audit=audits, kernel_entered=False,
+                physical_boot_ready=False, fixture_bytes=len(image),
+                fixture_sha256=hashlib.sha256(image).hexdigest(),
+                probe_sha256=hashlib.sha256(probe).hexdigest(),
+                stock_inputs=[hashlib.sha256(tree).hexdigest() for tree in trees],
+                kernel_sha256=digest)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,12 @@ A matching window provides geometry only. A display DMA address cannot establish
 
 The [USB reader](tools/cp4a_console.py) checks an existing Android console against a private baseline. A matching ABL record alone cannot distinguish a failed custom entry from an entry that ran and stopped. The offline image still parks before Linux and produces no persistent marker. Require an independently verified early output channel and memory ownership before proposing a hardware test. Never boot the VM harness on a phone.
 
+### CP4A ramdisk handoff
+
+The [diskless December tests](docs/entry.md#december-cp4a-handoff) checked both vendor fragment tables and modeled the recorded copy order using synthetic LZ4 data. All 24 host tree audits, 48 stopped ARM64 cases and 20 virt cases passed. The Google GKI reached a test PID 1 only with QEMU hardware descriptions. The four original Stallion trees stopped before Linux. The private report is `build/cp4a/vm-handoff/handoff.json`.
+
+Use the read-only `--handoff` comparison to distinguish copy events from final initrd bounds. Neither a staging pointer nor a length match establishes a kernel or DTB load address. The actual bootconfig, memory ownership and a physical early output channel remain unresolved. There is no new image for the phone.
+
 ### Reproduce the offline checks
 
 Use the pinned [Mu toolchain](docs/uefi.md#build-the-stallion-review-volume) with Python LZ4, device-tree-compiler, libfdt, QEMU and AAVMF. Run from the repository root. The preparation step can run on a separate host with `--libfdt` pointing to its local library. Copy only the ignored `build/cp4a/inputs/` directory and the private observation summary to the local build environment.
@@ -42,7 +48,7 @@ python3 -m tools.cp4a --edk2 .work/mu-core --mu .work/mu-stallion --observation 
 
 The private JSON input comes from an independent ABL observation checked against the same build. It includes `soc_dtb_index`, `dtbo_matched`, `compressed_kernel_length_match`, `copy_lengths_match`, `copy_order`, `padding`, `copy_total`, `remaining`, `secure` and `initrd`. Secure DRAM and secure page tables appear in that order as half-open integer pairs. Use the same encoding for the initrd. The checks establish consistency only. Without an authentic observation stop after input preparation.
 
-All 226 Python tests passed. QEMU checked 200 ARM64 entries, four partial tree replays and 80 guarded framebuffer cases. Both EL1 and EL2 rejected a single byte crossing the secure boundary. All 76 negative screen controls preserved the buffer. Both the direct and dedicated-owner fixtures reproduced the reviewed scanlines at EL1 and EL2. Four generic EFI cases passed, including rejection of a missing board tree. The two builds matched byte for byte for the entry diagnostic, EFI application and FV. The legacy CP3A build reproduced the previous three digests and passed its 132 entry and 22 screen cases.
+All 232 Python tests passed. QEMU checked 200 ARM64 entries, four partial tree replays and 80 guarded framebuffer cases. Both EL1 and EL2 rejected a single byte crossing the secure boundary. All 76 negative screen controls preserved the buffer. Both the direct and dedicated-owner fixtures reproduced the reviewed scanlines at EL1 and EL2. Four generic EFI cases passed, including rejection of a missing board tree. The two builds matched byte for byte for the entry diagnostic, EFI application and FV. The legacy CP3A build reproduced the previous three digests and passed its 132 entry and 22 screen cases.
 
 ## October CP3A evidence by environment
 

@@ -39,15 +39,23 @@ CAPACITY, GUARD = 896 << 10, b"\xa5" * 4096
 OFFSET = 2 << 20
 
 
-def bundle(probe, kernel):
+def kernel_profile(december):
+    if december:
+        from . import cp4a
+        return cp4a.GKI, 0x22c0000
+    return ramoops_vm.GKI, 0x22a0000
+
+
+def bundle(probe, kernel, *, december=False):
     if (not 16384 < len(probe) <= 1 << 20 or probe[56:60] != b"QEMU" or
             struct.unpack_from("<Q", probe, 16)[0] != len(probe) or
             probe[-16384:] != bytes(16384)):
         raise ValueError("expected a QEMU-only diagnostic")
-    if hashlib.sha256(kernel).hexdigest() != ramoops_vm.GKI:
+    digest, expected = kernel_profile(december)
+    if hashlib.sha256(kernel).hexdigest() != digest:
         raise ValueError("expected unmodified GKI")
     span = first_entry.boot_layout.arm64(kernel)["memory_bytes"]
-    if span != 0x22a0000 or span - len(kernel) < 4096:
+    if span != expected or span - len(kernel) < 4096:
         raise ValueError("unexpected kernel extent")
     return probe.ljust(OFFSET, b"\0") + kernel.ljust(span, b"\0")
 
@@ -133,9 +141,12 @@ def check_workspace(raw, offset):
         raise ValueError("invalid embedded DTB workspace")
 
 
-def prepare(folder, core, token, case, span, *, review=False, retain=False):
+def prepare(folder, core, token, case, span, *, review=False, retain=False, cp4a_extent=None):
     copy = case in COPY_CASES
-    large = case in LARGE
+    december = cp4a_extent is not None
+    if december and (retain or not copy or span != kernel_profile(True)[1]):
+        raise ValueError("invalid CP4A single-tree fixture")
+    large = case in LARGE or december
     subprocess.run(["clang", "--target=aarch64-linux-gnu", "-fuse-ld=lld", "-static", "-nostdlib",
                     "-ffreestanding", "-fno-stack-protector", "-mgeneral-regs-only", "-Os",
                     *(["-DVM_CHECK_BOOTCONFIG"] if copy else []),
@@ -144,15 +155,20 @@ def prepare(folder, core, token, case, span, *, review=False, retain=False):
                     "-Wall", "-Wextra", "-Werror", first_entry.ROOT / "tests/entry_signal_init.c",
                     "-o", "init"], cwd=folder, check=True)
     initrd = ramoops_vm.initrd((folder / "init").read_bytes(), proc=True)
-    if large:
-        initrd = ramdisk_vm.assemble(initrd, missing=case == "wrong-fragment")
-    if copy:
-        initrd = add_bootconfig(initrd, wrong=case == "wrong-bootconfig")
+    if december:
+        initrd = ramdisk_vm.december_initrd(initrd, cp4a_extent, missing=case == "wrong-fragment",
+                                            wrong=case == "wrong-bootconfig")
+    else:
+        if large:
+            initrd = ramdisk_vm.assemble(initrd, missing=case == "wrong-fragment")
+        if copy:
+            initrd = add_bootconfig(initrd, wrong=case == "wrong-bootconfig")
     if token.encode() in initrd or len(initrd) > (64 if large else 1) << 20:
         raise ValueError("unexpected initramfs")
     (folder / "initrd").write_bytes(initrd)
     first_entry.build(core, folder, signal_token=token, vm_initrd_bytes=len(initrd) if copy else None,
-                      vm_lz4=large, vm_review=review, vm_contiguous=case in COMBINED, cp4a=retain)
+                      vm_lz4=large, vm_review=review, vm_contiguous=december or case in COMBINED,
+                      cp4a=retain or december)
     symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
     parked, = [int(s.split()[0], 16) for s in symbols if s.endswith(" T parked")]
     offset = 0
@@ -185,7 +201,7 @@ def fill_tree(folder):
         raise ValueError("cannot construct exact-limit packed DTB")
 
 
-def exercise(folder, kernel, reference, layout, span, token, case, el, *, retention=None):
+def exercise(folder, kernel, reference, layout, span, token, case, el, *, retention=None, december=False, out=OUT):
     base, gki, tree_addr, initrd_addr, parked, output = layout
     vm = ["qemu-system-aarch64", "-cpu", "max", "-m", "512M", "-nodefaults",
           "-display", "none", "-monitor", "none", "-nic", "none", "-no-reboot"]
@@ -196,6 +212,9 @@ def exercise(folder, kernel, reference, layout, span, token, case, el, *, retent
         subprocess.run(["fdtput", *args[:1], tree, *args[1:]], cwd=folder, check=True)
 
     copy = case in COPY_CASES
+    combined_image = december or case in COMBINED
+    if december and (not copy or retention or span != kernel_profile(True)[1]):
+        raise ValueError("unexpected CP4A GKI or tree mode")
     if retention and (copy or (base, gki, tree_addr, output) != (PROBE, GKI, MP, VIRT)):
         raise ValueError("retention requires separate QEMU input and output trees")
     args = "console=ttyAMA0 earlycon=pl011,mmio32,0x9000000 panic=0 pci=off"
@@ -268,14 +287,14 @@ def exercise(folder, kernel, reference, layout, span, token, case, el, *, retent
                     "-device", "loader,file=collect.dtb,addr=0x4b000000,force-raw=on",
                     "-device", "loader,file=reset.bin,addr=0x40100000,force-raw=on,cpu-num=0"])
     payload = "vm-signal.bin"
-    if case in COMBINED:
-        combined = bundle((folder / payload).read_bytes(), kernel.read_bytes())
+    if combined_image:
+        combined = bundle((folder / payload).read_bytes(), kernel.read_bytes(), december=december)
         payload = "combined.bin"
         (folder / payload).write_bytes(combined)
     for file, addr in ((kernel, gki), (payload, base), ("mp.dtb", tree_addr),
                        ("virt.dtb", VIRT), ("initrd", initrd_addr)):
         if ((direct and addr == base) or (copy and addr == VIRT) or
-                ((case == "no-gki" or case in COMBINED) and addr == gki)):
+                ((case == "no-gki" or combined_image) and addr == gki)):
             continue
         cpu = ",cpu-num=0" if not retention and addr == (gki if direct else base) else ""
         cmd.extend(["-device", f"loader,file={file},addr={addr:#x},force-raw=on{cpu}"])
@@ -307,9 +326,9 @@ def exercise(folder, kernel, reference, layout, span, token, case, el, *, retent
                     if ram.read(64) != bytes(64):
                         raise ValueError("expected an absent kernel")
                 elif hashlib.sha256(ram.read(kernel.stat().st_size)).hexdigest() != (
-                        retention.kernel_digest if retention else ramoops_vm.GKI):
+                        retention.kernel_digest if retention else kernel_profile(december)[0]):
                     raise ValueError("GKI bytes changed before handoff")
-                if case in COMBINED:
+                if combined_image:
                     if any(ram.read(span - kernel.stat().st_size)):
                         raise ValueError("nonzero GKI tail")
                     length = (folder / "vm-signal.bin").stat().st_size
@@ -380,7 +399,7 @@ def exercise(folder, kernel, reference, layout, span, token, case, el, *, retent
                 guest.kill()
             guest.wait()
             if serial.exists():
-                serial.replace((retention.out if retention else OUT) / serial.name)
+                serial.replace((retention.out if retention else out) / serial.name)
 
 
 def run(core):

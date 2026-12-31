@@ -162,6 +162,37 @@ The standard VM runner includes all four lengths in the listed order to exercise
 
 At each exception level a wrong file in the second archive must produce a fragment error. A reservation intersecting the last page must stop before the kernel. These tests cover compressed offsets, decompression and handoff. Actual vendor selection, runtime bootconfig, decompressed sizes and Android startup remain unknown. No vendor code runs in these fixtures.
 
+### December CP4A handoff
+
+Keep the CP3A tests below separate. The [CP4A runner](../tools/cp4a_handoff.py) uses the December GKI digest and a `0x22c0000` memory extent, including the zero-filled tail. The earlier GKI uses `0x22a0000`. The additional 128 KiB matters for overlap checks. The combined image exists only in a temporary VM directory. It has a QEMU tag, an embedded DTB workspace, a private stack, padding to the 2 MiB guest offset and the unchanged Linux image.
+
+Use the [December factory preparation](../FIRST_BOOT.md#reproduce-the-offline-checks) and the matching private uncompressed GKI. The [factory reader](../tools/cp4a.py) verifies both vendor v4 fragment tables, including contiguous offsets, types, board identifiers and LZ4 prefixes. The [Android vendor boot format](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) describes the on-disk tables and generic concatenation rules. The additional padding in this experiment models a particular copy trace. It does not establish which bytes the bootloader ultimately presented to Linux.
+
+| Factory input in modeled copy order | Compressed bytes | Disk bootconfig bytes |
+| --- | ---: | ---: |
+| vendor_kernel_boot | 6,643,117 | 0 |
+| vendor_boot | 24,693,550 + 16,871,433 | 38 |
+| init_boot | 2,974,563 | Separate generic ramdisk |
+
+On an already authorized USB connection, compare a previously reviewed local summary to its original console. The reader requires the same digest, two stable reads, a matching transport, build and slot, ordered copy events, consistent hexadecimal and decimal lengths, correct padding, DTBO selection, secure ranges and final initrd bounds. It reports comparisons only. The copy destination and the final initrd start are checked separately. Even a numerical match would establish neither address translation nor ownership. The logged compressed kernel pointer cannot establish a decompressed entry address. A changed record requires independent review.
+
+```sh
+python -m tools.cp4a_console --usb --handoff --baseline build/private/cp4a/observation.json
+```
+
+On the Linux host run the diskless test separately. No phone connection is used.
+
+```sh
+python3 -m tools.cp4a_handoff --edk2 .work/mu-core --kernel build/private/cp4a/gki.Image --observation build/private/cp4a/observation.json
+```
+
+The harness uses only the difference between the privately recorded bounds for the initrd length. It constructs four independent LZ4 streams with test files and a minimal PID 1. It models the recorded partition copy boundaries at 32-byte alignment and keeps both vendor_boot fragments adjacent. The unknown tail is filled with zeros and a [synthetic bootconfig trailer](https://source.android.com/docs/core/architecture/bootloader/implementing-bootconfig) with a checked length and checksum. No device ramdisk code or actual runtime bootconfig is used.
+
+* **MP inputs.** Twenty-four host audits and 48 debugger runs cover all four reference trees, modeled handoffs and faults. The VM checks the kernel, private stack, DTB, copied output, guards, arguments and interrupt masks. The branch into Linux is absent in this build. Unmodified MP trees stop with incomplete metadata. Even the modeled success cases stop at `review_stop`.
+* **QEMU virt.** Twenty tests use a separate VM build with one virt tree. At both EL1 and EL2 the original Google kernel reaches the synthetic PID 1 at two guest placements. PID 1 verifies all three test files, command line and bootconfig before reporting the marker. Six controls reject a wrong file or configuration. Ten controls stop before Linux for a short initrd, conflicting final pages, a reserved gap or a stale marker.
+
+Keep `build/cp4a/vm-handoff/handoff.json` and the serial transcripts private. No Android userspace or XNU runs in this suite. The hardware diagnostic remains unchanged.
+
 ### Contiguous diagnostic and kernel
 
 The combined VM cases load one 38,404,096-byte block. The block contains a QEMU-tagged diagnostic, zero padding to 2 MiB, the pinned GKI and its zero-filled tail. The assembly checks DTB overlap against this entire block before switching stacks. The [shared checks](../boot/entry/Handoff.c) verify the kernel header and the synthetic bootconfig size and additive checksum before inserting a marker into a private DTB copy. Integrity checks on a trailer cannot authenticate a boot chain.

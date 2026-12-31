@@ -14,6 +14,9 @@ else:
 # CP3A.261005.005 compressed lengths. Include every fragment for a size
 # stress test. The phone bootloader's selection and order remain unknown.
 SIZES = (23970643, 16863133, 6641020, 2690142)
+# December factory sizes in the observed partition order. The two middle
+# fragments share a vendor_boot section and have no inter-fragment padding.
+CP4A_PARTS = (6643117, 24693550, 16871433, 2974563)
 
 
 def fragments(data, info, types, config):
@@ -74,13 +77,13 @@ def literal_stream(archive, size):
         packed = b"\xf0" + b"\xff" * extra + bytes([last]) + payload.ljust(n, b"\0")
         return struct.pack("<I", len(packed)) + packed
 
-    if size not in SIZES or len(archive) > 8192:
+    if size not in (*SIZES, *CP4A_PARTS) or len(archive) > 8192:
         raise ValueError("unexpected VM fragment or archive")
     chunk = 4 << 20
     count, left = divmod(size - 4, chunk + 6 + (chunk - 15) // 255)
     # Each short block emits 272 bytes in 279 encoded bytes. Choose the
     # number that permits a single aligned final literal run.
-    for short in range(8):
+    for short in range(16):
         extra, last = divmod(left - 279 * short - 21, 256)
         final = 15 + extra * 255 + last
         if last < 255 and 8192 <= final <= chunk and final % 4 == 0:
@@ -104,15 +107,32 @@ def add_bootconfig(archive, wrong=False):
     return archive + data + struct.pack("<II", len(data), sum(data)) + b"#BOOTCONFIG\n"
 
 
-def assemble(init, missing=False):
+def assemble(init, missing=False, *, december=False):
     output = bytearray()
-    for index, size in enumerate(SIZES[:-1]):
+    sizes = CP4A_PARTS if december else SIZES
+    for index, size in enumerate(sizes[:-1]):
+        if december and index == 1:
+            output.extend(bytes(-len(output) % 32))
         name = f"vm-part-{index}"
         body = b"missing" if missing and index == 1 else name.encode()
         archive = ramoops_vm.newc([(name, 0o100444, 0, 0, body), ("TRAILER!!!", 0, 0, 0, b"")])
         output.extend(literal_stream(archive, size))
-    output.extend(literal_stream(init, SIZES[-1]))
+    if december:
+        output.extend(bytes(-len(output) % 32))
+    output.extend(literal_stream(init, sizes[-1]))
     return output
+
+
+def december_initrd(init, extent, *, missing=False, wrong=False):
+    """Model the unknown post-copy area with zeros and a small synthetic trailer."""
+    if type(extent) is not int or extent % 4 or not sum(CP4A_PARTS) < extent <= 64 << 20:
+        raise ValueError("invalid CP4A VM initrd extent")
+    data = assemble(init, missing, december=True)
+    trailer = add_bootconfig(b"", wrong)
+    spare = extent - len(data) - len(trailer)
+    if not 0 <= spare <= 1 << 20:
+        raise ValueError("unexpected VM bootconfig space")
+    return data + bytes(spare) + trailer
 
 
 if __name__ == "__main__":

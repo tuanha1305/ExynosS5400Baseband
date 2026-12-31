@@ -80,24 +80,99 @@ def read_console(target):
     return result.stdout
 
 
-def usb(previous=None):
+def compare_handoff(raw, previous):
+    """Compare a private summary with its source. Never export logged pointers."""
+    cp4a.validate_observation(previous)
+    if not 0 < len(raw) <= LIMIT or hashlib.sha256(raw).hexdigest() != previous.get("source_sha256"):
+        raise ValueError("different CP4A console")
+    # Pointers printed by the copy routine and /chosen are separate observations.
+    # No consistent relocation or equivalence of address spaces is assumed.
+    hexword = r"(0x[0-9a-f]{1,16})"
+    events = [
+        ("AND", "kernel: addr:", rf"kernel: addr:{hexword}, size:([0-9a-f]{{1,16}})"),
+    ]
+    for name in previous["copy_order"]:
+        events.extend([
+            ("AND", name + " copy", name + " copy"),
+            ("AND", "ramdisk dst addr:", rf"ramdisk dst addr: {hexword} src addr: {hexword} size: {hexword}\(([0-9]{{1,10}})\)"),
+            ("AND", "padding prepended:", r"padding prepended: ([0-9]{1,3})"),
+        ])
+    events.extend([
+        ("AND", "Ramdisk load size", r"Ramdisk load size with padding: ([0-9]{1,10})"),
+        ("DTBO", "SOC DTB:", r"SOC DTB: index:([0-9]+)"),
+        ("DTBO", "DTBO match:", rf"DTBO match: id {hexword}, rev {hexword}"),
+        ("BOOT", "secure dram base", rf"secure dram base {hexword}, size {hexword}"),
+        ("BOOT", "secure PGTBL base", rf"secure PGTBL base {hexword}, size ([0-9]{{1,10}})"),
+        ("AND", "linux,initrd-start:", rf"linux,initrd-start: {hexword}, linux,initrd-end: {hexword}"),
+    ])
+    prefixes = tuple(f"[{tag}] {prefix}" for tag, prefix, _ in events)
+    values = []
+    for line in raw.decode("ascii", errors="replace").splitlines(keepends=True):
+        if not any(prefix in line for prefix in prefixes):
+            continue
+        if len(values) >= len(events):
+            raise ValueError("duplicate ABL record")
+        tag, _, pattern = events[len(values)]
+        match = re.fullmatch(r"\[ *[0-9]+\.[0-9]+\] \[I\] \[" + tag + r"\] " + pattern + r"\r?\n", line)
+        if not match:
+            raise ValueError("ambiguous or misordered ABL record")
+        values.append(match.groups())
+    if len(values) != len(events):
+        raise ValueError("incomplete ABL record")
+    kernel, length = (int(n, 16) for n in values[0])
+    first = int(values[2][0], 16)
+    used = 0
+    for i, size in enumerate(cp4a.SIZES):
+        dst, src, encoded, decimal = (int(n, 0) for n in values[2 + 3*i])
+        pad = int(values[3 + 3*i][0])
+        if (not src or not dst or src+size > 1 << 64 or dst+pad+size > 1 << 64 or
+                dst != first + used or encoded != decimal or size != decimal or pad != previous["padding"][i]):
+            raise ValueError("inconsistent copy sequence")
+        used += pad + size
+    protected = []
+    for start, size in values[13:15]:
+        base = int(start, 16)
+        protected.append([base, base + int(size, 0)])
+    initrd = [int(n, 16) for n in values[15]]
+    if (not kernel or length != 16669483 or kernel + length > 1 << 64 or
+            used != int(values[10][0]) or used != previous["copy_total"] or
+            int(values[11][0]) != previous["soc_dtb_index"] or
+            tuple(int(n, 16) for n in values[12]) != (0x61306, 0x10000) or
+            protected != previous["secure"] or initrd != previous["initrd"]):
+        raise ValueError("ABL summary disagrees with capture")
+    return dict(copy_sequence_matches=True, final_bounds_match=True, secure_ranges_match=True,
+                copy_destination_equals_initrd_start=first == initrd[0],
+                compressed_pointer_2m_aligned=kernel % (2 << 20) == 0,
+                kernel_placement_verified=False, dtb_placement_verified=False,
+                address_translation_verified=False, bootconfig_contents_verified=False)
+
+
+def usb(previous=None, *, handoff=False):
+    if handoff and not previous:
+        raise ValueError("handoff needs a private baseline")
     target = phone_review.usb_target()
     read = phone_review.usb_reader(target)
     slot = identity(read)
     names = read("ls", "-1", "/proc/device-tree").splitlines()
     raw = read_console(target)
+    if handoff and read_console(target) != raw:
+        raise ValueError("changed console during handoff check")
     if target != phone_review.usb_target() or slot != identity(read):
         raise ValueError("changed USB session")
-    return summarize(raw, names, previous)
+    summary = summarize(raw, names, previous)
+    if handoff:
+        summary["handoff"] = compare_handoff(raw, previous)
+    return summary
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--usb", action="store_true", required=True)
     parser.add_argument("--baseline", type=Path, help="optional local private observation JSON")
+    parser.add_argument("--handoff", action="store_true", help="check the copy sequence against --baseline")
     opts = parser.parse_args()
     try:
         baseline = json.loads(opts.baseline.read_text(encoding="utf-8-sig")) if opts.baseline else None
-        print(json.dumps(usb(baseline), indent=2))
+        print(json.dumps(usb(baseline, handoff=opts.handoff), indent=2))
     except (OSError, ValueError, subprocess.SubprocessError):
         parser.exit(1, "CP4A console unavailable or inconsistent. No boot inference.\n")
