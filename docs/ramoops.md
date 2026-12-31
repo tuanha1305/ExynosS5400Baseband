@@ -46,6 +46,28 @@ ID for all device reads. A disconnect or transport change fails the check.
 The reader cannot pair devices, initiate connections or switch to another
 transport. Keep endpoints, pairing codes and raw logs out of the repository.
 
+## CP4A Android log history
+
+Android's [BootReceiver](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/BootReceiver.java#250)
+adds a kernel version header and can import several possible sources under
+`SYSTEM_LAST_KMSG`. That header is independent of a timestamped Linux startup
+line inside the saved console. A stored entry can consist of bootloader messages.
+
+```sh
+python3 -m tools.cp4a_history --usb --runtime <reviewed-folder> --init-boot <local-image>
+```
+
+Use `--wireless <IPv4>:<connect-port>` in place of `--usb` for an existing
+wireless transport. The tool checks the current Android session, reads the
+DropBox index before and after two filtered reads, and rejects ambiguous,
+incomplete or changed histories. The on-device filter returns fixed event
+names only. The report contains aggregate counts. No bugreport, raw DropBox
+entries, timestamps, identifiers, addresses or free-form log text are saved.
+Keep the summary private. A size classification cannot identify the image
+contents, previous slot, boot reason or source of a console. Counting entries
+does not establish the number of distinct resets. No matching banner means
+only that the filter found none in the retained data.
+
 ## CP4A entry output
 
 After the [December offline review](../FIRST_BOOT.md#december-cp4a261205008b4-review), keep the uncompressed GKI from the matching factory `boot.img` private. The VM runner checks its digest, the previously reviewed trees and the diagnostic image. Run on Linux with the review toolchain and QEMU.
