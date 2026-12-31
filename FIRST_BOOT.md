@@ -11,6 +11,7 @@
 | [QEMU EFI](docs/efi-xnu.md) | Native XNU passed 20 checkpoints. Prelinked XNU reached root discovery. The md0 guest reached 37 checkpoints, including an EL0 PID 1 that read a fresh 32-byte test file. | The runtime used virtual GICv3, timer and ramfb devices. It did not boot Android hardware or production Apple userspace. |
 | [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
 | [ARM64 entry](docs/entry.md) | 70 QEMU cases. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
+| [QEMU Linux ramoops](docs/ramoops.md) | The original Google kernel recovered console and pmsg markers across a virtual reset in three independent trials. | The virtual machine used a synthetic DTB and test initramfs. Pixel RAM retention and an authorized way to recover early firmware logs remain unverified. |
 
 The physical modem, PCIe link, DMA, radio and storage are outside the entry diagnostic. The EFI and Android samples are separate. The Android v4 file contains a DTB reader only. It cannot launch EFI or XNU.
 
@@ -39,6 +40,8 @@ Stop after reporting the observations. Any change of device state requires a new
 
 ## Acceptance and recovery for a future approved run
 
+The entire Stallion ramoops reservation belongs to Android. Leave it excluded from firmware and XNU allocations. The local USB report tests access without reading log contents. An absent or unreadable file gives no evidence of retention or boot success.
+
 - Confirm model, exact firmware and slot, authorization, verified image provenance, supported temporary transport, image load ranges, observable output and an agreed stop condition. Review the actual candidate digest again. Keep device drivers and DMA disabled during first entry.
 - For the first diagnostic, require an independently observed entry marker and a coherent Stallion DTB report. An EFI milestone additionally requires verified memory ownership and a successful handoff. XNU success requires a distinct kernel checkpoint such as `arm_init`. Never infer these from a host screenshot.
 - Stop on any mismatch, unexpected prompt, missing output or exception. Do not retry automatically or change partitions, slots or verification settings. A diagnostic can park indefinitely. Preserve the visible state and report it to the owner.
@@ -51,6 +54,7 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 
 | Local path | SHA-256 |
 | --- | --- |
+| `build/ramoops/gki.Image` | `64b06bf6d4425ac8fafb6a9389c5a68d6abefc05f8bf855b620a5b5751cc0e72` |
 | `build/first-entry/entry.Image` | `31f925987d4ff7e296a6f10d4b7ce820161ac079cc03ba453b32eb7576562ae7` |
 | `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `12944907d7448c5cee8c97f83fe0ab82e000ff3aa3b8979ddaf389c9ac957e7b` |
 | `build/uefi/StallionReview.efi` | `b635df99708d6f78c299fd83f6e6f985054e60dab98f049846096dd63c7f97d1` |
@@ -62,6 +66,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
 
 ## Test record
+
+The [ramoops experiment](docs/ramoops.md) passed 129 host tests and three rounds of four QEMU cases, spanning 18 Linux guest starts. Each round used a fresh token. The positive run recovered both channels. New VM, absent backend and missing pmsg controls behaved as expected. This experiment used the Google kernel with a test PID 1. It did not exercise XNU or change the EFI firmware.
 
 The USB-C update passed 124 host Python tests, the two pinned Type-C reference checks and the offline factory comparison across four merged trees. This update changed host tools only. The prior QEMU results below cover the existing firmware binaries.
 

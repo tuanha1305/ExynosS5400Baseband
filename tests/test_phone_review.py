@@ -51,11 +51,12 @@ class PhoneReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reg format"):
             phone_review.review(self.read, phone_review.reg)
 
+    @patch("tools.phone_review.ramoops.android", return_value={"physical_retention_verified": False})
     @patch("tools.phone_review.typec.android", return_value={"uart_routing_verified": False})
     @patch("tools.phone_review.uart.android", return_value={"external_capture_verified": False})
     @patch("tools.phone_review.peripherals.display_handoff", return_value={"early_scanout_verified": False})
     @patch("tools.phone_review.ram.collect")
-    def test_stock_usb_baseline(self, collect, display, serial, port):
+    def test_stock_usb_baseline(self, collect, display, serial, port, logs):
         collect.return_value = {"build": self.props["ro.build.id"]}
         self.props.update({"sys.boot_completed": "1", "ro.boot.verifiedbootstate": "green",
                            "ro.boot.vbmeta.device_state": "locked"})
@@ -73,6 +74,8 @@ class PhoneReviewTest(unittest.TestCase):
         display.assert_called_once_with(read)
         serial.assert_called_once_with(read)
         port.assert_called_once_with(read)
+        logs.assert_called_once_with(read)
+        self.assertFalse(result["ramoops"]["physical_retention_verified"])
         self.assertFalse(result["typec"]["uart_routing_verified"])
         self.assertFalse(result["uart"]["external_capture_verified"])
         self.assertFalse(result["android_observations"]["gic_node_present"])
