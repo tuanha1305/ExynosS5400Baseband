@@ -149,6 +149,12 @@ unsigned review_stallion(const void *dt, size_t available, struct boot_fdt *s)
             if (s->memory[i].base == bases[j] && s->memory[i].size == 0x80000000)
                 seen |= 1u << j;
     if (s->count != 4 || seen != 15) issues |= INCOMPLETE_RAM;
+    // ABL is a deny range even when absent. A different extent or unit
+    // address cannot satisfy the pinned Stallion bootloader profile.
+    struct boot_range abl = s->reserved[BOOT_ABL];
+    if (abl.base != STALLION_ABL_START || abl.size != STALLION_ABL_BYTES ||
+        !available_node(dt, fdt_path_offset(dt, STALLION_ABL_NODE)))
+        issues |= INCOMPLETE_EXCLUSIONS;
     for (unsigned i = 0; i < BOOT_RESERVED_COUNT; ++i) {
         struct boot_range r = s->reserved[i];
         if (!r.size || !inside(s, r)) issues |= INCOMPLETE_EXCLUSIONS;

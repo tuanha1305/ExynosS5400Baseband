@@ -37,6 +37,8 @@ The [vendor header check](docs/entry.md#bootloader-memory-evidence) rejects the 
 3. **Observation.** The [Komodo board](https://github.com/Trijal08/UniXNU-komodo/blob/70c3ed2402575c5049cd354e51b803b848b5f9f4/board.toml) uses a [caimito platform description](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Platforms/Google/caimitoPkg/caimito.dsc) with a different RAM assumption and display geometry. Matching the Stallion 1080 x 2424 panel, Exynos UART, GICv3 and 24.576 MHz timer descriptions alone does not confirm early access. Establish an authorized debug capture or verified bootloader display handoff first. An unchanging logo, black screen, USB disconnect or watchdog reset is inconclusive.
 4. **Recovery.** Confirm a current backup, supported recovery path and matching official software before any future test. Recovery after a failed custom boot remains untested.
 
+The [ABL text review](docs/entry.md#bootloader-tree-diagnostics) found no evidence that `dtbdump` is a readable Fastboot variable or that it returns the tree passed to the kernel. Keep the phone in Android. The next useful input is an authorized post-fixup DTB with known provenance and independent evidence of image placement and early output.
+
 ## Repeatable Android observation
 
 With Android already running and an authorized USB cable, run the following on the host. Keep any saved report under the ignored `build/` directory.
@@ -109,10 +111,10 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | --- | --- |
 | `build/first-entry/stock-cp3a.261005.005-boot.img` | `111d6dc158fc2f8fe81124ccb1f54b1da9246b314a54cc0d790b06de3efaeccf` |
 | `build/ramoops/gki.Image` | `64b06bf6d4425ac8fafb6a9389c5a68d6abefc05f8bf855b620a5b5751cc0e72` |
-| `build/first-entry/entry.Image` | `4ee8b9b22fbc3a6d0fc01e1090aae7564a93a89e9f86cc6f1e4f25f72ba9b5a9` |
-| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `d537374070da1cffee9fa46095468ac41f79727f4865a67a4fbe3a8f1f52e505` |
-| `build/uefi/StallionReview.efi` | `b01d2e27840dae287186cdbc526b1dca14df91b5f81c619078a2d04bb9eacc29` |
-| `build/uefi/STALLION_REVIEW.Fv` | `638978e4f5b0015f328e09c375ec9d192670a99df389189ea6586c79df2b06f3` |
+| `build/first-entry/entry.Image` | `f40d9f92ce6108295e40adefb12f57f0b4b70fd9471b4926d0d2333679148f42` |
+| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `bbf13b360ccc2588f92dae36f4419148b999d280f54674323cf466fa9b08e853` |
+| `build/uefi/StallionReview.efi` | `c661eb1bc47684497c2a7c34adb7563fc59a7ef469de1d972aeeda9277a8ad58` |
+| `build/uefi/STALLION_REVIEW.Fv` | `d01f8cb4629d5632d49ca74c5e2effce4d6d53f4767247689e28d2418a32cecd` |
 | `build/bootshim/xnu.Image` | `6ad45400d845a6c65ae39cb4cc0d6ba3b3412828a5c6b37b171aad19808f72e5` |
 | `build/bootshim/xnu.dtb` | `5ca294348517eb0af898508ded634c187b1af7f8dc0a8104fdc40f2b4cb31de0` |
 | `build/bootshim/XnuLoader.efi` | `ff76b1e21bfd86d89a9449b341955f76b67dfc03b17b30bb86144e0b480f694c` |
@@ -123,13 +125,19 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 
 ## Test record
 
+All 204 Python tests passed. The latest review checked 24 DTBs offline across the four MP inputs. The reader identified four unchanged trees, accepted eight modeled descriptions and rejected twelve ABL mismatches. QEMU ran 48 Stallion handoff cases. Ten modeled layouts reached `review_stop` and 38 stopped earlier, including all six wrong ABL cases at EL1 and EL2. No Stallion case entered the kernel.
+
+The 132 ARM64 diagnostic cases, 22 display checks, four virtual ramoops cases and four generic EFI tests passed. All 68 virtual marker logs matched their hashes. Fresh builds reproduced the diagnostic, Stallion EFI application and review FV byte for byte. Generic QEMU firmware still lacks the required Stallion metadata.
+
+The local `build/first-entry/vm-handoff/OFFLINE-ONLY-review.v4` roundtrip produced 20,520,960 bytes with SHA-256 `d46531279c8d09ff81a5687a679e264664289bd1b86401250e1d932fadd96af6`. The digest identifies this VM run only. A new fixture token changes it. The image is unsuitable for any physical transport test. The separate regular diagnostic was rebuilt for the ABL checks. The original stock control remains unchanged.
+
+### Earlier runs
+
 All 200 Python tests passed. The factory reader verified both vendor v4 headers and the ABL diagnostic text against the pinned ZIP. The offline DTB reader saw a single bank and no initrd properties in all four unchanged MP trees. Four temporary augmented copies exercised the four-bank and additional reservation checks. One synthetic FDT reservation intersected the ramdisk and was flagged. No capture from a running bootloader was used.
 
 The USB observation tests bring the Python total to 193. They cover access denial, mixed cell widths, bank crossings, reservations, a changed session, a stale baseline and a marker-shaped directory. The generated exclusion header and 13 artifact digests in the table are unchanged. Keep device-specific results local.
 
 The combined VM block passed at two placements and both exception levels. All 68 marker cases matched their log digests. The separate Stallion review ran 42 cases, with ten synthetic stops at the handoff boundary and 32 rejections. The pinned kernel never executed with a Stallion tree. The 190 Python tests, 132 ARM64 diagnostic runs, 22 screen cases and four virtual ramoops cases passed.
-
-The local `build/first-entry/vm-handoff/OFFLINE-ONLY-review.v4` roundtrip produced 20,520,960 bytes with SHA-256 `c7d996696327e64b1456ad1e277360a7569956af6ef01a98db72b797d245309f`. The digest identifies this VM run only. A new fixture token changes it. The image is unsuitable for any physical transport test. The separate regular diagnostic and original stock control remain unchanged.
 
 The latest 62 entry marker runs yielded 14 matching markers, two direct controls, six expected PID 1 errors and 40 stops. The six additional cases exercised the 50,164,992-byte synthetic ramdisk, a wrong fragment and a reservation on the last page. All log digests matched. The pinned Android 17 ZIP passed the offline fragment check. All 185 Python tests, 132 ARM64 entry cases, 22 display cases and four virtual ramoops cases passed. The ordinary entry image and offline v4 digest are unchanged.
 

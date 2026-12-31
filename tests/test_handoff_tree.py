@@ -57,6 +57,24 @@ class HandoffTreeTest(unittest.TestCase):
                     "ownership_verified", "physical_boot_ready"):
             self.assertFalse(report[key])
 
+    def test_grouped_reg_and_duplicate_across_nodes(self):
+        first = ("/memory@80000000", "reg")
+        rows = [reg(base, ram.BANK_BYTES) for base in ram.BANKS]
+        grouped = b"".join(rows)
+        self.props[first] = grouped
+        with self.assertRaisesRegex(ValueError, "memory bank"):
+            self.result()
+        self.nodes["/"] = [n for n in self.nodes["/"] if not n.startswith("memory@") or n == first[0][1:]]
+        report = self.result()
+        self.assertEqual(report["reported_banks"], 4)
+        self.assertFalse(report["ownership_verified"])
+        self.assertFalse(report["physical_boot_ready"])
+        for raw in (grouped[:-1], rows[0] * 2, rows[1] + rows[0], grouped + rows[0],
+                    rows[0] + reg(ram.BANKS[1], 4096), rows[0] + reg(0, ram.BANK_BYTES)):
+            with self.subTest(raw=raw), patch.dict(self.props, {first: raw}):
+                with self.assertRaisesRegex(ValueError, "memory bank"):
+                    self.result()
+
     def test_table_conflict_and_missing_bounds(self):
         with patch.object(tree, "reservations", return_value=[(0x84000000, 0x84001000)]):
             self.assertEqual(self.result()["initrd_bounds"], "reservation_intersection_needs_review")
@@ -77,6 +95,12 @@ class HandoffTreeTest(unittest.TestCase):
         self.nodes["/"].append("chosen")
         with self.assertRaisesRegex(ValueError, "duplicate"):
             self.result()
+
+    def test_abl_unit_address_must_match(self):
+        for name in ("abl", "abl@f8700000"):
+            with self.subTest(name=name), patch.dict(self.nodes, {tree.RESERVED: [name]}):
+                with self.assertRaisesRegex(ValueError, "ABL unit"):
+                    self.result()
 
     def test_file_boundaries_rejected_before_libfdt(self):
         with tempfile.TemporaryDirectory() as temp:

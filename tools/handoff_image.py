@@ -24,9 +24,16 @@ def expected_results():
     return results
 
 
+def expected_audits():
+    outcomes = {"stock": "stock", "synthetic": "modeled", "moved": "modeled",
+                "abl-base": "rejected-abl", "abl-length": "rejected-abl", "abl-node": "rejected-abl"}
+    return {f"mp-{i}-{case}": result for i in range(4) for case, result in outcomes.items()}
+
+
 def validate(report, probe, image, trees):
     if (report.get("passed") is not True or report.get("kernel_entered") is not False or
             report.get("physical_boot_ready") is not False or report.get("cases") != expected_results() or
+            report.get("host_tree_audit") != expected_audits() or
             report.get("kernel_sha256") != ramoops_vm.GKI or report.get("stock_inputs") != trees or
             len(set(trees)) != 4 or report.get("fixture_bytes") != len(image) or
             report.get("probe_sha256") != review_image.sha(probe) or

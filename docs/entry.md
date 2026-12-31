@@ -14,7 +14,7 @@ The [shared reviewer](../boot/uefi/StallionPkg/Review.c) parses the bounded tree
 | 0x02 | Wrong board |
 | 0x04 / 0x08 / 0x10 | UART, GIC or timer mismatch respectively |
 | 0x20 | Missing or unexpected RAM banks |
-| 0x40 | Missing, overlapping or out-of-bank no-map regions |
+| 0x40 | Missing, overlapping or out-of-bank no-map regions, or ABL identity or extent mismatch |
 | 0x80 | Missing or incompatible display description |
 | 0x100 | Invalid initial state, pointer, header or placement |
 
@@ -42,6 +42,8 @@ For CP3A.261005.005, [the offline reader](../tools/bootloader.py) checks the boo
 
 The ARM64 placement and EFI display reviewers reject intersections with these intervals even if the incoming tree omits them. The GCF entry for ABL spans `[0xf8800000, 0xf8c00000)`. The USB review compares the actual `reg` property when readable. An inaccessible property leaves `abl_reg_matches_gcf` null. A matching node name alone supplies no length. Even a match leaves the boot-time owner and the lifetime of each reservation unresolved.
 
+The shared ARM64 and EFI board review now requires the active `abl@f8800000` no-map node and a matching 4 MiB extent. This is a consistency check against the pinned GCF. The older positive VM fixture put a small dummy ABL node in a high bank. That placement could pass the old board test despite contradicting the offline evidence. The corrected fixture models the GCF range as metadata only. At EL1 and EL2 each of three independent changes to the node name, base and length must produce `0x40` and park before copying the tree.
+
 ABL contains splash labels for multiple resolutions as well as `boot` and fastboot protocol strings. These labels establish neither the active scanout nor the availability or authorization of a temporary boot command. The offline packer requires the pinned bootloader report and the complete test record. All extracted components stay local.
 
 ### Bootloader tree diagnostics
@@ -49,6 +51,8 @@ ABL contains splash labels for multiple resolutions as well as `boot` and fastbo
 The digest-pinned Stallion ABL contains a `dtbdump` label, status and mode-change messages, a staged-file hint, and strings for memory and initrd properties. The [bootloader reader](../tools/bootloader.py) checks for exact string boundaries and records the results under `bootloader_package.tree_diagnostics`. These are independent observations. They establish neither an available OEM command on retail hardware nor when a tree would be captured. The [AOSP Fastboot protocol](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fastboot/README.md) describes reads of client variables and transfers of previously staged data. The [host implementation](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fastboot/fastboot.cpp) does not establish support for any Stallion-specific variable.
 
 Treat the enable and disable references as a potential state change. A status message cannot establish that calling an OEM command without arguments is read-only. No device command, mode transition or staged-file transfer is part of the offline review. Never request unspecified staged data.
+
+The public protocol defines a generic variable read. No reviewed source establishes a Stallion variable named `dtbdump`. The standalone string in ABL gives no binding to the variable service. Do not infer that a status query would capture or return a DTB.
 
 For an independently supplied, authorized raw DTB, store it only under ignored local storage. The [offline reader](../tools/handoff_tree.py) accepts a single complete DTB up to 2 MiB. The input can contain sensitive device data. Never attach it to an issue, upload it to CI or commit it. To reproduce the factory control with a local libfdt installation, run
 
@@ -172,6 +176,8 @@ After preparing the stock trees and GKI, run the following in the Linux build en
 ```sh
 python3 tools/entry_handoff.py --edk2 .work/mu-core
 ```
+
+Before packaging, the harness requires 24 host checks using libfdt. For each of the four MP inputs it checks the original, two augmented versions and three malformed ABL versions. The normal synthetic case uses separate memory nodes following the names observed in Android. The relocated case puts four descriptors in one `reg` property. Both layouts use modeled sizes. The reader checks the first unit address, tuple boundaries, allowed banks and uniqueness across all memory nodes. A reserved region still requires a single descriptor. An unrelated parse error fails the ABL test.
 
 The four unchanged trees return `0xe0` at both levels. Only copies with modeled banks, exclusions, display metadata and initrd bounds reach `review_stop`. The extra tests cover wrong board, stale marker, absent or short ramdisk, invalid checksums and lengths, and conflicts at the source DTB, gap, kernel tail and last ramdisk page. A DTB inside the alignment gap must leave the stack untouched. This test says nothing about whether a phone bootloader can safely place the block in the first place.
 

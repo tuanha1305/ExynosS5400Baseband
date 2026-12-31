@@ -9,9 +9,11 @@ import tempfile
 import zlib
 
 if __package__:
-    from . import first_entry, review_image
+    from . import bootloader, first_entry, ram, review_image
 else:
+    import bootloader
     import first_entry
+    import ram
     import review_image
 
 WIDTH, HEIGHT, PITCH = 1080, 2424, 4352
@@ -19,6 +21,7 @@ RAM_BASE, FRAME, SIZE, GUARD = 0x40000000, 0x82000000, 0xb00000, 4096
 FB = "/chosen/framebuffer@82000000"
 DECON = "/drmdecon@19470000"
 PANEL = "/gs-drm-connector/panel@0"
+ABL = f"/reserved-memory/abl@{bootloader.ABL[0]:x}"
 OUT = first_entry.OUT / "vm-screen"
 # Reviewed RGB scanlines including the PNG zero filter byte on each row.
 EXPECTED = {
@@ -31,12 +34,28 @@ def put(dt, kind, *args):
     subprocess.run(["fdtput", "-t", kind, dt, *args], check=True)
 
 
-def fixture(dt):
+def fixture(dt, *, abl_node=ABL, split_banks=False):
     # Model missing banks and exclusions as metadata only. The VM backs just
     # the low slice used for the test image, tree and scratch surface.
-    put(dt, "x", "/memory@80000000", "reg", "0", "80000000", "80000000",
-        "8", "80000000", "80000000", "9", "0", "80000000", "9", "80000000", "80000000")
-    for i, name in enumerate(("abl", "pkvm_guest_firmware", "sec_dram", "sec_pt")):
+    cells = []
+    for base in ram.BANKS:
+        desc = [f"{base >> 32:x}", f"{base & 0xffffffff:x}", f"{ram.BANK_BYTES:x}"]
+        if split_banks:
+            if base == ram.BANKS[0]:
+                continue  # Keep the original single bank from the MP tree.
+            node = f"/memory@{base:x}"
+            subprocess.run(["fdtput", "-c", dt, node], check=True)
+            put(dt, "s", node, "device_type", "memory")
+            put(dt, "x", node, "reg", *desc)
+        else:
+            cells.extend(desc)
+    if cells:
+        put(dt, "x", "/memory@80000000", "reg", *cells)
+    start, end = bootloader.ABL
+    subprocess.run(["fdtput", "-c", dt, abl_node], check=True)
+    put(dt, "x", abl_node, "reg", "0", f"{start:x}", f"{end-start:x}")
+    put(dt, "x", abl_node, "no-map")
+    for i, name in enumerate(("pkvm_guest_firmware", "sec_dram", "sec_pt"), 1):
         node = "/reserved-memory/" + name
         subprocess.run(["fdtput", "-c", dt, node], check=True)
         put(dt, "x", node, "reg", "9", f"{0x200000 + 0x2000*i:x}", "1000")

@@ -10,11 +10,12 @@ import tempfile
 import threading
 
 if __package__:
-    from . import entry_signal as signal, entry_screen as screen, first_entry, ramoops_vm, xnu_virt
+    from . import entry_signal as signal, entry_screen as screen, first_entry, handoff_tree, ramoops_vm, xnu_virt
 else:
     import entry_signal as signal
     import entry_screen as screen
     import first_entry
+    import handoff_tree
     import ramoops_vm
     import xnu_virt
 
@@ -30,6 +31,7 @@ CASES = {
     "checksum": (0, 0), "oversize": (0, 0), "empty-config": (0, 0), "stale": (0, 0),
     "gap": (0, 1), "kernel-tail": (0, 1), "ramdisk-end": (0, 8),
     "tree-conflict": (0, 2), "tree-in-gap": (0x100, SKIP),
+    "abl-base": (0x40, 0), "abl-length": (0x40, 0), "abl-node": (0x40, 0),
 }
 
 
@@ -38,7 +40,12 @@ def configure(folder, raw, case, base, total, initrd):
     path.write_bytes(raw)
     if case == "stock":
         return raw, initrd
-    screen.fixture(path)
+    screen.fixture(path, split_banks=case != "moved",
+                   abl_node="/reserved-memory/abl@f8700000" if case == "abl-node" else screen.ABL)
+    if case == "abl-base":
+        screen.put(path, "x", screen.ABL, "reg", "0", "f8700000", "400000")
+    if case == "abl-length":
+        screen.put(path, "x", screen.ABL, "reg", "0", "f8800000", "1000")
     if case == "wrong-board":
         screen.put(path, "s", "/", "model", "OTHER")
     if case == "stale":
@@ -145,7 +152,26 @@ def exercise(folder, image, source, initrd, case, el, token, offsets, base):
             guest.wait()
 
 
-def run(core):
+AUDIT = ("stock", "synthetic", "moved", "abl-base", "abl-length", "abl-node")
+
+
+def audit(path, case, library):
+    try:
+        info = handoff_tree.inspect(path, library)
+    except handoff_tree.AblMismatch:
+        if case.startswith("abl-"):
+            return "rejected-abl"
+        raise
+    fields = ("reported_banks", "extra_no_map", "initrd_bounds", "simple_framebuffers")
+    expected = (1, 0, "absent", 0) if case == "stock" else (4, 4, "within_inferred_bank", 1)
+    if (case.startswith("abl-") or tuple(info[key] for key in fields) != expected or
+            info["missing_reference_nodes"] or info["additional_unclassified"] or
+            info["ownership_verified"] or info["physical_boot_ready"]):
+        raise ValueError("offline tree disagrees with handoff fixture")
+    return "stock" if case == "stock" else "modeled"
+
+
+def run(core, library="libfdt.so.1"):
     OUT.mkdir(parents=True, exist_ok=True)
     report = OUT / "handoff.json"
     report.write_text('{"passed":false}\n')
@@ -154,7 +180,7 @@ def run(core):
     if [hashlib.sha256(tree).hexdigest() for tree in trees] != hashes:
         raise ValueError("unexpected stock trees")
     kernel = (ramoops_vm.OUT / "gki.Image").read_bytes()
-    cases = {}
+    cases, audits = {}, {}
     with tempfile.TemporaryDirectory(dir=OUT) as temp:
         folder = Path(temp)
         token = secrets.token_hex(6)
@@ -166,15 +192,19 @@ def run(core):
         symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
         offsets = {s.split()[-1]: int(s.split()[0], 16) for s in symbols if len(s.split()) == 3}
         for index, tree in enumerate(trees):
-            for case in (CASES if index == 0 else ("stock", "synthetic")):
+            for case in (CASES if index == 0 else AUDIT):
                 base = BASE + (32 << 20) if case == "moved" else BASE
                 src, rd = configure(folder, tree, case, base, len(image), initrd)
+                if case in AUDIT:
+                    audits[f"mp-{index}-{case}"] = audit(folder / "input.dtb", case, library)
+                if index and case not in ("stock", "synthetic"):
+                    continue
                 for el in (1, 2):
                     key = f"mp-{index}-{case}-el{el}"
                     print(key, flush=True)
                     cases[key] = exercise(folder, image, src, rd, case, el, token, offsets, base)
     (OUT / "review-probe.bin").write_bytes(probe)
-    report.write_text(json.dumps(dict(passed=True, cases=cases, kernel_entered=False,
+    report.write_text(json.dumps(dict(passed=True, cases=cases, host_tree_audit=audits, kernel_entered=False,
                                       physical_boot_ready=False, fixture_bytes=len(image),
                                       fixture_sha256=hashlib.sha256(image).hexdigest(),
                                       probe_sha256=hashlib.sha256(probe).hexdigest(),
@@ -185,4 +215,6 @@ def run(core):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--edk2", required=True, type=Path)
-    run(cli.parse_args().edk2.resolve())
+    cli.add_argument("--libfdt", default="libfdt.so.1")
+    args = cli.parse_args()
+    run(args.edk2.resolve(), args.libfdt)

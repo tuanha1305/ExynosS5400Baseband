@@ -20,6 +20,10 @@ MAX_DTB = 2 << 20
 RESERVED = "/reserved-memory"
 
 
+class AblMismatch(ValueError):
+    """An ABL node disagrees with the pinned bootloader metadata."""
+
+
 def interval(raw):
     if not raw or len(raw) != 12:
         raise ValueError("expected one 64/32-bit memory descriptor")
@@ -62,12 +66,15 @@ def inspect_tree(tree):
         is_memory = tree.prop(node, "device_type", optional=True) == b"memory\0"
         if not (is_memory or node.startswith("/memory@")):
             continue
-        lo, hi = interval(tree.prop(node, "reg"))
-        if (not is_memory or node.lower() != f"/memory@{lo:x}" or lo not in ram.BANKS or
-                lo in banks or hi - lo != ram.BANK_BYTES or
+        raw = tree.prop(node, "reg")
+        if (not is_memory or not raw or len(raw) % 12 or len(raw) > 12 * len(ram.BANKS) or
                 tree.prop(node, "status", optional=True) not in (None, b"ok\0", b"okay\0")):
             raise ValueError("unexpected memory bank")
-        banks.add(lo)
+        for i, (lo, size) in enumerate(struct.iter_unpack(">QI", raw)):
+            if ((i == 0 and node.lower() != f"/memory@{lo:x}") or
+                    lo not in ram.BANKS or lo in banks or size != ram.BANK_BYTES):
+                raise ValueError("unexpected memory bank")
+            banks.add(lo)
     if not banks:
         raise ValueError("missing RAM description")
 
@@ -82,6 +89,8 @@ def inspect_tree(tree):
         name = path.rsplit("/", 1)[-1]
         if name in names:
             raise ValueError("duplicate reserved memory")
+        if name.split("@", 1)[0] == "abl" and name != f"abl@{bootloader.ABL[0]:x}":
+            raise AblMismatch("unexpected ABL unit address")
         names.add(name)
         raw = tree.prop(path, "reg", optional=True)
         if raw is None:
@@ -100,7 +109,7 @@ def inspect_tree(tree):
                     any(a < hi and lo < b for a, b in extra.values())):
                 raise ValueError("invalid additional reservation")
             if name.startswith("abl@") and (lo, hi) != bootloader.ABL:
-                raise ValueError("ABL differs from GCF")
+                raise AblMismatch("ABL differs from GCF")
             extra[name] = (lo, hi)
         else:
             unknown += 1

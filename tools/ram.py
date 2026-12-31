@@ -107,8 +107,15 @@ def header():
         items = "".join(f"    {{0x{a:x}ULL, 0x{b:x}ULL}},\n" for a, b in intervals)
         return f"static const struct interval {name}[] = {{\n{items}}};\n"
 
+    abl, end = bootloader.ABL
+    node = f"abl@{abl:x}"
+    if node not in EXTRA or bootloader.ABL not in bootloader.EXCLUSIONS:
+        raise ValueError("inconsistent ABL exclusion profile")
     return (array("dram", RANGES) + array("fixed_reservations", fixed_reservations()) +
-            array("firmware_exclusions", bootloader.EXCLUSIONS))
+            array("firmware_exclusions", bootloader.EXCLUSIONS) +
+            f'#define STALLION_ABL_NODE "/reserved-memory/{node}"\n'
+            f"#define STALLION_ABL_START 0x{abl:x}ULL\n"
+            f"#define STALLION_ABL_BYTES 0x{end-abl:x}ULL\n")
 
 
 if __name__ == "__main__":

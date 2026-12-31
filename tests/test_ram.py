@@ -1,5 +1,6 @@
 import json
 import unittest
+from unittest.mock import patch
 
 from tools import ram
 
@@ -77,3 +78,11 @@ Node 0, zone Movable
         fixed, firmware = header.split("firmware_exclusions")
         self.assertNotIn("0xf8800000", fixed)
         self.assertIn("{0xf8800000ULL, 0xf8c00000ULL}", firmware)
+        self.assertIn('#define STALLION_ABL_NODE "/reserved-memory/abl@f8800000"', firmware)
+        self.assertIn("#define STALLION_ABL_START 0xf8800000ULL", firmware)
+        self.assertIn("#define STALLION_ABL_BYTES 0x400000ULL", firmware)
+
+    def test_generation_rejects_divergent_abl_profiles(self):
+        for key, bad in (("ABL", (0xf8800000, 0xf8801000)), ("EXCLUSIONS", ())):
+            with patch.object(ram.bootloader, key, bad), self.assertRaisesRegex(ValueError, "ABL"):
+                ram.header()
