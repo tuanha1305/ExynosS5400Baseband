@@ -51,6 +51,15 @@ The [display comparison](docs/uefi.md#december-cp4a-display-route) checks the pa
 
 A matching window provides geometry only. A display DMA address cannot establish a writable CPU mapping. Command-mode refresh also needs evidence that the panel receives a new frame after the handoff. Never use its packed end coordinates as an address. Before a hardware attempt, require evidence of writable memory, pitch, format, cache policy and an observable panel refresh, or an independently verified external console. Leave the USB role and serial configuration unchanged.
 
+The [runtime screen replay](docs/uefi.md#cp4a-runtime-screen-replay) passed
+34 QEMU cases at EL1 and EL2. The unmodified capture left the virtual display
+unchanged. Only the two synthetic framebuffer and owner cases displayed the
+diagnostic. The report `build/cp4a/runtime-screen/result.json` has SHA-256
+`7046409ecf23eae2a4d66d783f726b968822f2f151c153113b756eb8f9381564`.
+The display source checks do not authorize a boot or any memory access on a
+phone. Do not substitute a Linux plane capability or an ABL window number for a
+boot-time framebuffer descriptor.
+
 ### CP4A diagnostic output
 
 **QEMU only.** The [output test](docs/ramoops.md#cp4a-entry-output) carried all six expected diagnostic values through a warm reset at EL1 and EL2. Two runs without a persistent backend recovered nothing. Two direct Linux boots rejected the unchanged placeholder. The eight instrumented runs matched the corresponding registers of the unmodified `entry.Image` on identical input trees. The local report is `build/cp4a/output/result.json`. The earlier CP3A comparison covered 68 entry signal cases and four virtual ramoops controls.

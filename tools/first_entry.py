@@ -50,7 +50,7 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
                   or out.resolve() in (OUT.resolve(), (ROOT / "build/cp4a").resolve())):
         raise ValueError("expected isolated CP4A QEMU early log build")
     stopped_relay = relay and runtime_abl_end is not None
-    if runtime_abl_end is not None and (not cp4a or fixture or
+    if runtime_abl_end is not None and (not cp4a or signal or
                                          out.resolve() in (OUT.resolve(), (ROOT / "build/cp4a").resolve())):
         raise ValueError("runtime ABL review requires a separate stopped CP4A build")
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != dxe.BASECORE:
@@ -82,6 +82,8 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
         target.append("-DSTALLION_RELAY_STOP")
     if screen:
         target.append("-DSTALLION_ENTRY_SCREEN")
+        if runtime_abl_end is not None:
+            target.append("-DSTALLION_RUNTIME_SCREEN")
     if signal:
         target.extend(["-DSTALLION_VM_SIGNAL", f'-DVM_TOKEN="{signal_token}"'])
         if cp4a:
@@ -131,7 +133,7 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
 
 
 def exercise(image, parked, dt, base, el2, expected, *, pointer=None, extra=0, linux=False,
-             layout=None, screen_ram=None):
+             layout=None, screen_ram=None, monitor=None):
     # The VM sees the raw image at two different placements. Set x0 before
     # executing its first instruction, exactly as a Linux loader would.
     machine = "virt,virtualization=on" if el2 else "virt"
@@ -153,8 +155,12 @@ def exercise(image, parked, dt, base, el2, expected, *, pointer=None, extra=0, l
     else:
         cmd.extend(["-device", f"loader,file={image},addr={base:#x},cpu-num=0,force-raw=on",
                     "-device", f"loader,file={dt},addr={tree:#x},force-raw=on"])
+    if monitor is not None:
+        if linux or screen_ram is None or image.read_bytes()[56:60] != b"QEMU":
+            raise ValueError("scanout needs a VM screen fixture")
+        cmd.extend(monitor.arguments())
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
-        watchdog = threading.Timer(6, vm.kill)
+        watchdog = threading.Timer(15 if monitor else 6, vm.kill)
         watchdog.start()
         try:
             def ask(command):
@@ -162,6 +168,8 @@ def exercise(image, parked, dt, base, el2, expected, *, pointer=None, extra=0, l
 
             if not ask("?").startswith(("T05", "S05")):
                 raise RuntimeError("QEMU failed to stop")
+            if monitor is not None:
+                monitor.before()
             if not linux:
                 regs = bytearray.fromhex(ask("g"))
                 struct.pack_into("<4Q", regs, 0, arg, extra, 0, 0)
@@ -182,6 +190,8 @@ def exercise(image, parked, dt, base, el2, expected, *, pointer=None, extra=0, l
                 raise RuntimeError(f"layout {result[22]:#x}, expected {layout:#x}")
             if expected != 0x100 and result[31] != base + image.stat().st_size:
                 raise RuntimeError("stack did not return to the image boundary")
+            if monitor is not None:
+                monitor.after()
         finally:
             watchdog.cancel()
             vm.kill()

@@ -44,6 +44,51 @@ The [Linux DMA guide](https://docs.kernel.org/core-api/dma-api-howto.html) disti
 
 The VM negative controls include missing, duplicated or disabled SysMMUs, a different DMA group, an invalid specifier, contradictory TE metadata and unverified address translations. A dedicated framebuffer owner succeeds with the synthetic physical region alone. Adding an `iommu-addresses` property with the same numeric base makes the review fail and leaves the guarded surface unchanged. These tests run in guest RAM with no physical refresh. Hardware review still needs a boot-time CPU address and ownership record, the exact pixel layout and cache policy, and an independent observation of frame transfer.
 
+### CP4A runtime screen replay
+
+Run the [panel reader](../tools/cp4a_panel.py) against a previously authorized
+Android shell with privileged read access, the matching factory inputs in
+`build/cp4a/inputs` and libfdt. Use either `--usb` or an already connected
+`--wireless <IPv4>:<connect-port>`. Keep the resulting report private.
+
+```sh
+python3 -m tools.cp4a_panel --usb --libfdt .work/fdt.dll
+```
+
+The reader compares the ordered DPP source nodes, ports and attributes in the
+four factory MP trees with the running FDT in memory. It checks the DPP0 driver
+link, advertised connector modes and ABL messages about the DPP0 probe and
+the two DSC encoders. Google's [DECON driver](https://android.googlesource.com/kernel/google-modules/display/samsung/+/7c85852984eab7b41d30f004d555a18a75d36d5f/exynos_drm_decon.c#2359)
+walks the `dpps` references. The [DPP driver](https://android.googlesource.com/kernel/google-modules/display/samsung/+/7c85852984eab7b41d30f004d555a18a75d36d5f/exynos_drm_dpp.c#1226)
+reads `dpp,id`, `attr` and `port`. The ABL attribute comparison is numerical
+only. The reader cannot establish a shared bit definition between ABL and
+Linux, select a window source, infer boot refresh from DRM modes or recover
+a CPU framebuffer address from these values.
+
+On Linux, run the [ARM64 screen replay](../tools/cp4a_scanout.py) with the
+existing private runtime capture. This step has no ADB transport.
+
+```sh
+python3 -m tools.cp4a_scanout --edk2 .work/mu-core --capture build/private/cp4a/runtime-magisk
+```
+
+The host configures QEMU virt ramfb through its private
+[QTest socket](https://www.qemu.org/docs/master/devel/testing/qtest.html) and
+[fw_cfg](https://www.qemu.org/docs/master/specs/fw_cfg.html) before releasing
+the CPU. All device accesses here use the virtual platform. The VM-only test
+header, scratch descriptor and screen layout are independent of phone addresses.
+QMP reads the display before entry and at the park breakpoint. A separate
+shared RAM comparison checks both guards, row padding and unused storage.
+
+The captured tree alone must leave the display unchanged. For the positive
+control the host adds a synthetic simple framebuffer and dedicated owner to a
+temporary copy. Only this build enables the extra source checks and renderer.
+The normal offline entry binary remains unchanged. Each EL has one displayed
+card and 16 unchanged controls including the missing owner, malformed DPP
+references, unknown mappings, wrong format and an unsupported pitch. The
+exported PNGs come from the same RGB rows independently verified via QMP.
+The display is virtual and no XNU kernel is started in this experiment.
+
 ### Checking Stallion display ownership
 
 The [module check](../tools/display_module.py) runs inside the pinned factory inspection with `--boot-layout`. It reads the single platform fragment of `vendor_kernel_boot.img` in memory, keeping the other vendor image's 16 KiB variant separate. It checks that the module list names both the Staea panel and Exynos DRM, validates their AArch64 ELF identification and checks the DRM module for the DECON handover, memory-region and reserved-memory lookup markers. The report includes a digest for comparison. These are static strings. They cannot show whether a particular boot ran the handover path.

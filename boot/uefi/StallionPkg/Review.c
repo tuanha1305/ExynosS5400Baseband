@@ -146,6 +146,32 @@ static int primary_route(const void *dt)
 
 // read_boot_fdt has already established one active simple-framebuffer and
 // resolved its optional owner. A DECON link alone has no stride or format.
+#ifdef STALLION_RUNTIME_SCREEN
+// Additional checks for the captured-tree QEMU screen experiment. A DPP
+// phandle identifies a possible source, never a live window or an address.
+static int runtime_sources(const void *dt, int decon)
+{
+    int len;
+    const fdt32_t *refs = fdt_getprop(dt, decon, "dpps", &len);
+    if (!refs || len != 14 * 4 || !match(dt, decon, "max_win", (uint32_t[]){14}, 1))
+        return 0;
+    for (uint32_t i = 0; i < 14; ++i) {
+        uint32_t handle = fdt32_ld(refs + i);
+        int node = fdt_node_offset_by_phandle(dt, handle);
+        if (!available_node(dt, node) || !display_target(dt, decon, NULL, node, 0) ||
+            !string_is(dt, node, "compatible", "samsung,exynos-dpp") ||
+            !match(dt, node, "dpp,id", &i, 1) || mapping_unknown(dt, node) ||
+            fdt_getprop(dt, node, "memory-region", NULL))
+            return 0;
+        if (i == 0 && (node != fdt_path_offset(dt, "/drmdpp@19900000") ||
+                       !match(dt, node, "port", (uint32_t[]){0}, 1) ||
+                       !match(dt, node, "attr", (uint32_t[]){0x6d0867}, 1)))
+            return 0;
+    }
+    return 1;
+}
+#endif
+
 static int display_links(const void *dt)
 {
     int decon = fdt_path_offset(dt, "/drmdecon@19470000");
@@ -174,6 +200,10 @@ static int display_links(const void *dt)
 #endif
     int len;
     const fdt32_t *link = fdt_getprop(dt, fb, "memory-region", &len);
+#ifdef STALLION_RUNTIME_SCREEN
+    if (!link || !runtime_sources(dt, decon) || !display_target(dt, fb, "panel", panel, 1))
+        return 0;
+#endif
     if (!link) return !fdt_getprop(dt, decon, "memory-region", NULL);
     if (len != 4) return 0;
     uint32_t handle = fdt32_ld(link);

@@ -64,6 +64,11 @@ def fixture(dt, *, abl_node=ABL, split_banks=False, cp4a=False):
         else:
             put(dt, "x", node, "reg", "9", f"{0x200000 + 0x2000*i:x}", "1000")
         put(dt, "x", node, "no-map")
+    add_framebuffer(dt)
+
+
+def add_framebuffer(dt):
+    """Add only the synthetic QEMU surface, preserving existing memory metadata."""
     subprocess.run(["fdtput", "-c", dt, FB], check=True)
     put(dt, "s", FB, "compatible", "simple-framebuffer")
     put(dt, "s", FB, "format", "x8r8g8b8")
