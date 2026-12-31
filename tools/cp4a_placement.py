@@ -216,8 +216,10 @@ def check_guest_el(log, el):
 
 
 def exercise(folder, cmd, machine, layout, offset, el, *, review=None, collision=False, transition=False,
-             relay=None):
-    live_tree = review is not None
+             relay=None, park_check=None):
+    live_tree = review is not None or park_check is not None
+    if park_check is not None and (review is not None or collision or transition):
+        raise ValueError("direct parked diagnostic only")
     base, pointer = layout.image[0], layout.tree_window[0] + offset
     if offset not in layout.offsets:
         raise ValueError("outside tree window")
@@ -264,6 +266,9 @@ def exercise(folder, cmd, machine, layout, offset, el, *, review=None, collision
             if (start[32] != base or start[:4] != (pointer, 0, 0, 0) or start[33] & 0x3cf != 0x3c1 + 4*el or
                     ask(f"m{pointer:x},8") != struct.pack(">II", 0xd00dfeed, layout.tree_size).hex()):
                 raise ValueError("unexpected guest entry")
+            if park_check is not None:
+                park_check(ask, start)
+                return None
             if live_tree:
                 syms, token = review
                 for point in ("review_stop", "parked"):

@@ -194,6 +194,22 @@ checks, including 12 diskless GKI boots. **STOP** before custom boot.
 Firmware ownership and physical early output remain unverified. No
 boot image, partition or recovery change was needed.
 
+### CP4A diagnostic access review
+
+**QEMU only.** The [host memory trace](docs/entry.md#cp4a-diagnostic-memory-trace)
+passed ten diagnostic runs and two restored-byte controls across EL1 and EL2.
+The deepest store was 1,040 bytes below the top of the 16 KiB stack.
+Only the successful stopped relay also wrote to its embedded DTB workspace.
+A separate simulated timeout retained the entry and tree inspection
+checkpoints after the guest exited. The local summary
+`build/cp4a/access/result.json` has SHA-256
+`a9bd17162398ea3b5f97856176c0958707389e7e6c2e1187d9b5c82174eb853f`.
+
+**STOP** before a hardware attempt. The stack can be written before the
+diagnostic detects a conflict. The bootloader must already provide the
+whole writable image. The host trace cannot record a hang on the phone.
+This test requires no hardware action or Android recovery.
+
 ### December stock recovery files
 
 Use the [stock file checker](tools/cp4a_recovery.py) before reviewing any change to the installed Android system. It extracts only eight pinned factory images under the ignored `build/private/cp4a/recovery/` directory. It never replaces an existing file. Keep the original ZIP and a separate backup of personal data.

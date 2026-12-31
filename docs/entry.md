@@ -420,3 +420,46 @@ tables in the diskless virt guest and compare the inferred DTB offset
 with x0 captured at GKI entry. Both ends of the admissible offset range
 matched at EL1 and EL2. Marked guests matched the relocated copy. Neither
 the recorded phone DTB nor the Android tables are supplied to running Linux.
+
+### CP4A diagnostic memory trace
+
+Run the [access review](../tools/cp4a_access.py) on a little-endian Linux
+host with plugin-enabled QEMU 8.2.2, a host C compiler, LLVM, dtc, libfdt
+and the pinned Mu checkout. Use the exact upstream
+[QEMU v8.2.2 plugin header](https://raw.githubusercontent.com/qemu/qemu/v8.2.2/include/qemu/qemu-plugin.h).
+The tool verifies its SHA-256 before compilation. It uses the private
+snapshot above. Only local test artifacts are produced.
+
+```sh
+python3 -m tools.cp4a_access --edk2 .work/mu-core \
+    --snapshot build/private/cp4a/runtime-magisk/isolated-memory \
+    --kernel build/private/cp4a/gki.Image --header .work/qemu-plugin.h
+```
+
+The [host plugin](../tests/entry_trace.c) observes completed guest data
+accesses with QEMU TCG in single-vCPU mode. It tracks executed entry
+points in order and counts reads, writes and the deepest stack store.
+The host supplies the initial PC and x0 from the stock placement model.
+The diagnostic uses its own image and input DTB. The stopped relay may
+also read the first 64 bytes of the bundled GKI. The only permitted stores
+are to the embedded 16 KiB stack and, in the relay, the DTB workspace.
+MMIO, address translation discrepancies, accesses outside those limits
+and execution outside the prefix fail the check. No captured tree reaches
+a running guest kernel.
+
+| Case at both EL1 and EL2 | Required observation |
+| --- | --- |
+| Short DTB header | Entry only, no stack or workspace stores |
+| Diagnostic | Tree inspection, stack stores only |
+| Interrupted relay | Stop before relay measurement, recover prior checkpoints after QEMU exits |
+| Last-byte initrd collision | Reach measurement, reject before reading the GKI or copying the tree |
+| Stopped relay | Reach copy, compare the resulting DTB against the host reconstruction |
+| Synthetic negative control | Detect both stores to a disallowed byte even though its final value matches the original |
+
+The map in the temporary directory contains private bounds. The host
+retains only aggregate counters and checkpoint names. On a caught guest
+failure the report stays failed even if it has a partial trace. Abrupt
+termination of the host process can still lose that trace. This cannot
+capture physical bootloader activity, DMA, or an access that faults before
+the callback. The observed stack depth is specific to these binaries and
+inputs. Keep the full stack allocation.
