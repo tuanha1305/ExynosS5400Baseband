@@ -83,9 +83,10 @@ def check_images(outer, libfdt, board, build, radio, index, digest, *, boot=Fals
     layout = {}
     if boot:
         if __package__:
-            from . import boot_layout, uefi
+            from . import boot_layout, display_module, uefi
         else:
             import boot_layout
+            import display_module
             import uefi
         if build != boot_layout.BUILD:
             raise ValueError("boot layout check requires the pinned Android 17 build")
@@ -111,6 +112,8 @@ def check_images(outer, libfdt, board, build, radio, index, digest, *, boot=Fals
     result = compare(data["dtbo.img"], data["vendor_kernel_boot.img"], libfdt, board, index)
     report = {"stock_tree": result, "modem_image": data["modem.img"]}
     if boot:
+        report["display_module"] = display_module.profile(data["vendor_kernel_boot.img"],
+                                                          layout["vendor_kernel_boot.img"])
         if [s for s in lines if s.startswith("require version-bootloader=")] != [
                 "require version-bootloader=" + boot_layout.BOOTLOADER]:
             raise ValueError("unexpected bootloader requirement")

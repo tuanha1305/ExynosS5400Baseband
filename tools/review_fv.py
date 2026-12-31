@@ -23,7 +23,7 @@ def build(core, out):
     (work / "Conf").mkdir(exist_ok=True)
     for name in ("Stallion.dsc", "Stallion.fdf", "StallionReview.inf", "ReviewApp.c", "Review.c", "Review.h"):
         shutil.copy(uefi.SOURCE / "StallionPkg" / name, pkg)
-    for name in ("boot_fdt.h", "boot_fdt.c", "ranges.h", "gop.h"):
+    for name in ("boot_fdt.h", "boot_fdt.c", "ranges.h", "display_ranges.h", "gop.h"):
         shutil.copy(uefi.SOURCE / name, pkg)
     (pkg / "stallion_ranges.inc").write_text(ram.header(), encoding="ascii")
     width, height, _ = uefi.display_profile()
@@ -51,8 +51,9 @@ def check(core, inputs, library, out):
     dtc = core / "MdePkg/Library/BaseFdtLib/libfdt/libfdt"
     sources = ("fdt", "fdt_check", "fdt_ro", "fdt_rw", "fdt_wip")
     probe = out / "review-test"
+    (out / "stallion_ranges.inc").write_text(ram.header(), encoding="ascii")
     subprocess.run([os.environ.get("CLANG", "clang"), "-std=gnu11", "-I", dtc, "-I", source,
-                    "-I", source / "StallionPkg", source / "boot_fdt.c", source / "StallionPkg/Review.c",
+                    "-I", out, "-I", source / "StallionPkg", source / "boot_fdt.c", source / "StallionPkg/Review.c",
                     uefi.ROOT / "tests/stallion_review.c", *(dtc / f"{f}.c" for f in sources),
                     "-o", probe], check=True)
     prefix, ident, sha = inventory.TARGETS["stallion"]

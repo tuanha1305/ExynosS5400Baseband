@@ -1,25 +1,7 @@
 #pragma once
 #include <Uefi.h>
 
-struct interval {
-    UINT64 start;
-    UINT64 end; // exclusive
-};
-#include "stallion_ranges.inc"
-
-static BOOLEAN plausible_display_range(UINT64 base, UINT64 bytes)
-{
-    if (!bytes || bytes > MAX_UINT64 - base)
-        return FALSE;
-    UINT64 end = base + bytes;
-    for (UINTN i = 0; i < sizeof(fixed_reservations) / sizeof(*fixed_reservations); ++i)
-        if (base < fixed_reservations[i].end && fixed_reservations[i].start < end)
-            return FALSE;
-    for (UINTN i = 0; i < sizeof(dram) / sizeof(*dram); ++i)
-        if (dram[i].start <= base && end <= dram[i].end)
-            return TRUE;
-    return FALSE;
-}
+#include "display_ranges.h"
 
 // The Mu profile expects a single reserved descriptor covering the entire GOP
 // allocation. This is a consistency check, not proof of scanout or ownership.

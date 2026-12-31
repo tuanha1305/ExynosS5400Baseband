@@ -10,7 +10,7 @@
 | [Offline Google ZIP](docs/unixnu.md#inspect-android-17-boot-partitions) | Whole-file SHA-256 matched. Four merged DTBs matched the MP overlay 0x61306 revision 0x10000 and panel profile. Header, bounds, LZ4 and AVB structure checked. | Signature acceptance and actual load addresses remain untested. |
 | [QEMU EFI](docs/efi-xnu.md) | Native XNU passed 20 checkpoints. Prelinked XNU reached root discovery. The md0 guest reached 37 checkpoints, including an EL0 PID 1 that read a fresh 32-byte test file. | The runtime used virtual GICv3, timer and ramfb devices. It did not boot Android hardware or production Apple userspace. |
 | [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
-| [ARM64 entry](docs/entry.md) | 70 QEMU cases. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
+| [ARM64 entry](docs/entry.md) | 94 QEMU cases. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
 | [QEMU Linux ramoops](docs/ramoops.md) | The original Google kernel recovered console and pmsg markers across a virtual reset in three independent trials. | The virtual machine used a synthetic DTB and test initramfs. Pixel RAM retention and an authorized way to recover early firmware logs remain unverified. |
 
 The physical modem, PCIe link, DMA, radio and storage are outside the entry diagnostic. The EFI and Android samples are separate. The Android v4 file contains a DTB reader only. It cannot launch EFI or XNU.
@@ -59,10 +59,10 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | Local path | SHA-256 |
 | --- | --- |
 | `build/ramoops/gki.Image` | `64b06bf6d4425ac8fafb6a9389c5a68d6abefc05f8bf855b620a5b5751cc0e72` |
-| `build/first-entry/entry.Image` | `31f925987d4ff7e296a6f10d4b7ce820161ac079cc03ba453b32eb7576562ae7` |
-| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `12944907d7448c5cee8c97f83fe0ab82e000ff3aa3b8979ddaf389c9ac957e7b` |
-| `build/uefi/StallionReview.efi` | `b635df99708d6f78c299fd83f6e6f985054e60dab98f049846096dd63c7f97d1` |
-| `build/uefi/STALLION_REVIEW.Fv` | `704a9d4eaff3b0e10e87c8250d5ad336329c0f1edbeb9416acef2b056ae2767f` |
+| `build/first-entry/entry.Image` | `e95de0e00acf04124a3a3182101f664664ca1c332094ca89f615837a41227df0` |
+| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `507a4d63e034b8b01ad148c16de49724ec0132bec7c79947f2b031881b7dc10b` |
+| `build/uefi/StallionReview.efi` | `d9cecd158edf297320b57ce7e9a13b5eef1aaa9d5687efc06c9966222d1136ef` |
+| `build/uefi/STALLION_REVIEW.Fv` | `e8fffffce7448a23ea4e46ef47db66ae8bd09ea1603dfdc87a89a9571cb26a6f` |
 | `build/bootshim/xnu.Image` | `a00ca099097318d02d3de3764f974951f7a8226761834c0bc28b6baa66ab4b3f` |
 | `build/bootshim/xnu.dtb` | `5ca294348517eb0af898508ded634c187b1af7f8dc0a8104fdc40f2b4cb31de0` |
 | `build/bootshim/XnuLoader.efi` | `672b948ce130a02b1008d01d15ee75271fa7c92dbc98e4540f99511976316549` |
@@ -70,6 +70,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
 
 ## Test record
+
+The [Stallion display review](docs/uefi.md#checking-stallion-display-ownership) passed 143 Python tests, a fresh Mu review volume build, four generic EFI checks and 94 ARM64 entry cases. The new 24 runs check framebuffer metadata only. The pinned factory ramdisk contains the expected handover markers. All four original merged trees still lack both a DECON buffer reference and a chosen simple framebuffer. The updated offline diagnostic cannot display a result on the phone.
 
 The host suite passed 141 Python tests after adding the Tensor debug checks. Coverage includes changed phandles, malformed reservations, ambiguous permissions, duplicate ABL headers, long unrelated lines and failed logcat commands. Twelve temporary report fixtures containing existing QEMU serial traces previously passed the offline scanner. These synthetic ZIPs exercise parsing only. Keep actual reports and device-specific results local.
 

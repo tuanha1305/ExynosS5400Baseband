@@ -10,11 +10,12 @@ import tempfile
 import threading
 
 if __package__:
-    from . import boot_layout, dxe, inventory, xnu_virt
+    from . import boot_layout, dxe, inventory, ram, xnu_virt
 else:
     import boot_layout
     import dxe
     import inventory
+    import ram
     import xnu_virt
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +28,7 @@ def build(core):
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != dxe.BASECORE:
         raise ValueError("expected pinned Mu Basecore")
     OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "stallion_ranges.inc").write_text(ram.header(), encoding="ascii")
     inc = core / "MdePkg/Include"
     fdt = core / "MdePkg/Library/BaseFdtLib"
     dtc = fdt / "libfdt/libfdt"
@@ -34,7 +36,7 @@ def build(core):
     flags = ["-std=c11", "-ffreestanding", "-fpie", "-fvisibility=hidden", "-fshort-wchar",
              "-ffunction-sections", "-fdata-sections", "-fno-stack-protector", "-mstrict-align",
              "-mgeneral-regs-only", "-Os", "-I", inc, "-I", inc / "AArch64", "-I", fdt,
-             "-I", dtc, "-I", UEFI, "-I", UEFI / "StallionPkg", "-include", "Uefi.h",
+             "-I", dtc, "-I", OUT, "-I", UEFI, "-I", UEFI / "StallionPkg", "-include", "Uefi.h",
              "-DMDEPKG_NDEBUG"]
     objects = ["start.o"]
     subprocess.run([*target, "-c", SRC / "Entry.S", "-o", objects[0]], cwd=OUT, check=True)
@@ -166,6 +168,70 @@ def placement_cases(image, parked, dt):
     return 2 * len(cases)
 
 
+def display_cases(image, parked, dt, source):
+    # Synthetic descriptions in a temporary tree. Neither candidate address
+    # is mapped in QEMU's 512 MiB of RAM. Any pixel access would be a bug.
+    dt.write_bytes(source)
+    fb = "/chosen/framebuffer@82000000"
+    owner = "/reserved-memory/display@82000000"
+    decon = "/drmdecon@19470000"
+    panel = "/gs-drm-connector/panel@0"
+    handle = "fe0001"
+
+    def put(kind, *args):
+        subprocess.run(["fdtput", "-t", kind, dt, *args], check=True)
+
+    completed = 0
+    def run(name, expected):
+        nonlocal completed
+        print(f"Synthetic display: {name}")
+        for el2 in (False, True):
+            exercise(image, parked, dt, 0x40200000, el2, expected)
+            completed += 1
+
+    subprocess.run(["fdtput", "-c", dt, fb], check=True)
+    put("s", fb, "compatible", "simple-framebuffer")
+    put("s", fb, "format", "x8r8g8b8")
+    for field, value in (("width", 1080), ("height", 2424), ("stride", 1088 * 4)):
+        put("i", fb, field, str(value))
+    put("x", fb, "reg", "0", "82000000", "b00000")
+    # 0x60 still reports the incomplete RAM and bootloader exclusions.
+    run("direct padded stride", 0x60)
+    direct = dt.read_bytes()
+    put("x", fb, "reg", "0", "82000001", "b00000")
+    run("unaligned pixels", 0xe0)
+    dt.write_bytes(direct)
+    subprocess.run(["fdtput", "-r", dt, "/reserved-memory/aoc@94000000"], check=True)
+    put("x", fb, "reg", "0", "94000000", "b00000")
+    run("omitted fixed exclusion", 0xe0)
+
+    dt.write_bytes(direct)
+    subprocess.run(["fdtput", "-c", dt, owner], check=True)
+    put("x", owner, "reg", "0", "82000000", "b00000")
+    put("x", owner, "phandle", handle)
+    put("x", fb, "memory-region", handle)
+    run("dedicated reservation", 0x60)
+    put("x", decon, "memory-region", handle)
+    run("matching DECON", 0x60)
+    linked = dt.read_bytes()
+    other = subprocess.check_output(["fdtget", "-t", "x", dt, "/dss", "memory-region"],
+                                    text=True).split()[0]
+    changes = [
+        ("different DECON target", "x", decon, "memory-region", other),
+        ("multiple DECON targets", "x", decon, "memory-region", handle, handle),
+        ("additional consumer", "x", "/dss", "memory-region", other, handle),
+        ("wrong controller", "i", decon, "decon,id", "1"),
+        ("inactive controller", "s", decon, "status", "disabled"),
+        ("inactive panel", "s", panel, "status", "disabled"),
+        ("wrong panel", "s", panel, "compatible", "other,panel"),
+    ]
+    for name, *change in changes:
+        dt.write_bytes(linked)
+        put(*change)
+        run(name, 0xe0)
+    return completed
+
+
 def test(inputs, library, stock):
     prefix, ident, sha = inventory.TARGETS["stallion"]
     base = inventory.checked(inputs / (prefix + "-zumapro-a1-ipop.dtb"), inventory.BASE)
@@ -189,6 +255,7 @@ def test(inputs, library, stock):
         dt.write_bytes(bytes(64))
         exercise(image, parked, dt, 0x40200000, False, 0x100)
         placements = placement_cases(image, parked, dt)
+        displays = display_cases(image, parked, dt, bytes(tree.buf))
         # Change one property at a time in a temporary copy. The diagnostic
         # must report BAD_UART without touching the described controller.
         uart = "/uart@10870000"
@@ -213,7 +280,8 @@ def test(inputs, library, stock):
                 for el2 in (False, True):
                     exercise(image, parked, dt, 0x40200000, el2, 0xe0, linux=True)
     result = dict(sha256=hashlib.sha256(image.read_bytes()).hexdigest(), parked=parked,
-                  qemu_cases=12 + placements + 2 * len(mutations) + 4 * len(hashes),
+                  qemu_cases=12 + placements + displays + 2 * len(mutations) + 4 * len(hashes),
+                  display_cases=displays,
                   placement_cases=placements, uart_cases=2 * len(mutations),
                   stock_inputs=hashes)
     (OUT / "entry.json").write_text(json.dumps(result, indent=2) + "\n")

@@ -13,6 +13,7 @@
   boot_fdt.h
   gop.h
   ranges.h
+  display_ranges.h
 
 [Packages]
   MdePkg/MdePkg.dec

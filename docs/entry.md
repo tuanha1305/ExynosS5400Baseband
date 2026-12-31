@@ -45,7 +45,9 @@ python3 tools/first_entry.py --edk2 .work/mu-core --inputs .work --stock build/f
 python3 tools/review_image.py --package build/uefi/stock-boot.json
 ```
 
-The 70 QEMU boots include 17 synthetic layouts at both exception levels, 12 baseline and invalid-input checks, eight UART controls and 16 boots with the four merged stock DTBs. The synthetic cases exercise stack, DTB, framebuffer and reservation conflicts, invalid initrd properties, exact adjacency and the ARM64 window boundary.
+The 94 QEMU boots include 17 synthetic layouts and 12 display descriptions at both exception levels, 12 baseline and invalid-input checks, eight UART controls and 16 boots with the four merged stock DTBs. The layout cases exercise stack, DTB, framebuffer and reservation conflicts, invalid initrd properties, exact adjacency and the ARM64 window boundary. The display tests also require `fdtget`.
+
+The [display checks](uefi.md#checking-stallion-display-ownership) use temporary copies of a reference tree. Direct padded rows, a dedicated reservation and a matching DECON reference each yield `0x60`. That result still flags incomplete memory evidence. The other nine descriptions yield `0xe0`, including unaligned pixels, a missing fixed exclusion, competing references and incorrect panel or controller data. The virtual CPU never accesses the proposed framebuffer. The offline packer rejects old test records missing these 24 runs.
 
 The UART controls change the status, alias, baud or debug-channel flag in separate temporary DTBs. Each case returns x21 = `0xe4` at both EL1 and EL2. Bit `0x04` records a metadata mismatch. This diagnostic never opens a serial port or reads UART registers. See [console evidence](uefi.md#uart0-and-console-evidence).
 

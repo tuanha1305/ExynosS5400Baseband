@@ -1,6 +1,7 @@
 // Compare metadata only. Register values are never used as pointers.
 #include <libfdt.h>
 #include "Review.h"
+#include "display_ranges.h"
 
 static int match(const void *dt, int node, const char *property, const uint32_t *expected, int count)
 {
@@ -32,6 +33,53 @@ static int inside(const struct boot_fdt *s, struct boot_range r)
 static int overlap(struct boot_range a, struct boot_range b)
 {
     return a.size && b.size && a.base < b.base + b.size && b.base < a.base + a.size;
+}
+
+static int available_node(const void *dt, int node)
+{
+    return node >= 0 && (!fdt_getprop(dt, node, "status", NULL) ||
+                         string_is(dt, node, "status", "okay") || string_is(dt, node, "status", "ok"));
+}
+
+// read_boot_fdt has already established one active simple-framebuffer and
+// resolved its optional owner. A DECON link alone has no stride or format.
+static int display_links(const void *dt)
+{
+    int decon = fdt_path_offset(dt, "/drmdecon@19470000");
+    int panel = fdt_path_offset(dt, "/gs-drm-connector/panel@0");
+    if (!available_node(dt, decon) || !available_node(dt, panel) ||
+        !string_is(dt, decon, "compatible", "samsung,exynos-decon") ||
+        !match(dt, decon, "decon,id", (uint32_t[]){0}, 1) ||
+        !string_is(dt, panel, "compatible", "google,gs-staea") ||
+        !string_is(dt, panel, "label", "google-staea"))
+        return 0;
+
+    int chosen = fdt_path_offset(dt, "/chosen"), fb;
+    fdt_for_each_subnode(fb, dt, chosen) {
+        if (available_node(dt, fb) && !fdt_node_check_compatible(dt, fb, "simple-framebuffer"))
+            break;
+    }
+    if (fb < 0) return 0;
+    int len;
+    const fdt32_t *link = fdt_getprop(dt, fb, "memory-region", &len);
+    if (!link) return !fdt_getprop(dt, decon, "memory-region", NULL);
+    if (len != 4) return 0;
+    uint32_t handle = fdt32_ld(link);
+    if (fdt_getprop(dt, decon, "memory-region", NULL) &&
+        !match(dt, decon, "memory-region", &handle, 1))
+        return 0;
+
+    // A second client may own this buffer even if its driver is disabled.
+    int p = -1;
+    while ((p = fdt_next_node(dt, p, NULL)) >= 0) {
+        if (p == fb || p == decon) continue;
+        const fdt32_t *refs = fdt_getprop(dt, p, "memory-region", &len);
+        if (!refs) continue;
+        if (len <= 0 || len % 4) return 0;
+        for (int i = 0; i < len / 4; ++i)
+            if (fdt32_ld(refs + i) == handle) return 0;
+    }
+    return p == -FDT_ERR_NOTFOUND;
 }
 
 unsigned review_stallion(const void *dt, size_t available, struct boot_fdt *s)
@@ -86,9 +134,10 @@ unsigned review_stallion(const void *dt, size_t available, struct boot_fdt *s)
             if (overlap(r, s->reserved[j])) issues |= INCOMPLETE_EXCLUSIONS;
         if (overlap(r, s->framebuffer)) issues |= NO_SCANOUT;
     }
-    if (!s->framebuffer.size || !inside(s, s->framebuffer) ||
+    if (!s->framebuffer.size || (s->framebuffer.base & 3) || !inside(s, s->framebuffer) ||
+        !plausible_display_range(s->framebuffer.base, s->framebuffer.size) ||
         s->width != 1080 || s->height != 2424 || s->stride % 4 ||
-        memcmp(s->format, "x8r8g8b8", sizeof("x8r8g8b8")))
+        memcmp(s->format, "x8r8g8b8", sizeof("x8r8g8b8")) || !display_links(dt))
         issues |= NO_SCANOUT;
     return issues;
 }
