@@ -239,3 +239,20 @@ For each exception level the test compares a direct GKI boot and a relay boot. T
 The separate stopped tests supply x0 in a virtual machine and compare the full copied tree against host dtc, including the headless case. The four unchanged MP trees park without producing an output. The tests also check guard pages, stale markers, a missing initrd, invalid board identity, conflicting reservations and the GKI tail.
 
 Android enforces [SELinux policy](https://source.android.com/docs/security/features/selinux) for privileged processes. Linux 6.1 [checks capabilities for iomem](https://github.com/torvalds/linux/blob/v6.1/kernel/resource.c#L105-L120) and [conditionally exports the FDT](https://github.com/torvalds/linux/blob/v6.1/drivers/of/fdt.c#L1284-L1308). The diskless tests do not run Android userspace. A readable DTB would give its contents without the original x0 value. If an authorized private capture becomes available, run `python3 -m tools.handoff_tree path/to/private.dtb` offline. Keep the raw tree private because it may contain boot parameters and unique identifiers.
+
+### CP4A placement replay
+
+Run on a local Linux build host with the [private runtime capture](../FIRST_BOOT.md#private-cp4a-runtime-replay) and its adjacent pinned `gki.Image`. Keep the capture, paths, emulator command lines and generated files on the trusted host. The test has no device transport.
+
+```sh
+python3 -m tools.cp4a_placement --edk2 .work/mu-core --capture build/private/cp4a/runtime-magisk
+```
+
+For this exact GKI, the [arm64 PE header](https://github.com/torvalds/linux/blob/v6.1/arch/arm64/kernel/efi-header.S#L42-L92) and [linker layout](https://github.com/torvalds/linux/blob/v6.1/arch/arm64/kernel/vmlinux.lds.S#L140-L153) give a candidate text offset. The checker subtracts it from the code start and separately subtracts the complete Image memory size from the exclusive data end. It requires agreement, alignment, RAM coverage, an exact intervening reservation, matching initrd pages and no conflicting exclusions. These comparisons concern one running Linux image. Relocation or a different boot path can change the entry conditions.
+
+Linux [rounds memblock reservations to page boundaries](https://github.com/torvalds/linux/blob/v6.1/arch/arm64/kernel/setup.c#L211-L267). An anonymous reservation of the rounded FDT length is a hypothesis. Other allocations can have the same size, and real reservations may merge. The checker rejects missing or duplicate matches. It models a single isolated window using the [arm64 DTB alignment rule](https://docs.kernel.org/arch/arm64/booting.html). The first and last possible offsets are tested at each exception level.
+
+* With the captured tree, a QEMU-only build omits the branch to Linux. It validates the incoming pointer, checks the full prefix and kernel extent, and stops with the proposed arguments. Host dtc independently reconstructs the expected tree with one marker. A negative control moves a synthetic initrd into the very last byte of the extended image.
+* A separate VM starts the original GKI directly with a padded virt tree and a synthetic initramfs matching the observed lengths. The debugger supplies x0 and checks initial registers. Guest PID 1 reports Linux resources for comparison. No Pixel tree is passed to a running Linux guest.
+
+Both experiments use temporary files. No inferred physical address is embedded in the entry code. Agreement at two offsets demonstrates why the original pointer cannot be recovered from the matching page extents alone. The status remains stopped for hardware.

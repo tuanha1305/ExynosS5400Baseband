@@ -59,6 +59,12 @@ The original GCF check remains strict. For this replay the runtime ABL reservati
 
 Eight stopped QEMU cases covered EL1 and EL2. The default profile detected an ABL mismatch. The extended profile retained the missing-display finding. An understated ABL node was rejected, including when an initrd touched the last protected byte. The VM placements deliberately fall outside the board banks. No phone image, physical placement or usable memory follows from these tests.
 
+### CP4A placement evidence
+
+The [placement replay](docs/entry.md#cp4a-placement-replay) checks two kernel boundary calculations and an anonymous page reservation consistent with the FDT length. The window leaves multiple possible values of x0. The entry code must consume the supplied pointer. Never substitute a guessed address or use a Linux resource as a firmware allocation.
+
+At EL1 and EL2 the stopped ARM64 relay accepted both ends of the modeled pointer range and rejected an initrd touching the last byte of its full memory footprint. Four separate diskless runs reached a test PID 1 using the pinned GKI with QEMU devices. The measured code, data and relevant page intervals agreed at both offsets. These experiments supply the input registers in QEMU. The bootloader's actual PC and x0, memory ownership, physical diagnostic output and custom entry remain unverified.
+
 ### December stock recovery files
 
 Use the [stock file checker](tools/cp4a_recovery.py) before reviewing any change to the installed Android system. It extracts only eight pinned factory images under the ignored `build/private/cp4a/recovery/` directory. It never replaces an existing file. Keep the original ZIP and a separate backup of personal data.

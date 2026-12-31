@@ -13,7 +13,7 @@ _start:
 #endif
     .quad 10
     .quad 0, 0, 0
-#if defined(STALLION_ENTRY_SCREEN) || defined(STALLION_VM_SIGNAL)
+#if defined(STALLION_ENTRY_SCREEN) || defined(STALLION_VM_SIGNAL) || defined(STALLION_RELAY_STOP)
     // QEMU force-raw only. Never present a test fixture as a Linux Image.
     .ascii "QEMU"
 #else
@@ -119,7 +119,12 @@ inspect:
     b.ne review_stop
 .global relay_ready
 relay_ready:
+#ifdef STALLION_RELAY_STOP
+    // Private runtime replay has no executable path into the bundled GKI.
+    b review_stop
+#else
     br x4
+#endif
 .global review_stop
 review_stop:
     wfe

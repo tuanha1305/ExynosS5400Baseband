@@ -42,7 +42,8 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
                                         not 0 < vm_initrd_bytes <= limit):
         raise ValueError("invalid VM handoff size or mode")
     fixture = screen or signal
-    if runtime_abl_end is not None and (not cp4a or fixture or relay or
+    stopped_relay = relay and runtime_abl_end is not None
+    if runtime_abl_end is not None and (not cp4a or fixture or
                                          out.resolve() in (OUT.resolve(), (ROOT / "build/cp4a").resolve())):
         raise ValueError("runtime ABL review requires a separate stopped CP4A build")
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != dxe.BASECORE:
@@ -64,6 +65,8 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
     objects = ["start.o"]
     if relay:
         target.extend(["-DSTALLION_RELAY", f'-DRELAY_TOKEN="{relay_token}"'])
+    if stopped_relay:
+        target.append("-DSTALLION_RELAY_STOP")
     if screen:
         target.append("-DSTALLION_ENTRY_SCREEN")
     if signal:
@@ -101,7 +104,7 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
     subprocess.run([os.environ.get("OBJCOPY", "llvm-objcopy"), "-O", "binary", "entry.elf",
                     filename], cwd=out, check=True)
     raw = (out / filename).read_bytes()
-    if fixture:
+    if fixture or stopped_relay:
         if raw[56:60] != b"QEMU":
             raise ValueError("missing QEMU-only marker")
         size, = struct.unpack_from("<Q", raw, 16)

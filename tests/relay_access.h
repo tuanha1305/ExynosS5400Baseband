@@ -32,6 +32,9 @@ static void check_access(void)
         read_all("/proc/device-tree/compatible", data, sizeof(data)) != sizeof(virt)) park();
     for (unsigned i = 0; i < sizeof(virt); ++i) if (data[i] != virt[i]) park();
     long n = read_all("/sys/firmware/fdt", data, sizeof(data));
+#ifdef VM_RESOURCE_REPLAY
+    if (n != VM_RESOURCE_REPLAY) finish("VM FAIL tree extent\n");
+#endif
     if (n >= 40 && big(data, 4) == 0xd00dfeed && big(data+4, 4) == (unsigned long)n)
         send(serial, "ACCESS raw-fdt\n");
     n = read_all("/proc/device-tree/chosen/linux,initrd-start", data, 9);
@@ -39,6 +42,14 @@ static void check_access(void)
     if (start && n == read_all("/proc/device-tree/chosen/linux,initrd-end", data, 9) &&
         big(data, n) > start) send(serial, "ACCESS initrd\n");
     n = read_all("/proc/iomem", data, sizeof(data));
+#ifdef VM_RESOURCE_REPLAY
+    // Only the diskless virt fixture emits its own resources. The host keeps
+    // this serial stream in a transient private directory.
+    if (n <= 0 || data[n-1] != '\n') finish("VM FAIL resources\n");
+    data[n] = 0;
+    if (!send(serial, "RESOURCES BEGIN\n") || !send(serial, (char *)data) ||
+        !send(serial, "RESOURCES END\n")) park();
+#endif
     static const char tag[] = " : Kernel code\n";
     for (long i = 0; i + (long)sizeof(tag) - 1 <= n; ++i) {
         unsigned j = 0;
