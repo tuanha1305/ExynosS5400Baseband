@@ -165,9 +165,9 @@ def replay(profile, parked):
 
 def verify_runs(entry, screen, image):
     if (entry.get("stock_inputs") != list(TREES) or entry.get("sha256") != review_image.sha(image) or
-            entry.get("placement_cases") != 56 or entry.get("display_cases") != 78 or
-            entry.get("uart_cases") != 8 or entry.get("qemu_cases") != 170 or
-            screen.get("qemu_runs") != 48 or screen.get("unchanged_buffers") != 46 or
+            entry.get("placement_cases") != 56 or entry.get("display_cases") != 108 or
+            entry.get("uart_cases") != 8 or entry.get("qemu_cases") != 200 or
+            screen.get("qemu_runs") != 80 or screen.get("unchanged_buffers") != 76 or
             screen.get("hardware_scanout_verified") is not False or screen.get("physical_boot_ready") is not False):
         raise ValueError("incomplete CP4A review")
 

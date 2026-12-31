@@ -47,9 +47,11 @@ static int display_target(const void *dt, int node, const char *key, int target,
 {
     uint32_t handle = fdt_get_phandle(dt, target);
 #ifdef STALLION_CP4A
-    // Only the PHY link takes a specifier, which must be zero.
-    if (!handle || handle == ~0U || (cells != 1 && cells != 2) ||
-        !match(dt, node, key, (uint32_t[]){handle, 0}, cells)) return 0;
+    // The PHY specifier must be zero. A null key asks only for uniqueness
+    // when the caller checks a full vector (te-gpio or iommus) separately.
+    if (!handle || handle == ~0U || (!key && cells)) return 0;
+    if (key && ((cells != 1 && cells != 2) ||
+                !match(dt, node, key, (uint32_t[]){handle, 0}, cells))) return 0;
 #else
     if (!handle || handle == ~0U || !match(dt, node, key, &handle, cells)) return 0;
 #endif
@@ -67,6 +69,55 @@ static int display_target(const void *dt, int node, const char *key, int target,
 }
 
 #ifdef STALLION_CP4A
+// DT references only. Do not read a pin, change the trigger or query an IOMMU.
+static int sync_links(const void *dt, int dsi)
+{
+    int on = fdt_path_offset(dt, "/pinctrl@10840000/disp-te-pri-on");
+    int off = fdt_path_offset(dt, "/pinctrl@10840000/disp-te-pri-off");
+    int len;
+    static const char states[] = "hw_te_on\0hw_te_off";
+    const char *names = fdt_getprop(dt, dsi, "pinctrl-names", &len);
+    if (!names || len != sizeof(states) || memcmp(names, states, sizeof(states)) ||
+        !available_node(dt, on) || !available_node(dt, off) ||
+        !available_node(dt, fdt_parent_offset(dt, on)) ||
+        !match(dt, dsi, "te_from", (uint32_t[]){0}, 1) ||
+        !display_target(dt, dsi, "pinctrl-0", on, 1) ||
+        !display_target(dt, dsi, "pinctrl-1", off, 1)) return 0;
+    const fdt32_t *te = fdt_getprop(dt, dsi, "te-gpio", &len);
+    if (!te || len != 12) return 0;
+    uint32_t bank = fdt32_ld(te);
+    int gpio = fdt_path_offset(dt, "/pinctrl@10840000/gpp0");
+    return available_node(dt, gpio) && bank && bank != ~0U && fdt_get_phandle(dt, gpio) == bank &&
+           display_target(dt, dsi, NULL, gpio, 0) && match(dt, gpio, "#gpio-cells", (uint32_t[]){2}, 1) &&
+           fdt_getprop(dt, gpio, "gpio-controller", &len) && !len;
+}
+
+static int display_domain(const void *dt, int decon)
+{
+    int group = fdt_path_offset(dt, "/iommu_group_dpu");
+    int units[] = {fdt_path_offset(dt, "/sysmmu@19840000"), fdt_path_offset(dt, "/sysmmu@19C40000")};
+    uint32_t refs[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        int unit = units[i];
+        if (!available_node(dt, unit) || !string_is(dt, unit, "compatible", "samsung,sysmmu-v9") ||
+            !match(dt, unit, "#iommu-cells", (uint32_t[]){0}, 1)) return 0;
+        refs[i] = fdt_get_phandle(dt, unit);
+        if (!refs[i] || refs[i] == ~0U || !display_target(dt, decon, NULL, unit, 0)) return 0;
+    }
+    return available_node(dt, group) && string_is(dt, group, "compatible", "samsung,sysmmu-group") &&
+           display_target(dt, decon, "samsung,iommu-group", group, 1) &&
+           match(dt, decon, "iommus", refs, 2);
+}
+
+// A valid mapping may require translation we cannot validate at entry.
+// Keep such a buffer unavailable even when its numeric range looks plausible.
+static int mapping_unknown(const void *dt, int node)
+{
+    return node < 0 || fdt_getprop(dt, node, "iommu-addresses", NULL) ||
+           fdt_getprop(dt, node, "iommus", NULL) || fdt_getprop(dt, node, "iommu-map", NULL) ||
+           fdt_getprop(dt, node, "dma-ranges", NULL);
+}
+
 // The connector can describe several panels. Require the primary host's
 // two-way endpoint link and its own PHY before considering a framebuffer.
 static int primary_route(const void *dt)
@@ -89,7 +140,7 @@ static int primary_route(const void *dt)
            match(dt, phy, "#phy-cells", (uint32_t[]){1}, 1) &&
            display_target(dt, dsi, "phys", phy, 2) &&
            display_target(dt, src, "remote-endpoint", dst, 1) &&
-           display_target(dt, dst, "remote-endpoint", src, 1);
+           display_target(dt, dst, "remote-endpoint", src, 1) && sync_links(dt, dsi);
 }
 #endif
 
@@ -100,7 +151,7 @@ static int display_links(const void *dt)
     int decon = fdt_path_offset(dt, "/drmdecon@19470000");
     int panel = fdt_path_offset(dt, "/gs-drm-connector/panel@0");
 #ifdef STALLION_CP4A
-    if (!primary_route(dt)) return 0;
+    if (!available_node(dt, decon) || !primary_route(dt) || !display_domain(dt, decon)) return 0;
 #endif
     if (!available_node(dt, decon) || !available_node(dt, panel) ||
         !available_node(dt, fdt_parent_offset(dt, panel)) ||
@@ -118,11 +169,17 @@ static int display_links(const void *dt)
     if (fb < 0 || !display_target(dt, fb, "display", decon, 1) ||
         (fdt_getprop(dt, fb, "panel", NULL) && !display_target(dt, fb, "panel", panel, 1)))
         return 0;
+#ifdef STALLION_CP4A
+    if (mapping_unknown(dt, chosen) || mapping_unknown(dt, fb)) return 0;
+#endif
     int len;
     const fdt32_t *link = fdt_getprop(dt, fb, "memory-region", &len);
     if (!link) return !fdt_getprop(dt, decon, "memory-region", NULL);
     if (len != 4) return 0;
     uint32_t handle = fdt32_ld(link);
+#ifdef STALLION_CP4A
+    if (mapping_unknown(dt, fdt_node_offset_by_phandle(dt, handle))) return 0;
+#endif
     if (fdt_getprop(dt, decon, "memory-region", NULL) &&
         !match(dt, decon, "memory-region", &handle, 1))
         return 0;

@@ -30,12 +30,21 @@ CALLS = {
     "exynos_atomic_commit_tail": {"of_reserved_mem_device_release"},
     "rmem_device_release": {"__free_pages", "adjust_managed_page_count"},
 }
+REFRESH_CALLS = {
+    "dpp_convert_plane_state_to_config": {"exynos_drm_fb_dma_addr"},
+    "decon_request_te_irq": {"gpiod_to_irq", "devm_request_threaded_irq"},
+    "decon_atomic_begin": {"decon_reg_wait_update_done_and_mask"},
+    "decon_atomic_flush": {"decon_reg_all_win_shadow_update_req", "decon_reg_start"},
+    "decon_reg_start": {"decon_reg_update_req_global", "decon_reg_set_trigger"},
+    "decon_wait_for_flip_done": {"wait_for_completion_timeout", "decon_reg_set_trigger"},
+}
 CALL26, PAGE_HI21, ADD_LO12 = 283, 275, 277
 
 
-def check_links(functions, references):
+def check_links(functions, references, *, refresh=False):
     """Attribute each relevant relocation to one bounded function in .text."""
-    if set(functions) != set(CALLS):
+    required = {**CALLS, **REFRESH_CALLS} if refresh else CALLS
+    if set(functions) != set(required):
         raise ValueError("missing display function")
     bounds = sorted((lo, hi, key) for key, (lo, hi) in functions.items())
     end = 0
@@ -43,7 +52,7 @@ def check_links(functions, references):
         if lo < end or hi <= lo or lo % 4 or hi % 4:
             raise ValueError("invalid display function ranges")
         end = hi
-    calls = {name: set() for name in CALLS}
+    calls = {name: set() for name in required}
     property_refs = {}
     for offset, kind, name, literal in references:
         for lo, hi, caller in bounds:
@@ -51,17 +60,21 @@ def check_links(functions, references):
                 continue
             if offset % 4:
                 raise ValueError("misaligned display relocation")
-            if kind == CALL26 and name in CALLS[caller]:
+            if kind == CALL26 and name in required[caller]:
                 calls[caller].add(name)
             if caller == "exynos_rmem_register" and literal is not None:
                 property_refs.setdefault(literal, set()).add(kind)
-    if calls != CALLS or {PAGE_HI21, ADD_LO12} not in property_refs.values():
-        raise ValueError("missing reserved-memory call or property references")
-    return {"registration_calls": True, "memory_region_referenced": True,
-            "commit_release_call": True, "page_release_calls": True}
+    if calls != required or {PAGE_HI21, ADD_LO12} not in property_refs.values():
+        raise ValueError("missing display call or property references")
+    result = dict(registration_calls=True, memory_region_referenced=True,
+                  commit_release_call=True, page_release_calls=True)
+    if refresh:
+        result.update(dpp_dma_address_call=True, te_irq_calls=True, shadow_update_calls=True,
+                      hardware_trigger_api_referenced=True, flip_wait_calls=True)
+    return result
 
 
-def links(elf):
+def links(elf, *, refresh=False):
     code = elf.get_section_by_name(".text")
     rela = elf.get_section_by_name(".rela.text")
     if (not code or not rela or rela["sh_type"] != "SHT_RELA" or
@@ -69,8 +82,9 @@ def links(elf):
         raise ValueError("missing display text relocations")
     symbols = list(elf.get_section(rela["sh_link"]).iter_symbols())
     functions = {}
+    required = {**CALLS, **REFRESH_CALLS} if refresh else CALLS
     for sym in symbols:
-        if sym.name in CALLS and sym["st_info"]["type"] == "STT_FUNC":
+        if sym.name in required and sym["st_info"]["type"] == "STT_FUNC":
             lo = sym["st_value"]
             hi = lo + sym["st_size"]
             if sym.name in functions or sym["st_shndx"] != rela["sh_info"] or hi > code.data_size:
@@ -93,7 +107,7 @@ def links(elf):
             if literal is not None or (kind == CALL26 and rel["r_addend"] == 0):
                 yield rel["r_offset"], kind, sym.name, literal
 
-    return check_links(functions, refs())
+    return check_links(functions, refs(), refresh=refresh)
 
 
 def kernel_release(kernel):
@@ -165,7 +179,7 @@ def factory(path, library):
     return result, release, notes
 
 
-def module_evidence(kernel, vendor):
+def module_evidence(kernel, vendor, *, refresh=False):
     from elftools.elf.elffile import ELFFile
 
     release = kernel_release(kernel)
@@ -183,7 +197,7 @@ def module_evidence(kernel, vendor):
             raise ValueError("unexpected GNU build ID format")
         notes[name] = note
         if name == "exynos_drm":
-            result = links(elf)
+            result = links(elf, refresh=refresh)
     if len(versions) != 1:
         raise ValueError("panel and DRM module releases differ")
     result["module_release_matches_gki_exactly"] = release in versions

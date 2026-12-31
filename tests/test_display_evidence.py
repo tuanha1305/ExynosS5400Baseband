@@ -34,6 +34,22 @@ class DisplayEvidenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             display.check_links(self.ranges, self.refs)
 
+    def test_refresh_requires_every_call_in_its_own_function(self):
+        refs = self.refs.copy()
+        for name, targets in display.REFRESH_CALLS.items():
+            start = len(self.ranges)*64
+            self.ranges[name] = (start, start+64)
+            refs.extend((start+4*i, display.CALL26, target, None)
+                        for i, target in enumerate(sorted(targets)))
+        self.assertTrue(all(display.check_links(self.ranges, refs, refresh=True).values()))
+        for i in range(len(self.refs), len(refs)):
+            with self.assertRaises(ValueError):
+                display.check_links(self.ranges, refs[:i]+refs[i+1:], refresh=True)
+            misplaced = refs.copy()
+            misplaced[i] = (48, *refs[i][1:])
+            with self.assertRaises(ValueError):
+                display.check_links(self.ranges, misplaced, refresh=True)
+
     def test_kernel_banner(self):
         banner = b"Linux version 6.1.1-android14 example\0"
         self.assertEqual(display.kernel_release(banner * 2), b"6.1.1-android14")

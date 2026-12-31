@@ -146,6 +146,13 @@ def run(core, *, root=first_entry.OUT, cp4a_index=None):
         ]
         if cp4a:
             cases.extend((name, 0x80, 0, change) for name, *change in first_entry.route_cases(dt))
+            owner = "/reserved-memory/display@82000000"
+            subprocess.run(["fdtput", "-c", dt, owner], check=True)
+            put(dt, "x", owner, "reg", "0", "82000000", "b00000")
+            put(dt, "x", owner, "phandle", "fe0001")
+            put(dt, "x", FB, "memory-region", "fe0001")
+            owned = dt.read_bytes()
+            cases.append(("valid owner", 0, 0, None))
             (dram, _), (pt, _) = ram.cp4a_secure()
             cases.extend([
                 ("short secure PT", 0x40, 0, ("x", "/reserved-memory/sec_pt", "reg", "0", f"{pt:x}", "80000")),
@@ -156,6 +163,8 @@ def run(core, *, root=first_entry.OUT, cp4a_index=None):
         results = {}
         for name, flags, layout, change in cases:
             dt.write_bytes(source if name == "unmodified stock" else valid)
+            if cp4a and name in ("valid owner", "owner IOVA"):
+                dt.write_bytes(owned)
             if change:
                 put(dt, *change)
             if name == "initrd overlaps":
@@ -172,13 +181,13 @@ def run(core, *, root=first_entry.OUT, cp4a_index=None):
                 with memory.open("rb") as stream:
                     stream.seek(FRAME - RAM_BASE - GUARD)
                     data = stream.read(len(sentinel))
-                if name == "valid":
+                if name in ("valid", "valid owner"):
                     results[el] = capture(data, el)
                 elif data != sentinel:
                     raise ValueError(f"unexpected framebuffer write in {name}")
         for el, (_, png) in results.items():
             (out / f"entry-el{el}.png").write_bytes(png)
-        summary = dict(qemu_runs=2 * len(cases), unchanged_buffers=2 * (len(cases) - 1),
+        summary = dict(qemu_runs=2 * len(cases), unchanged_buffers=2 * (len(cases) - (2 if cp4a else 1)),
                        scanlines_sha256={el: result[0] for el, result in results.items()},
                        hardware_scanout_verified=False, physical_boot_ready=False)
         (out / "screen.json").write_text(json.dumps(summary, indent=2) + "\n")

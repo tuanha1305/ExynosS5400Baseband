@@ -68,7 +68,64 @@ class DisplayRouteTest(unittest.TestCase):
             with patch.dict(links, {key: phy}), self.assertRaises(ValueError):
                 review.route(tree)
 
-    def test_existing_record_never_counts_as_a_new_boot(self):
+    def test_refresh_profile_keeps_mapping_and_trigger_unknown(self):
+        tree = Mock()
+        pins = review.PINCTRL
+        gpio = pins + "/gpp0"
+        group = "/iommu_group_dpu"
+        names = [pins+"/disp-te-pri-on", pins+"/disp-te-pri-off", gpio, *review.UNITS, group]
+        tree.resolve.side_effect = lambda handle: names[handle-1]
+        tree.text.side_effect = lambda node, key: "samsung,sysmmu-group" if node == group else "samsung,sysmmu-v9"
+        props = {"pinctrl-names": b"hw_te_on\0hw_te_off\0", "gpio-controller": b""}
+        values = {"pinctrl-0": 1, "pinctrl-1": 2, "#gpio-cells": 2, "samsung,iommu-group": 6,
+                  "te_from": 0, "#iommu-cells": 0, "iommus": [4, 5], "te-gpio": [3, 0, 0]}
+        tree.prop.side_effect = lambda node, name, **kw: props.get(name)
+        tree.cell.side_effect = tree.cells.side_effect = lambda node, name: values[name]
+        result = review.refresh_profile(tree)
+        self.assertEqual(result["display_sysmmus"], 2)
+        self.assertFalse(result["dma_mapping_verified"])
+        self.assertFalse(result["trigger_state_verified"])
+        for key, bad in (("pinctrl-0", 2), ("te-gpio", [3]), ("te-gpio", [5, 0, 0]),
+                         ("iommus", [4, 4]), ("iommus", [5, 4]), ("#iommu-cells", 1),
+                         ("samsung,iommu-group", 3), ("te_from", 1)):
+            with patch.dict(values, {key: bad}), self.assertRaises(ValueError):
+                review.refresh_profile(tree)
+        with patch.dict(props, {"status": b"disabled\0"}), self.assertRaises(ValueError):
+            review.refresh_profile(tree)
+
+    def test_usb_refresh_only_lists_attributes_and_resolves_links(self):
+        base = "/sys/bus/platform/devices/"
+        root = "/sys/firmware/devicetree/base"
+        panel = "/sys/class/drm/card0-DSI-1/panel"
+        decon = base + "19470000.drmdecon"
+        paths = {decon: "iommu\niommu_group\nsupplier:platform:19840000.sysmmu\nsupplier:platform:19c40000.sysmmu",
+                 base+"19440000.drmdsim": "supplier:platform:10840000.pinctrl",
+                 "/proc/device-tree"+review.DSIM: "te_from\nte-gpio\npinctrl-0\npinctrl-1\npinctrl-names",
+                 panel: "frame_interval_ns\nrefresh_rate\nte_rate_hz",
+                 panel+"/of_node": root+review.CONNECTOR+"/panel@0"}
+        for name, node in zip(("19840000.sysmmu", "19c40000.sysmmu", "10840000.pinctrl"),
+                              (*review.UNITS, review.PINCTRL)):
+            paths[base+name+"/of_node"] = root+node
+            driver = "samsung-pinctrl" if node == review.PINCTRL else "samsung-sysmmu-v9"
+            paths[base+name+"/driver"] = "/sys/bus/platform/drivers/"+driver
+
+        def read(*args):
+            self.assertIn(args[:2], (("ls", "-1"), ("readlink", "-f")))
+            return paths[args[2]]
+
+        result = review.refresh_bindings(read)
+        self.assertTrue(result["panel_timing_names_present"])
+        self.assertFalse(result["early_refresh_observed"])
+        for path in paths:
+            with patch.dict(paths, {path: "other"}):
+                if path == panel:
+                    self.assertFalse(review.refresh_bindings(read)["panel_timing_names_present"])
+                else:
+                    with self.assertRaises(ValueError):
+                        review.refresh_bindings(read)
+
+    @patch.object(review, "refresh_bindings", return_value={})
+    def test_existing_record_never_counts_as_a_new_boot(self, refresh):
         raw = TRACE + KERNEL
         baseline = dict(record(), source_sha256=hashlib.sha256(raw).hexdigest())
         target = ("-t", "123")

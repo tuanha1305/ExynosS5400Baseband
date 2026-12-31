@@ -234,6 +234,10 @@ def placement_cases(image, parked, dt, *, cp4a=False):
 
 def route_cases(dt):
     dsi = "/drmdsim@19440000"
+    decon = "/drmdecon@19470000"
+    fb = "/chosen/framebuffer@82000000"
+    mmu = "/sysmmu@19840000"
+    on = "/pinctrl@10840000/disp-te-pri-on"
     phy = "/dphy_m4s4_dsim0@19460000"
     port = dsi + "/ports/port@0"
     src = port + "/endpoint"
@@ -253,6 +257,22 @@ def route_cases(dt):
         ("missing return link", "x", dst, "remote-endpoint", "0"),
         ("ambiguous endpoint", "x", "/chosen", "linux,phandle", handle(dst)),
         ("extra target", "x", dst, "remote-endpoint", handle(src), handle(src)),
+        ("wrong TE source", "i", dsi, "te_from", "1"),
+        ("reversed TE states", "s", dsi, "pinctrl-names", "hw_te_off", "hw_te_on"),
+        ("aliased TE states", "x", dsi, "pinctrl-1", handle(on)),
+        ("disabled TE state", "s", on, "status", "disabled"),
+        ("short TE reference", "x", dsi, "te-gpio", "0"),
+        ("wrong TE bank", "x", dsi, "te-gpio", handle(phy), "0", "0"),
+        ("inactive SysMMU", "s", mmu, "status", "disabled"),
+        ("wrong IOMMU specifier", "i", mmu, "#iommu-cells", "1"),
+        ("duplicate SysMMU", "x", decon, "iommus", handle(mmu), handle(mmu)),
+        ("incomplete SysMMU list", "x", decon, "iommus", handle(mmu)),
+        ("wrong DMA group", "x", decon, "samsung,iommu-group", handle(mmu)),
+        ("DMA framebuffer", "x", fb, "iommus", handle(mmu)),
+        ("unresolved DMA translation", "x", "/chosen", "dma-ranges", "0", "0", "0"),
+        ("framebuffer IOVA", "x", fb, "iommu-addresses", handle(decon), "0", "82000000", "b00000"),
+        ("owner IOVA", "x", "/reserved-memory/display@82000000", "iommu-addresses",
+         handle(decon), "0", "82000000", "b00000"),
     ]
 
 

@@ -68,16 +68,18 @@ class DecemberReview(unittest.TestCase):
 
     def test_only_complete_new_evidence_can_be_packaged(self):
         entry = dict(stock_inputs=list(cp4a.TREES), sha256=review_image.sha(b"x"),
-                     placement_cases=56, display_cases=78, uart_cases=8, qemu_cases=170)
-        screen = dict(qemu_runs=48, unchanged_buffers=46, physical_boot_ready=False,
+                     placement_cases=56, display_cases=108, uart_cases=8, qemu_cases=200)
+        screen = dict(qemu_runs=80, unchanged_buffers=76, physical_boot_ready=False,
                       hardware_scanout_verified=False)
         cp4a.verify_runs(entry, screen, b"x")
         for bad in (dict(qemu_cases=132), dict(qemu_cases=150), dict(display_cases=58),
+                    dict(qemu_cases=170), dict(display_cases=78),
                     dict(stock_inputs=list(reversed(cp4a.TREES))),
                     dict(sha256=""), dict(placement_cases=46)):
             with self.assertRaises(ValueError):
                 cp4a.verify_runs({**entry, **bad}, screen, b"x")
         for bad in (dict(unchanged_buffers=20), dict(unchanged_buffers=26), dict(qemu_runs=28),
+                    dict(unchanged_buffers=46), dict(qemu_runs=48),
                     dict(physical_boot_ready=True),
                     dict(hardware_scanout_verified=True)):
             with self.assertRaises(ValueError):
