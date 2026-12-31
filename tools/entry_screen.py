@@ -67,29 +67,32 @@ def fixture(dt, *, abl_node=ABL, split_banks=False, cp4a=False):
     add_framebuffer(dt)
 
 
-def add_framebuffer(dt):
+def add_framebuffer(dt, *, pitch=PITCH):
     """Add only the synthetic QEMU surface, preserving existing memory metadata."""
     subprocess.run(["fdtput", "-c", dt, FB], check=True)
     put(dt, "s", FB, "compatible", "simple-framebuffer")
     put(dt, "s", FB, "format", "x8r8g8b8")
     put(dt, "x", FB, "reg", "0", f"{FRAME:x}", f"{SIZE:x}")
-    for key, value in (("width", WIDTH), ("height", HEIGHT), ("stride", PITCH)):
+    for key, value in (("width", WIDTH), ("height", HEIGHT), ("stride", pitch)):
         put(dt, "i", FB, key, str(value))
     for key, node in (("display", DECON), ("panel", PANEL)):
         handle = subprocess.check_output(["fdtget", "-t", "x", dt, node, "phandle"], text=True)
         put(dt, "x", FB, key, handle.strip())
 
 
-def capture(data, el):
+def capture(data, el, *, pitch=None):
     """Check all unused bytes and export the actual XRGB rows as lossless RGB."""
+    pitch = PITCH if pitch is None else pitch
+    if pitch not in (WIDTH * 4, PITCH) or HEIGHT * pitch > SIZE:
+        raise ValueError("unsupported VM pitch")
     if (len(data) != SIZE + 2 * GUARD or data[:GUARD] != b"\xa5" * GUARD or
-            data[GUARD + HEIGHT * PITCH:] != b"\xa5" * (SIZE + GUARD - HEIGHT * PITCH)):
+            data[GUARD + HEIGHT * pitch:] != b"\xa5" * (SIZE + GUARD - HEIGHT * pitch)):
         raise ValueError("screen guard or trailing storage changed")
     rgb = bytearray()
     for y in range(HEIGHT):
-        start = GUARD + y * PITCH
-        row = data[start:start + PITCH]
-        if row[WIDTH * 4:] != b"\xa5" * (PITCH - WIDTH * 4):
+        start = GUARD + y * pitch
+        row = data[start:start + pitch]
+        if row[WIDTH * 4:] != b"\xa5" * (pitch - WIDTH * 4):
             raise ValueError("screen row padding changed")
         pixels = row[:WIDTH * 4]
         if pixels[3::4] != bytes(WIDTH):

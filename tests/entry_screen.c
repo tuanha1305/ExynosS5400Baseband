@@ -6,7 +6,23 @@
 #endif
 #include "dxe/Pixels.h"
 
-enum { WIDTH = 1080, HEIGHT = 2424, PITCH = 4352, VRAM = 0x82000000, EXTENT = 0xb00000 };
+enum { WIDTH = 1080, HEIGHT = 2424, VRAM = 0x82000000, EXTENT = 0xb00000 };
+#ifdef STALLION_VM_PACKED
+enum { PITCH = WIDTH * 4 };
+// The VM monitor consumes this word after the CPU parks. No controller access.
+__attribute__((section(".vm_workspace"))) volatile UINT32 vm_present;
+static void present(void)
+{
+    // QEMU Cortex-A72 fixture with 64-byte lines.
+    _Static_assert((VRAM | (HEIGHT * PITCH)) % 64 == 0, "partial VM cache line");
+    for (UINTN addr = VRAM; addr < VRAM + HEIGHT * PITCH; addr += 64)
+        __asm__ volatile("dc cvac, %0" :: "r"(addr) : "memory");
+    __asm__ volatile("dsb sy" ::: "memory");
+    vm_present = HEIGHT * PITCH;
+}
+#else
+enum { PITCH = 4352 };
+#endif
 _Static_assert(WIDTH * 4 <= PITCH && HEIGHT * PITCH <= EXTENT, "invalid virtual surface");
 
 static void rect(UINTN x, UINTN y, UINTN w, UINTN h, UINT32 color)
@@ -54,5 +70,8 @@ struct findings __wrap_inspect_tree(const void *dt, size_t size, uint64_t image,
     text_pixels(rect, 882, 1980, 7, el == 4 ? "EL1" : "EL2", 0x58e4bd);
     for (UINTN i = 0; i < 8; ++i)
         rect(80 + 116 * i, 2212, 108, 24, i < 4 ? 0x58e4bd : 0x82bfff);
+#ifdef STALLION_VM_PACKED
+    present();
+#endif
     return f;
 }

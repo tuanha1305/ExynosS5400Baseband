@@ -52,10 +52,15 @@ The [display comparison](docs/uefi.md#december-cp4a-display-route) checks the pa
 A matching window provides geometry only. A display DMA address cannot establish a writable CPU mapping. Command-mode refresh also needs evidence that the panel receives a new frame after the handoff. Never use its packed end coordinates as an address. Before a hardware attempt, require evidence of writable memory, pitch, format, cache policy and an observable panel refresh, or an independently verified external console. Leave the USB role and serial configuration unchanged.
 
 The [runtime screen replay](docs/uefi.md#cp4a-runtime-screen-replay) passed
-52 QEMU cases at EL1 and EL2. The unmodified capture left the virtual display
-unchanged. Only the two synthetic framebuffer and owner cases displayed the
-diagnostic. The report `build/cp4a/runtime-screen/result.json` has SHA-256
-`80f37f59287b499b16d0f87c3cb9d35ba64d8b2d8bf710451a851980f52a05e3`.
+106 QEMU cases across EL1 and EL2. The unmodified capture left the virtual
+display unchanged. Four positive controls displayed a card on synthetic
+surfaces. Two dropped updates left valid pixels in RAM and a blank display.
+
+| Report under `build/cp4a/runtime-screen/` | Cases | SHA-256 |
+| --- | ---: | --- |
+| `result.json` | 52 | `e0ba301bf7e65d56caecbb57e0f33a20507fe87414e8a02813b055212c36017e` |
+| `packed/result.json` | 54 | `ca9d6867b733c9451160c3d75ecc06b1227550edd45dcf6fcbce1915708a554f` |
+
 The display source checks do not authorize a boot or any memory access on a
 phone. Do not substitute a Linux plane capability or an ABL window number for a
 boot-time framebuffer descriptor.
@@ -66,6 +71,15 @@ video heap cannot supply a display descriptor. A missing DECON link rules out
 using that DT reference to recover an address. It does not rule out an
 independent bootloader allocation. The hardware test remains blocked without
 a verified early output route and memory ownership.
+
+**Stop before a hardware display test.** The [CP4A ABL review](docs/uefi.md#cp4a-graphics-surface)
+found a preassigned graphics surface, packed 32-bit drawing and a separate
+display update path. Treating the DPP word as a CPU physical address would
+place the entire visible image in System RAM in the reviewed Android resource
+map. Never use that conversion for a framebuffer, GOP, RAM reservation or
+workspace. A fresh build reproduced the normal `entry.Image` digest above.
+No screen fixture is part of that binary. Keep Android running. No recovery
+action is needed for the offline replay or read-only metadata checks.
 
 ### CP4A diagnostic output
 

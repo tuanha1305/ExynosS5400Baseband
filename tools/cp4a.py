@@ -20,6 +20,15 @@ ORDER = ("vendor_kernel_boot.img", "vendor_boot.img", "init_boot.img")
 SIZES = (6643117, 41564983, 2974563)
 
 
+def factory_components(outer, library):
+    """Read the FBPK in an already digest-checked CP4A ZIP."""
+    name = f"stallion-{BUILD.lower()}/bootloader-stallion-{BOOTLOADER}.img"
+    fbpk = outer.read(stock.unique(outer, name, 32 << 20))
+    abl, gcf = bootloader.components(fbpk, version=BOOTLOADER)
+    bootloader.memory_profile(gcf, library, expected_sha=GCF)
+    return abl, gcf
+
+
 def factory(path, library):
     """Verify the archive in memory, without changing prepared build inputs."""
     prefix = "stallion-" + BUILD.lower()
@@ -28,10 +37,7 @@ def factory(path, library):
             raise ValueError("wrong CP4A factory ZIP")
         src.seek(0)
         with zipfile.ZipFile(src) as outer:
-            name = f"{prefix}/bootloader-stallion-{BOOTLOADER}.img"
-            fbpk = outer.read(stock.unique(outer, name, 32 << 20))
-            _, gcf = bootloader.components(fbpk, version=BOOTLOADER)
-            bootloader.memory_profile(gcf, library, expected_sha=GCF)
+            _, gcf = factory_components(outer, library)
             member = stock.unique(outer, f"{prefix}/image-{prefix}.zip", 6 << 30)
             if member.compress_type != zipfile.ZIP_STORED:
                 raise ValueError("expected stored image archive")

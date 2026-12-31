@@ -27,7 +27,9 @@ OUT = ROOT / "build/first-entry"
 
 def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None, vm_lz4=False,
           vm_review=False, vm_contiguous=False, cp4a=False, relay_token=None, runtime_abl_end=None,
-          vm_early_token=None, vm_pmsg=False):
+          vm_early_token=None, vm_pmsg=False, vm_packed=False):
+    if vm_packed and (not screen or runtime_abl_end is None):
+        raise ValueError("packed rows require a CP4A runtime screen fixture")
     signal = signal_token is not None
     relay = relay_token is not None
     if relay and (not cp4a or screen or signal or not re.fullmatch("[0-9a-f]{12}", relay_token)):
@@ -84,6 +86,8 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
         target.append("-DSTALLION_ENTRY_SCREEN")
         if runtime_abl_end is not None:
             target.append("-DSTALLION_RUNTIME_SCREEN")
+        if vm_packed:
+            target.append("-DSTALLION_VM_PACKED")
     if signal:
         target.extend(["-DSTALLION_VM_SIGNAL", f'-DVM_TOKEN="{signal_token}"'])
         if cp4a:

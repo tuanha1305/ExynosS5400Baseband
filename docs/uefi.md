@@ -90,6 +90,67 @@ format and an unsupported pitch. The
 exported PNGs come from the same RGB rows independently verified via QMP.
 The display is virtual and no XNU kernel is started in this experiment.
 
+### CP4A graphics surface
+
+The [offline comparison](../tools/cp4a_surface.py) requires Capstone 5
+(tested with 5.0.7), the handover dependencies below, the original CP4A
+factory ZIP, prepared MP inputs and a private runtime capture. It checks
+the whole ZIP, FBPK, GCF and ABL digest before decoding any instructions.
+The instruction locations are offsets into this single ABL file. A different
+build requires a new review. Keep all output local.
+
+```sh
+python3 -m tools.cp4a_surface --factory "$FACTORY_ZIP" --capture build/private/cp4a/runtime-magisk
+```
+
+For an already authorized CP4A Android session, the panel reader can repeat
+the comparison against the current tree and two reads of the entire resource
+hierarchy. It includes the module and handover checks. Use a single USB target
+or the explicit wireless transport below. The reader never opens physical
+memory, captures display pixels or executes a bootloader command.
+
+```sh
+python3 -m tools.cp4a_panel --wireless "$ADB_ENDPOINT" --surface-factory "$FACTORY_ZIP"
+```
+
+* **ABL drawing.** The primary descriptor supplies a fixed non-null pointer.
+  The graphics constructor can allocate a surface object while reusing the
+  supplied pixels. Its fill loop advances by four bytes per pixel and uses
+  the LCD width as the row length. At 1080 by 2424 this is 4,320 bytes per
+  row and 10,471,680 bytes of visible data. The earlier 17,971,200-byte
+  initialization span cannot establish allocation size or ownership.
+* **Color.** The named fill inputs use `0x00RRGGBB`. The DPP0 probe uses
+  the same pointer via a separate table and passes a 32-bit word into its
+  configuration. The static format branch selects code zero. Filtering the
+  packaged driver's `dpu_formats_list` to unpadded 32-bit formats yields
+  `BA24` for that code. The indexed C8 entry also has zero. See Google's
+  [format table](https://android.googlesource.com/kernel/google-modules/display/samsung/+/b7ce8097a8ec334143f2ec6397c5c72e62557b27/exynos_drm_format.c)
+  and Linux [fourcc definitions](https://github.com/torvalds/linux/blob/master/include/uapi/drm/drm_fourcc.h).
+  These are different interfaces. Neither proves the active window's byte
+  order at kernel entry.
+* **Update.** The fill path cleans the surface to the point of coherency,
+  issues a barrier and invokes a callback. The active primary path requests
+  a DECON update and waits with a timeout. A cache clean alone cannot prove
+  that new pixels will reach this command-mode panel.
+* **Lifetime.** The tool tests an identity mapping only to reject it.
+  A CPU virtual pointer and a device word cannot establish a physical
+  translation. See the [Linux DMA address model](https://docs.kernel.org/core-api/dma-api-howto.html).
+  The Android resource check covers the entire visible extent and rejects
+  changed coverage or additional owners. Later System RAM classification
+  cannot tell when ABL relinquished the region. Require a documented CPU
+  mapping, exclusive handoff lifetime, memory attributes and an observed
+  update mechanism before any physical use.
+
+Run the default replay above and then repeat it with `--packed`. Both use
+virtual XRGB only. The packed fixture cleans 64-byte lines on QEMU Cortex-A72
+and posts a byte count inside its own image. The monitor verifies a blank
+front buffer at the park breakpoint, then switches QEMU ramfb only for a
+valid request. In two additional controls it drops the update and separately
+checks the expected pixels in shared RAM. Each build rejects the other pitch.
+This models the need for a separate update without simulating DECON, DSC,
+DMA translation or panel timing. The exported EL1 and EL2 images match
+their respective padded controls byte for byte.
+
 ### CP4A framebuffer handover
 
 Use the previously reviewed local factory inputs, the matching

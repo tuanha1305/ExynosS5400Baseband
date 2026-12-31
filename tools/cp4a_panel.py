@@ -3,6 +3,7 @@ import argparse
 import base64
 import hashlib
 import json
+from pathlib import Path
 import re
 import shlex
 import struct
@@ -84,8 +85,28 @@ def modes(text):
     return dict(advertised_refresh_hz=[60, 120], boot_refresh_verified=False)
 
 
-def observe(library, wireless=None, *, handover=False):
+def resource_rows(text):
+    """Keep the complete hierarchy for overlap rejection, including unknown child owners."""
+    rows = []
+    for line in text.splitlines():
+        match = re.fullmatch(r" *([0-9a-f]{1,16})-([0-9a-f]{1,16}) : (.+)", line)
+        if not match:
+            raise ValueError("invalid Android resource row")
+        lo, hi = int(match[1], 16), int(match[2], 16) + 1
+        if lo >= hi or hi == 1:
+            raise ValueError("masked or invalid resource")
+        rows.append((match[3], lo, hi))
+    if not any(r[0] == "System RAM" for r in rows):
+        raise ValueError("missing System RAM")
+    return rows
+
+
+def observe(library, wireless=None, *, handover=False, surface_factory=None):
     expected = factory(library)
+    if surface_factory is not None:
+        from . import cp4a_surface
+        abl = cp4a_surface.factory_abl(surface_factory, library)
+        handover = True
 
     def select():
         return console.wireless_target(wireless) if wireless is not None else phone_review.usb_target()
@@ -120,6 +141,12 @@ def observe(library, wireless=None, *, handover=False):
     if handover:
         from . import cp4a_handover
         evidence["handover"] = cp4a_handover.audit(library, tree, read, privileged)
+    if surface_factory is not None:
+        rows = resource_rows(privileged("cat /proc/iomem", 128 << 10))
+        evidence["surface"] = cp4a_surface.graphics(abl, rows)
+        if (rows != resource_rows(privileged("cat /proc/iomem", 128 << 10)) or
+                privileged("sha256sum /sys/firmware/fdt").split()[0] != hashlib.sha256(data).hexdigest()):
+            raise ValueError("changed surface evidence")
     if (panel != modes(privileged("cat " + MODES)) or raw != console.read_console(target)
             or slot != console.identity(read) or target != select()):
         raise ValueError("changed Android observation")
@@ -136,8 +163,11 @@ if __name__ == "__main__":
     parser.add_argument("--libfdt", default="libfdt.so.1")
     parser.add_argument("--handover", action="store_true",
                         help="compare the local vendor kernel boot image with loaded module and heap metadata")
+    parser.add_argument("--surface-factory", type=Path, metavar="ZIP",
+                        help="include handover and compare stock graphics with live resource metadata")
     args = parser.parse_args()
     try:
-        print(json.dumps(observe(args.libfdt, args.wireless, handover=args.handover), indent=2))
+        print(json.dumps(observe(args.libfdt, args.wireless, handover=args.handover,
+                                 surface_factory=args.surface_factory), indent=2))
     except (OSError, ValueError, TypeError, ImportError, struct.error, subprocess.SubprocessError):
         parser.exit(1, "Panel metadata unavailable or inconsistent. No scanout inference.\n")

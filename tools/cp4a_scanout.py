@@ -14,11 +14,13 @@ from . import handoff_tree
 OUT = cp4a.OUT / "runtime-screen"
 # QEMU virt fw_cfg and guest descriptor scratch. No addresses from Android.
 FW, SCRATCH = 0x09020000, 0x40100000
+BLANK = 0x83000000
 
 
 class Scanout:
-    def __init__(self, folder, expected):
+    def __init__(self, folder, expected, *, pitch=screen.PITCH):
         self.folder, self.expected = folder, expected
+        self.pitch = pitch
 
     def arguments(self):
         for name in ("qtest", "qmp", "frame.ppm"):
@@ -26,7 +28,7 @@ class Scanout:
         return ["-device", "ramfb", "-qtest", f"unix:{self.folder}/qtest,server=on,wait=off",
                 "-qtest-log", "/dev/null", "-qmp", f"unix:{self.folder}/qmp,server=on,wait=off"]
 
-    def configure(self):
+    def configure(self, frame=screen.FRAME):
         # Configure the display outside the ARM64 diagnostic. Only the virtual
         # firmware test socket gets access to fw_cfg, never the guest renderer.
         with socket.socket(socket.AF_UNIX) as client:
@@ -63,8 +65,8 @@ class Scanout:
                             raise RuntimeError("bad virtual framebuffer file")
                         keys.append(key)
                 key, = keys
-                config = struct.pack(">Q5I", screen.FRAME, 0x34325258, 0, screen.WIDTH,
-                                     screen.HEIGHT, screen.PITCH)
+                config = struct.pack(">Q5I", frame, 0x34325258, 0, screen.WIDTH,
+                                     screen.HEIGHT, self.pitch)
                 request_data = struct.pack(">IIQ", key << 16 | 24, len(config), SCRATCH + 16)
                 write(SCRATCH, request_data + config)
                 write(FW + 16, struct.pack(">Q", SCRATCH))
@@ -101,11 +103,42 @@ class Scanout:
             raise ValueError("unexpected displayed pixels")
 
 
-def cases(path, original, refs):
+class LatchedScanout(Scanout):
+    """Model a separate present request. QEMU does not emulate Pixel DECON."""
+    def __init__(self, folder, expected, memory, offset, drop):
+        super().__init__(folder, expected, pitch=screen.WIDTH * 4)
+        self.memory, self.offset, self.drop = memory, offset, drop
+
+    def request_size(self):
+        with self.memory.open("rb") as stream:
+            stream.seek(self.offset)
+            size, = struct.unpack("<I", stream.read(4))
+            return size
+
+    def check_blank(self):
+        if self.pixels() != bytes(screen.WIDTH * screen.HEIGHT * 3):
+            raise ValueError("unexpected scanout before present")
+
+    def before(self):
+        if self.request_size():
+            raise ValueError("stale VM present request")
+        self.configure(BLANK)
+        self.check_blank()
+
+    def after(self):
+        self.check_blank()
+        if self.request_size() != (self.pitch * screen.HEIGHT if self.expected else 0):
+            raise ValueError("unexpected VM present request")
+        if self.expected and not self.drop:
+            self.configure()
+            super().after()
+
+
+def cases(path, original, refs, pitch):
     fb, dpp = screen.FB, "/drmdpp@19900000"
     path.write_bytes(original)
     yield "capture", 128
-    screen.add_framebuffer(path)
+    screen.add_framebuffer(path, pitch=pitch)
     yield "no-owner", 128
     owner = "/reserved-memory/display@82000000"
     subprocess.run(["fdtput", "-c", path, owner], check=True)
@@ -114,6 +147,8 @@ def cases(path, original, refs):
     screen.put(path, "x", fb, "memory-region", "fe0001")
     owned = path.read_bytes()
     yield "synthetic", 0
+    if pitch == screen.WIDTH * 4:
+        yield "dropped-present", 0
     screen.put(path, "x", screen.DECON, "memory-region", "fe0001")
     yield "decon-release", 128
     subprocess.run(["fdtput", "-r", path, fb], check=True)
@@ -143,16 +178,18 @@ def cases(path, original, refs):
         ("owner-iova", "x", owner, "iommu-addresses", "0", "82000000", "b00000"),
         ("panel", "x", fb, "panel", "0"),
         ("pixel-order", "s", fb, "format", "a8r8g8b8"),
-        ("stride", "i", fb, "stride", "4320"),
+        ("stride", "i", fb, "stride", str(screen.WIDTH * 4 if pitch == screen.PITCH else screen.PITCH)),
     ):
         path.write_bytes(owned)
         screen.put(path, kind, node, key, *values)
         yield name, 0 if name == "stride" else 128
 
 
-def run(core, capture, library):
-    OUT.mkdir(parents=True, exist_ok=True)
-    report = OUT / "result.json"
+def run(core, capture, library, *, packed=False):
+    pitch = screen.WIDTH * 4 if packed else screen.PITCH
+    out = OUT / "packed" if packed else OUT
+    out.mkdir(parents=True, exist_ok=True)
+    report = out / "result.json"
     report.write_text('{"passed":false,"physical_boot_ready":false}\n')
     evidence = json.loads((capture / "runtime.json").read_text())
     if (capture / "handoff.dtb").stat().st_size > handoff_tree.MAX_DTB:
@@ -164,37 +201,46 @@ def run(core, capture, library):
         raise ValueError("captured DPP profile differs from the factory trees")
     refs = [f"{v:x}" for v in tree.cells(screen.DECON, "dpps")]
     results = {}
-    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
         folder = Path(tmp).resolve()
-        first_entry.build(core, folder, screen=True, cp4a=True, runtime_abl_end=end)
+        first_entry.build(core, folder, screen=True, cp4a=True, runtime_abl_end=end, vm_packed=packed)
         image = folder / "vm-screen.bin"
         symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
         parked, = [int(s.split()[0], 16) for s in symbols if s.endswith(" T parked")]
+        base = 0x80200000
+        if packed:
+            request, = [int(s.split()[0], 16) for s in symbols if s.endswith(" vm_present")]
+            if request % 4 or not 0 < request <= image.stat().st_size - 16384 - 4:
+                raise ValueError("invalid VM present word")
         dt, memory = folder / "review.dtb", folder / "ram"
         sentinel = b"\xa5" * (screen.SIZE + 2 * screen.GUARD)
         position = screen.FRAME - screen.RAM_BASE - screen.GUARD
-        for case, flags in cases(dt, raw, refs):
+        for case, flags in cases(dt, raw, refs, pitch):
             print(case, flush=True)
             for el in (1, 2):
                 with memory.open("wb") as stream:
                     stream.truncate(1152 << 20)
                     stream.seek(position)
                     stream.write(sentinel)
-                valid = case == "synthetic"
-                monitor = Scanout(folder, el if valid else None)
-                first_entry.exercise(image, parked, dt, 0x80200000, el == 2, flags,
+                drop = case == "dropped-present"
+                valid = case == "synthetic" or drop
+                expected = el if valid else None
+                monitor = (LatchedScanout(folder, expected, memory, base + request - screen.RAM_BASE, drop)
+                           if packed else Scanout(folder, expected))
+                first_entry.exercise(image, parked, dt, base, el == 2, flags,
                                      layout=(1 << 64) - 1 if flags == 1 else 0,
                                      screen_ram=memory, monitor=monitor)
                 with memory.open("rb") as stream:
                     stream.seek(position)
                     data = stream.read(len(sentinel))
                 if valid:
-                    _, png = screen.capture(data, el)
-                    (OUT / f"entry-el{el}.png").write_bytes(png)
+                    _, png = screen.capture(data, el, pitch=pitch)
+                    if not drop:
+                        (out / f"entry-el{el}.png").write_bytes(png)
                 elif data != sentinel:
                     raise ValueError("rejected input changed memory")
-                results[f"{case}-el{el}"] = "displayed" if valid else "unchanged"
-    report.write_text(json.dumps(dict(passed=True, cases=results, scanlines_sha256=screen.EXPECTED,
+                results[f"{case}-el{el}"] = "rendered-only" if drop else "displayed" if valid else "unchanged"
+    report.write_text(json.dumps(dict(passed=True, cases=results, pitch=pitch, scanlines_sha256=screen.EXPECTED,
                                       physical_boot_ready=False, hardware_scanout_verified=False),
                                  indent=2) + "\n")
 
@@ -204,5 +250,6 @@ if __name__ == "__main__":
     parser.add_argument("--edk2", type=Path, required=True)
     parser.add_argument("--capture", type=Path, required=True)
     parser.add_argument("--libfdt", default="libfdt.so.1")
+    parser.add_argument("--packed", action="store_true", help="test tightly packed 32-bit rows on virt")
     args = parser.parse_args()
-    run(args.edk2.resolve(), args.capture.resolve(), args.libfdt)
+    run(args.edk2.resolve(), args.capture.resolve(), args.libfdt, packed=args.packed)
