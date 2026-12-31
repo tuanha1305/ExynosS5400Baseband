@@ -52,7 +52,7 @@ def usb_target():
     return ("-t", matches[0])
 
 
-def usb_review():
+def usb_review(*, after_setup=False):
     target = usb_target()
 
     def read(*args):
@@ -63,7 +63,39 @@ def usb_review():
             raise ValueError("USB observation failed")
         return proc.stdout.decode("ascii").strip()
 
+    if after_setup:
+        return setup_observation(read)
     return baseline(read, lambda path: reg(path, target))
+
+
+def setup_observation(read):
+    """Check an unlocked Android session without asserting which image ran."""
+    expected = {
+        "ro.product.device": "stallion", "ro.board.platform": "zumapro",
+        "ro.boot.hardware.revision": "MP1.0", "ro.build.id": boot_layout.BUILD,
+        "ro.bootloader": boot_layout.BOOTLOADER, "sys.boot_completed": "1",
+        "ro.boot.flash.locked": "0", "ro.boot.vbmeta.device_state": "unlocked",
+        "ro.boot.verifiedbootstate": "orange",
+    }
+
+    def snapshot():
+        for key, value in expected.items():
+            if read("getprop", key) != value:
+                raise ValueError("post-setup Android mismatch for " + key)
+        slot = read("getprop", "ro.boot.slot_suffix")
+        if slot not in ("_a", "_b"):
+            raise ValueError("unknown Android slot")
+        return slot
+
+    slot = snapshot()
+    if read("settings", "get", "secure", "user_setup_complete") != "1":
+        raise ValueError("Android setup incomplete or unavailable")
+    if snapshot() != slot:
+        raise ValueError("Android slot changed during observation")
+    return dict(board="stallion", build=boot_layout.BUILD, bootloader=boot_layout.BOOTLOADER,
+                slot_suffix=slot, boot_completed=True, user_setup_complete=True,
+                unlocked=True, verified_boot_state="orange", ram_execution_proven=False,
+                physical_boot_ready=False)
 
 
 def baseline(read, binary):
@@ -153,8 +185,10 @@ if __name__ == "__main__":
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--device", action="store_true", help="read from authorized Android ADB")
     mode.add_argument("--usb", action="store_true", help="check a locked stock Android baseline via USB")
+    mode.add_argument("--usb-after-setup", action="store_true", help="observe unlocked Android after setup via USB")
     args = cli.parse_args()
     try:
-        print(json.dumps(usb_review() if args.usb else review(android.adb, reg), indent=2))
+        result = review(android.adb, reg) if args.device else usb_review(after_setup=args.usb_after_setup)
+        print(json.dumps(result, indent=2))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         cli.exit(1, f"{exc}\n")

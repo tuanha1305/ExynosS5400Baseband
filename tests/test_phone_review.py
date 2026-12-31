@@ -17,6 +17,44 @@ class PhoneReviewTest(unittest.TestCase):
         self.assertEqual(cmd, "getprop")
         return self.props.get(prop, "")
 
+    def test_setup_is_separate_from_locked_baseline(self):
+        self.props.update({"sys.boot_completed": "1", "ro.boot.flash.locked": "0",
+                           "ro.boot.vbmeta.device_state": "unlocked", "ro.boot.verifiedbootstate": "orange"})
+
+        def read(*args):
+            if args[0] == "getprop":
+                return self.read(*args)
+            self.assertEqual(args, ("settings", "get", "secure", "user_setup_complete"))
+            return "1"
+
+        result = phone_review.setup_observation(read)
+        self.assertTrue(result["user_setup_complete"])
+        self.assertEqual(result["slot_suffix"], "_a")
+        self.assertFalse(result["ram_execution_proven"])
+        self.assertFalse(result["physical_boot_ready"])
+        with self.assertRaisesRegex(ValueError, "stock Android"):
+            phone_review.baseline(read, lambda p: self.fail("unexpected DT read"))
+        for prop in ("ro.product.device", "ro.board.platform", "ro.boot.hardware.revision",
+                     "ro.build.id", "ro.bootloader", "sys.boot_completed", "ro.boot.flash.locked",
+                     "ro.boot.vbmeta.device_state", "ro.boot.verifiedbootstate", "ro.boot.slot_suffix"):
+            with self.subTest(prop=prop), patch.dict(self.props, {prop: ""}), self.assertRaises(ValueError):
+                phone_review.setup_observation(read)
+
+    def test_incomplete_setup_and_unstable_slot(self):
+        self.props.update({"sys.boot_completed": "1", "ro.boot.flash.locked": "0",
+                           "ro.boot.vbmeta.device_state": "unlocked", "ro.boot.verifiedbootstate": "orange"})
+
+        def read(*args):
+            if args[0] == "getprop":
+                return self.read(*args)
+            self.props["ro.boot.slot_suffix"] = "_b"
+            return status
+
+        for status, error in (("0", "incomplete"), ("null", "incomplete"), ("1", "slot changed")):
+            self.props["ro.boot.slot_suffix"] = "_a"
+            with self.subTest(status=status), self.assertRaisesRegex(ValueError, error):
+                phone_review.setup_observation(read)
+
     def test_missing_is_unknown(self):
         report = phone_review.review(self.read, lambda p: None)
         self.assertFalse(report["physical_boot_ready"])

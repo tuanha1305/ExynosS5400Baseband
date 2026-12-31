@@ -49,6 +49,12 @@ Stop after reporting the observations. Any change of device state requires a new
 
 The [Android previous-boot check](docs/ramoops.md#android-previous-boot-reports) compares DropBox tag metadata without reading entries. Android can provide a separate bugreport path. The USB check never triggers collection. Generating a report on the phone requires separate authorization because it creates files and collects sensitive diagnostic data.
 
+## Android after setup
+
+For an already unlocked Pixel that has finished Android setup, use `python tools/phone_review.py --usb-after-setup` with an authorized USB connection. This separate read-only check requires the pinned board, build and bootloader, a completed Android boot, completed user setup, a stable slot and consistent [unlocked boot state](https://source.android.com/docs/security/features/verifiedboot/boot-flow). Keep its output local and separate from the locked `usb-review.json`. Compare the slot with the earlier private observation. Stop on any discrepancy.
+
+This observation cannot identify the boot source, prove that a downloaded image executed or establish readiness for a custom boot. The original `--usb` mode still requires a locked green baseline.
+
 ## Offline comparison with bootloader observations
 
 The [comparison tool](tools/fastboot_review.py) has no device transport. It accepts observations from a separately authorized read-only bootloader session. Keep the USB baseline, slot, OEM setting and all device results local. The host cannot establish that two saved observations came from the same phone. Verify USB identity across the transition and repeat the observation after any update or slot change.
@@ -92,6 +98,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
 
 ## Test record
+
+The post-setup reader passed the 158-test Python suite. Synthetic tests reject missing boot properties, an incomplete setup and a slot change during observation. The locked baseline still rejects an unlocked session.
 
 The stock control verifier matched the factory layout report. All 156 Python tests passed, including rejection of a diagnostic-sized file, truncated and oversized files and a same-size substitute.
 
