@@ -26,6 +26,29 @@ A DECON link without a simple framebuffer supplies insufficient pixel metadata. 
 
 The [fixed exclusions](../boot/uefi/display_ranges.h) are generated from the Stallion profile and [factory bootloader memory records](entry.md#bootloader-memory-evidence) for both ARM64 and EFI builds. They continue to block known reservations even if the input DTB omits one. A matching description leaves actual display ownership, live IOMMU mappings, cache policy and scanout unverified. Neither diagnostic writes pixels. A bootloader-provided description and independent observation of output are still required.
 
+### Checking display memory lifetime
+
+Use the [display evidence reader](../tools/display_evidence.py) with the same pinned Android 17 factory ZIP, libfdt, Python lz4 and pyelftools (tested with 0.33). The first command is offline. The second additionally requires a separately authorized USB connection to an already unlocked and configured Android session. Omit it when offline. Keep device observations local.
+
+```sh
+zip=.work/stallion-cp3a.261005.005-factory-d1d25502.zip
+python3 tools/display_evidence.py "$zip" --libfdt libfdt.so.1
+python3 tools/display_evidence.py "$zip" --libfdt libfdt.so.1 --usb
+```
+
+In the pinned ZIP each of the four merged trees describes DECON 0 and 1 as enabled and DECON 2 as disabled. None of the twelve controller descriptions has a `memory-region` property. The USB reader separately checks property names for all three controllers and follows the device-tree links for bound devices. A disabled or unbound controller still appears in the inventory. Array indices are DECON IDs. A present property would require further validation of its target, ownership and lifetime.
+
+The factory module check goes beyond a string search. It matches [AArch64 ELF relocations](https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst) to function ranges in the packaged `exynos-drm.ko`.
+
+| Static evidence | Limit |
+| --- | --- |
+| `decon_probe` calls `exynos_rmem_register`. The latter references `memory-region`, a phandle parser, reserved-memory lookup and initialization. | The code can exist without receiving a usable reference from firmware. |
+| `exynos_atomic_commit_tail` references the release API. The module's reserved-memory release callback contains calls to free and account for pages. | The actual control flow and time of release on a phone remain unknown. |
+
+For comparison, Google's [reference registration code](https://android.googlesource.com/kernel/google-modules/display/samsung/+/b7ce8097a8ec334143f2ec6397c5c72e62557b27/exynos_drm_fb.c#551) uses the first memory-region entry on the DECON device. The [commit path](https://android.googlesource.com/kernel/google-modules/display/samsung/+/b7ce8097a8ec334143f2ec6397c5c72e62557b27/exynos_drm_fb.c#917) can release this handover memory after a display update. An exact source match for the shipped module remains unverified. A later Android framebuffer address cannot establish the earlier allocation or show that the bootloader left it writable.
+
+The factory GKI and the two packaged modules have different full release strings in this ZIP. The two modules agree with each other. Compare Android's running release with the GKI banner and each readable module build ID with its own GNU note. An unavailable ID remains `null`. A mismatch stops the comparison. No build ID, kernel command line or pixel contents are exported. Even a complete match cannot establish early scanout, and the reader grants no permission to boot or access display memory.
+
 ### Reusing the display across EFI exit
 
 Komodo's [legacy display code](https://github.com/Trijal08/UniXNU-komodo/blob/70c3ed2402575c5049cd354e51b803b848b5f9f4/package/LegacyDisplayProbe.cpp#L463) queries the console that XNU already knows about. It checks depth, rotation, dimensions and row bytes before using that mapping. This is downstream of firmware discovery. It cannot recover a missing physical address from the panel model. Copying the caimito memory map would introduce an unverified address, and assuming tightly packed pixels would discard row padding.

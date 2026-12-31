@@ -45,7 +45,7 @@ def members(raw):
     raise ValueError("too many newc entries")
 
 
-def profile(image, layout):
+def platform_files(image, layout):
     # boot_layout.inspect has checked the vendor v4 header and table extent.
     page = layout["page"]
     start = boot_layout.align(layout["header"], page)
@@ -64,5 +64,10 @@ def profile(image, layout):
     markers = (b"name=exynos_drm", b"_decon_handover_check", b"memory-region", b"of_reserved_mem_lookup")
     if not all(b"\0" + token + b"\0" in module for token in markers):
         raise ValueError("unexpected Exynos DRM handover metadata")
+    return files
+
+
+def profile(image, layout):
+    module = platform_files(image, layout)[DRM]
     return {"drm_sha256": hashlib.sha256(module).hexdigest(), "panel_and_drm_listed": True,
             "handover_markers_present": True, "early_scanout_verified": False}

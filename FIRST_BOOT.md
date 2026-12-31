@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | Android read-only checks | The USB checker requires the pinned Stallion MP1.0, Tensor G4, 8 GiB, CP3A.261005.005, DTBO index 8 and bootloader stallion-17.0-15819938. | Keep the current lock state, slot and observations local. Recheck after any software change. |
 | [Offline Google ZIP](docs/unixnu.md#inspect-android-17-boot-partitions) | Whole-file SHA-256 matched. Four merged DTBs matched the MP overlay 0x61306 revision 0x10000 and panel profile. Header, bounds, LZ4 and AVB structure checked. | Signature acceptance and actual load addresses remain untested. |
+| [Factory display lifetime](docs/uefi.md#checking-display-memory-lifetime) | The packaged driver contains reserved-memory registration and release calls. All three DECON nodes lack `memory-region` in all four factory trees. | The bootloader may edit the DTB. Later Android allocations cannot establish the boot-time address or its lifetime. |
 | [QEMU EFI](docs/efi-xnu.md) | Native XNU passed 20 checkpoints. Prelinked XNU reached root discovery. The md0 guest reached 37 checkpoints, including an EL0 PID 1 that read a fresh 32-byte test file. | The runtime used virtual GICv3, timer and ramfb devices. It did not boot Android hardware or production Apple userspace. |
 | [QEMU text console](docs/efi-xnu.md#gop-to-xnu-text-console) | XNU mapped the EFI framebuffer, preserved its padded stride and rendered recognizable kernel text in all three profiles. Three wrong-board controls preserved the EFI card. | This does not establish an address, pixel layout, display routing or cache policy on the Pixel. |
 | [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
@@ -101,6 +102,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/first-entry/vm-screen/entry-el2.png` | `c05da39ef4904270e54de6b772a59445291a15d5a850f8d64f1bdd069113a744` |
 
 ## Test record
+
+The display memory lifetime reader passed the 167-test Python suite and a full factory ZIP check. Negative cases cover misplaced ELF references, conflicting GKI banners, incomplete DECON inventories, stale device links, a changed USB session and mismatched module identifiers. A module with an unreadable ID remains unverified.
 
 The ARM64 card change passed 161 Python tests and 22 additional QEMU runs. Both positive runs matched their full RGB scanline digests, including the EL digit. The 20 other runs left the test buffer unchanged. The ordinary 132 entry runs passed again. The regular ARM64 diagnostic and offline v4 package retained their previous digests.
 

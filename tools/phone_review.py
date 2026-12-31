@@ -52,9 +52,7 @@ def usb_target():
     return ("-t", matches[0])
 
 
-def usb_review(*, after_setup=False):
-    target = usb_target()
-
+def usb_reader(target):
     def read(*args):
         proc = subprocess.run(["adb", *target, "shell", *args], capture_output=True, timeout=10)
         if proc.returncode and args == ("cat", typec.PARAMETER) and b"Permission denied" in proc.stderr:
@@ -62,7 +60,12 @@ def usb_review(*, after_setup=False):
         if proc.returncode:
             raise ValueError("USB observation failed")
         return proc.stdout.decode("ascii").strip()
+    return read
 
+
+def usb_review(*, after_setup=False):
+    target = usb_target()
+    read = usb_reader(target)
     if after_setup:
         return setup_observation(read)
     return baseline(read, lambda path: reg(path, target))
