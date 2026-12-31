@@ -11,6 +11,42 @@ from tools import entry_signal as signal
 
 
 class EntrySignalTest(unittest.TestCase):
+    def test_relocated_kernel_and_inputs(self):
+        default = signal.placement("copy", 0x110, 0x6000, 0x22a0000)
+        moved = signal.placement("moved", 0x110, 0x6000, 0x22a0000)
+        for layout in (default, moved):
+            self.assertEqual(layout.gki, layout.base + (2 << 20))
+            self.assertEqual(layout.gki % (2 << 20), 0)
+            self.assertEqual(layout.parked, layout.base + 0x110)
+            self.assertEqual(layout.output, layout.base + 0x6000)
+            self.assertLess(layout.output + signal.CAPACITY, layout.gki)
+            self.assertLess(layout.gki + 0x22a0000, layout.tree)
+            self.assertLess(layout.tree + signal.CAPACITY, layout.initrd)
+        self.assertTrue(all(a != b for a, b in zip(default, moved)))
+        control = signal.placement("direct", 0x110, 0, 0x22a0000)
+        self.assertEqual((control.gki, control.output), (signal.GKI, signal.VIRT))
+
+    def test_kernel_tail_fixtures_leave_file_bytes_intact(self):
+        size, span = 35637760, 36306944
+        for case, field in (("tree-tail", "tree"), ("initrd-tail", "initrd")):
+            layout = signal.placement(case, 0x110, 0x6000, span)
+            address = getattr(layout, field)
+            self.assertGreaterEqual(address, layout.gki + size)
+            self.assertLess(address, layout.gki + span)
+        adjacent = signal.placement("adjacent", 0x110, 0x6000, span)
+        self.assertEqual(adjacent.initrd, adjacent.gki + span)
+
+    def test_bad_kernel_invalidates_previous_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / "signal.json"
+            report.write_text('{"passed":true}')
+            (root / "gki.Image").write_bytes(b"unexpected")
+            with patch.object(signal, "OUT", root), patch.object(signal.ramoops_vm, "OUT", root):
+                with self.assertRaisesRegex(ValueError, "pinned Google GKI"):
+                    signal.run(root)
+            self.assertEqual(json.loads(report.read_text()), {"passed": False})
+
     def test_fixed_width_fields(self):
         token = "0123456789ab"
         value = signal.marker(token, 2, 0xe0, 3, 0x123456789)

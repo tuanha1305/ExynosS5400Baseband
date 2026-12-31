@@ -104,6 +104,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 
 ## Test record
 
+The relocated kernel, input tree and ramdisk passed at EL1 and EL2. The 56 marker cases produced 12 matches, two direct controls, four expected PID 1 errors and 38 stops. The checks include three conflicts beyond the last kernel file byte and a successful adjacent ramdisk. All 56 log digests, 181 Python tests, 132 ARM64 diagnostic cases, 22 screen cases, four virtual ramoops cases and 13 artifact digests passed. The relative GKI placement belongs to QEMU only.
+
 The embedded buffer passed both placements and the exact capacity boundary at EL1 and EL2. The 40 marker runs yielded ten node matches, two direct controls, four expected PID 1 errors and 24 stops before Linux. All 40 transcript digests matched. All 178 Python tests, 132 ARM64 diagnostic cases, 22 display cases and four virtual ramoops cases passed. All 13 artifact digests above matched. The local report is `build/first-entry/vm-signal/signal.json`.
 
 The single-input experiment added 20 cases to the 12 marker controls. Two recovered the marker, four produced the expected PID 1 errors and 14 parked before Linux. All 32 logs matched their digests. All 176 Python tests, 132 ARM64 diagnostic runs, 22 screen cases and four virtual ramoops cases passed. All 13 artifacts in the table above retained their recorded digests. The VM-only image stays outside the offline v4 packer.

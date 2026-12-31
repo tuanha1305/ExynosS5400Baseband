@@ -83,12 +83,20 @@ inspect:
     mrs x23, cntvct_el0
     mov x3, x23
     mov x4, x19
+#ifdef VM_INITRD_BYTES
+    // QEMU loads the pinned kernel separately, one 2 MiB slot after us.
+    adr x24, _start
+    add x24, x24, #0x200, lsl #12
+#else
+    mov x24, #0x40200000
+#endif
+    mov x5, x24
     bl vm_signal
     cbz x0, parked
     mov x1, xzr
     mov x2, xzr
     mov x3, xzr
-    mov x4, #0x40200000
+    mov x4, x24
     dsb sy
     isb
     br x4
