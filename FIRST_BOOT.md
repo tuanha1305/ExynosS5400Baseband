@@ -75,6 +75,8 @@ Unreadable bounds or incomplete bank and exclusion evidence leave the placement 
 
 To retire this blocker, obtain a board- and build-matched bootloader handoff description or an authorized early trace covering the loaded image extent, input DTB, initrd, firmware reservations, framebuffer and their lifetimes. Review a supported authenticated transport and an independent observation channel before considering a device attempt. Keep Android running in the meantime.
 
+The [ABL diagnostic inventory](docs/entry.md#bootloader-tree-diagnostics) identifies a possible DTB export facility. Mode changes, retrieval, snapshot timing and retail device support remain unverified. A separately approved Fastboot variable query could establish whether the device exposes a status variable. An unknown variable is inconclusive. Stop there without trying an OEM command, changing flags or fetching staged data. Returning to Android also needs an agreed action.
+
 ## Offline comparison with bootloader observations
 
 The [comparison tool](tools/fastboot_review.py) has no device transport. It accepts observations from a separately authorized read-only bootloader session. Keep the USB baseline, slot, OEM setting and all device results local. The host cannot establish that two saved observations came from the same phone. Verify USB identity across the transition and repeat the observation after any update or slot change.
@@ -120,6 +122,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/first-entry/vm-screen/entry-el2.png` | `c05da39ef4904270e54de6b772a59445291a15d5a850f8d64f1bdd069113a744` |
 
 ## Test record
+
+All 200 Python tests passed. The factory reader verified both vendor v4 headers and the ABL diagnostic text against the pinned ZIP. The offline DTB reader saw a single bank and no initrd properties in all four unchanged MP trees. Four temporary augmented copies exercised the four-bank and additional reservation checks. One synthetic FDT reservation intersected the ramdisk and was flagged. No capture from a running bootloader was used.
 
 The USB observation tests bring the Python total to 193. They cover access denial, mixed cell widths, bank crossings, reservations, a changed session, a stale baseline and a marker-shaped directory. The generated exclusion header and 13 artifact digests in the table are unchanged. Keep device-specific results local.
 

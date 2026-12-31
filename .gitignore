@@ -1,6 +1,7 @@
 /unixnu/.cache/
 /.work/
 /build/
+dtbdump*
 bugreport*.zip
 bugreport*.txt
 __pycache__/

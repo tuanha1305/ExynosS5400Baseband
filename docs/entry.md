@@ -44,6 +44,20 @@ The ARM64 placement and EFI display reviewers reject intersections with these in
 
 ABL contains splash labels for multiple resolutions as well as `boot` and fastboot protocol strings. These labels establish neither the active scanout nor the availability or authorization of a temporary boot command. The offline packer requires the pinned bootloader report and the complete test record. All extracted components stay local.
 
+### Bootloader tree diagnostics
+
+The digest-pinned Stallion ABL contains a `dtbdump` label, status and mode-change messages, a staged-file hint, and strings for memory and initrd properties. The [bootloader reader](../tools/bootloader.py) checks for exact string boundaries and records the results under `bootloader_package.tree_diagnostics`. These are independent observations. They establish neither an available OEM command on retail hardware nor when a tree would be captured. The [AOSP Fastboot protocol](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fastboot/README.md) describes reads of client variables and transfers of previously staged data. The [host implementation](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fastboot/fastboot.cpp) does not establish support for any Stallion-specific variable.
+
+Treat the enable and disable references as a potential state change. A status message cannot establish that calling an OEM command without arguments is read-only. No device command, mode transition or staged-file transfer is part of the offline review. Never request unspecified staged data.
+
+For an independently supplied, authorized raw DTB, store it only under ignored local storage. The [offline reader](../tools/handoff_tree.py) accepts a single complete DTB up to 2 MiB. The input can contain sensitive device data. Never attach it to an issue, upload it to CI or commit it. To reproduce the factory control with a local libfdt installation, run
+
+```sh
+python tools/handoff_tree.py build/first-entry/inputs/mp-0.dtb --libfdt libfdt.so.1
+```
+
+The report describes board identity, banks, extra no-map regions, missing reference reservations, the FDT reservation table, initrd bounds and display indicators. An intersection with an FDT reservation needs review because the table may reserve the ramdisk itself. Unexpected wrappers, malformed descriptors or incompatible layouts stop the check. The reader prints neither addresses nor property contents. A matching tree could still be synthetic, stale or from an earlier boot stage. Provenance, the physical address of the input tree itself, the actual kernel placement and ownership lifetimes require independent evidence.
+
 ## Host reproduction
 
 Use the same Linux environment as the [EFI tests](efi-xnu.md), Python 3.10+, Python lz4, dtc, fdtput, libfdt and the [pinned MP inputs](uefi.md). The commands below assume the local factory ZIP and reference DT files are in `.work`. Supply a different libfdt path when needed. The Android ZIP must match the pinned digest before either tool uses any members.

@@ -107,6 +107,24 @@ def memory_profile(gcf, library):
     return carveouts(tree)
 
 
+def tree_diagnostics(abl):
+    """Presence of log strings only. Never treat them as an OEM command API."""
+    def exact(item):
+        return b"\0" + item + b"\0" in abl
+
+    return {
+        "dtb_label": exact(b"dtbdump"),
+        "status_text": exact(b"INFOdtbdump %s"),
+        "mode_change_text": exact(b"FAILdtbdump [enable|disable]"),
+        "staging_hint": exact(b'INFO"fastboot get_staged dtbdump.bin"'),
+        "memory_node_text": exact(b"/memory@%llx"),
+        "initrd_field_text": exact(b"linux,initrd-start") and exact(b"linux,initrd-end"),
+        "device_support_verified": False,
+        "read_only_operation_verified": False,
+        "post_fixup_tree_verified": False,
+    }
+
+
 def inspect(image, library):
     if hashlib.sha256(image).hexdigest() != IMAGE_SHA:
         raise ValueError("unexpected Stallion bootloader digest")
@@ -117,6 +135,7 @@ def inspect(image, library):
 
     return {"image_sha256": IMAGE_SHA, "version": boot_layout.BOOTLOADER,
             "gcf": memory_profile(gcf, library),
+            "tree_diagnostics": tree_diagnostics(abl),
             "abl_panel_labels": labels(b"staea_lcd_get_chip_id", b"Boot/Splash1080x2424.bmp"),
             "abl_other_geometry": labels(b"Boot/Splash1344x2992.bmp"),
             "abl_protocol_labels": labels(b"getvar:", b"download:", b"max-download-size"),

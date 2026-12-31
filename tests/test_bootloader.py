@@ -20,6 +20,19 @@ def package():
 
 
 class BootloaderTest(unittest.TestCase):
+    def test_diagnostic_text_cannot_authorize_commands(self):
+        raw = b"\0".join([b"", b"dtbdump", b"INFOdtbdump %s", b"FAILdtbdump [enable|disable]",
+                          b'INFO"fastboot get_staged dtbdump.bin"', b"/memory@%llx",
+                          b"linux,initrd-start", b"linux,initrd-end", b""])
+        fields = bootloader.tree_diagnostics(raw)
+        for label in ("dtb_label", "status_text", "mode_change_text", "staging_hint",
+                      "memory_node_text", "initrd_field_text"):
+            self.assertTrue(fields[label])
+        for label in ("device_support_verified", "read_only_operation_verified", "post_fixup_tree_verified"):
+            self.assertFalse(fields[label])
+        self.assertFalse(bootloader.tree_diagnostics(b"\0Xdtbdump\0")["dtb_label"])
+        self.assertFalse(bootloader.tree_diagnostics(raw[:-1])["initrd_field_text"])
+
     def test_table_bounds_and_identity(self):
         image = package()
         self.assertEqual(bootloader.components(image), (struct.pack("<I", 9), struct.pack("<I", 15)))
