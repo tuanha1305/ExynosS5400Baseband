@@ -62,3 +62,19 @@ The UART controls change the status, alias, baud or debug-channel flag in separa
 All four stock inputs returned x21 = `0xe0` on both paths. With an unmodified tree, the QEMU image and DTB land outside the described stock bank, so x22 = `3`. With QEMU's Linux loader updating the memory description, x22 = `0` applies only to the VM. QEMU's generic board returned x21 = `0x02` and skipped placement review.
 
 The packer checks the local test record and the four input hashes, emits a single legacy LZ4 block, checks v4 bounds and zero padding, then decompresses and compares every byte with the tested image. The compressed payload and full file lengths appear in `build/first-entry/offline.json`. The raw diagnostic has no PE stub. The wrapper omits the stock GKI metadata and AVB footer. Neither is a replacement for stock boot. Keep merged trees, all binary outputs, private logs and factory data outside version control.
+
+## QEMU status card
+
+After the host reproduction steps, run the following in the Linux build environment.
+
+```sh
+python3 tools/entry_screen.py --edk2 .work/mu-core
+```
+
+The [test runner](../tools/entry_screen.py) builds a temporary ARM64 fixture. It replaces the four-byte Linux Image magic with `QEMU` at assembly time and verifies that the offline packer rejects it. QEMU loads the raw bytes in a guest with 1152 MiB of file-backed RAM. The [test wrapper](../tests/entry_screen.c) calls the regular entry checks and requires both the board and placement results to be zero. The debugger independently checks x21, x22, the exception level, interrupt mask and the stop at `parked`.
+
+The positive tree starts with a local copy of the first merged MP input. The harness supplies synthetic bank and reservation metadata, a direct XRGB8888 surface, DECON and panel links. Only the low slice used for execution and the surface is backed by guest RAM. The test surface occupies 11 MiB at a fixed VM address. A second check requires the exact VM base, extent, 1080 by 2424 dimensions and 4352-byte pitch. The wrapper writes only to its fixed VM buffer. It never uses a DTB address as a pointer.
+
+The output in `build/first-entry/vm-screen/` includes `entry-el1.png`, `entry-el2.png` and `screen.json`. The host reads the guest buffer after the stop, checks the 32 unused bytes on every row, the unused tail and both 4 KiB guards, and compares all visible RGB scanlines with reviewed digests. The images show a simulation label and the exception level. The test exercises CPU rendering in ordinary guest RAM. It uses no DMA, MMIO, display controller, EFI or XNU.
+
+At each exception level the unmodified stock tree, wrong controller link, disabled panel, short row, different pitch, different base, different extent, wrong board, image conflict and initrd conflict must all preserve every byte of the guarded allocation. The ordinary `entry.Image` and the v4 sample still park without touching display memory. On Stallion, a validated address, ownership, pixel format, pitch and cache policy plus independent observation of scanout remain necessary.

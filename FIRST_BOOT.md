@@ -11,6 +11,7 @@
 | [QEMU EFI](docs/efi-xnu.md) | Native XNU passed 20 checkpoints. Prelinked XNU reached root discovery. The md0 guest reached 37 checkpoints, including an EL0 PID 1 that read a fresh 32-byte test file. | The runtime used virtual GICv3, timer and ramfb devices. It did not boot Android hardware or production Apple userspace. |
 | [QEMU text console](docs/efi-xnu.md#gop-to-xnu-text-console) | XNU mapped the EFI framebuffer, preserved its padded stride and rendered recognizable kernel text in all three profiles. Three wrong-board controls preserved the EFI card. | This does not establish an address, pixel layout, display routing or cache policy on the Pixel. |
 | [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
+| [ARM64 status card](docs/entry.md#qemu-status-card) | The QEMU-only renderer produced distinct EL1 and EL2 images in guest RAM. Twenty rejection cases preserved the entire guarded surface. | The test has no scanout device. The offline Android diagnostic has no renderer. |
 | [ARM64 entry](docs/entry.md) | 132 QEMU cases including framebuffer routing and bootloader memory conflicts. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
 | [QEMU Linux ramoops](docs/ramoops.md) | The original Google kernel recovered console and pmsg markers across a virtual reset in three independent trials. | The virtual machine used a synthetic DTB and test initramfs. Pixel RAM retention and an authorized way to recover early firmware logs remain unverified. |
 
@@ -96,8 +97,12 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/bootshim/XnuLoader.efi` | `ff76b1e21bfd86d89a9449b341955f76b67dfc03b17b30bb86144e0b480f694c` |
 | `build/unixnu/stallion-native/kernel.macho` | `1e6b70803c56551df05d864346a0252cc3b7d7b1e33e51044e74415f3c66f4ac` |
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
+| `build/first-entry/vm-screen/entry-el1.png` | `d58905358c31a257c01a2dc578ea9cdcd1f21da9a11ecb874acbc4b16ce62f52` |
+| `build/first-entry/vm-screen/entry-el2.png` | `c05da39ef4904270e54de6b772a59445291a15d5a850f8d64f1bdd069113a744` |
 
 ## Test record
+
+The ARM64 card change passed 161 Python tests and 22 additional QEMU runs. Both positive runs matched their full RGB scanline digests, including the EL digit. The 20 other runs left the test buffer unchanged. The ordinary 132 entry runs passed again. The regular ARM64 diagnostic and offline v4 package retained their previous digests.
 
 The [display link checks](docs/uefi.md#checking-stallion-display-ownership) passed 132 ARM64 entry runs, four generic EFI checks, the native metadata test and 158 Python tests. The 22 new QEMU runs cover the controller, optional panel and connector at EL1 and EL2. All four stock trees still lack sufficient evidence of a bootloader framebuffer. No custom image ran on the phone.
 

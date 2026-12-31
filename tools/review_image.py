@@ -61,11 +61,11 @@ def trees(path, library):
 
 
 def pack(raw):
-    import lz4.block
     info = boot_layout.arm64(raw)
     if (info["memory_bytes"] != len(raw) or info["pe_header"] or
             not 16384 < len(raw) <= 1 << 20 or len(raw) % 4096 or raw[-16384:] != bytes(16384)):
         raise ValueError("unexpected diagnostic layout")
+    import lz4.block
     block = lz4.block.compress(raw, store_size=False)
     kernel = boot_layout.LZ4_LEGACY + struct.pack("<I", len(block)) + block
     header = struct.pack("<8s4I16xI", b"ANDROID!", len(kernel), 0, 0, boot_layout.HEADER, 4)

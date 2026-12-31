@@ -8,7 +8,12 @@ _start:
     .quad image_size
     .quad 10
     .quad 0, 0, 0
+#ifdef STALLION_ENTRY_SCREEN
+    // QEMU force-raw only. Never present the test renderer as a Linux Image.
+    .ascii "QEMU"
+#else
     .ascii "ARM\x64"
+#endif
     .long 0
 
 run:

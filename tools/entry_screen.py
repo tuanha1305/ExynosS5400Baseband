@@ -1,0 +1,156 @@
+"""Test ARM64 entry rendering in QEMU shared RAM. No display device or phone."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import zlib
+
+if __package__:
+    from . import first_entry, review_image
+else:
+    import first_entry
+    import review_image
+
+WIDTH, HEIGHT, PITCH = 1080, 2424, 4352
+RAM_BASE, FRAME, SIZE, GUARD = 0x40000000, 0x82000000, 0xb00000, 4096
+FB = "/chosen/framebuffer@82000000"
+DECON = "/drmdecon@19470000"
+PANEL = "/gs-drm-connector/panel@0"
+OUT = first_entry.OUT / "vm-screen"
+# Reviewed RGB scanlines including the PNG zero filter byte on each row.
+EXPECTED = {
+    1: "2debdbd0c03a5d35f770fa9c23ca8d0a2c523210156baaf468a7d28c9b2b3b75",
+    2: "6da36cef4ee5aa83eeae86319a1177627cba598420cabe71897c657dc916252b",
+}
+
+
+def put(dt, kind, *args):
+    subprocess.run(["fdtput", "-t", kind, dt, *args], check=True)
+
+
+def fixture(dt):
+    # Model missing banks and exclusions as metadata only. The VM backs just
+    # the low slice used for the test image, tree and scratch surface.
+    put(dt, "x", "/memory@80000000", "reg", "0", "80000000", "80000000",
+        "8", "80000000", "80000000", "9", "0", "80000000", "9", "80000000", "80000000")
+    for i, name in enumerate(("abl", "pkvm_guest_firmware", "sec_dram", "sec_pt")):
+        node = "/reserved-memory/" + name
+        subprocess.run(["fdtput", "-c", dt, node], check=True)
+        put(dt, "x", node, "reg", "9", f"{0x200000 + 0x2000*i:x}", "1000")
+        put(dt, "x", node, "no-map")
+    subprocess.run(["fdtput", "-c", dt, FB], check=True)
+    put(dt, "s", FB, "compatible", "simple-framebuffer")
+    put(dt, "s", FB, "format", "x8r8g8b8")
+    put(dt, "x", FB, "reg", "0", f"{FRAME:x}", f"{SIZE:x}")
+    for key, value in (("width", WIDTH), ("height", HEIGHT), ("stride", PITCH)):
+        put(dt, "i", FB, key, str(value))
+    for key, node in (("display", DECON), ("panel", PANEL)):
+        handle = subprocess.check_output(["fdtget", "-t", "x", dt, node, "phandle"], text=True)
+        put(dt, "x", FB, key, handle.strip())
+
+
+def capture(data, el):
+    """Check all unused bytes and export the actual XRGB rows as lossless RGB."""
+    if (len(data) != SIZE + 2 * GUARD or data[:GUARD] != b"\xa5" * GUARD or
+            data[GUARD + HEIGHT * PITCH:] != b"\xa5" * (SIZE + GUARD - HEIGHT * PITCH)):
+        raise ValueError("screen guard or trailing storage changed")
+    rgb = bytearray()
+    for y in range(HEIGHT):
+        start = GUARD + y * PITCH
+        row = data[start:start + PITCH]
+        if row[WIDTH * 4:] != b"\xa5" * (PITCH - WIDTH * 4):
+            raise ValueError("screen row padding changed")
+        pixels = row[:WIDTH * 4]
+        if pixels[3::4] != bytes(WIDTH):
+            raise ValueError("incomplete XRGB row")
+        line = bytearray(3 * WIDTH)
+        line[::3], line[1::3], line[2::3] = pixels[2::4], pixels[1::4], pixels[::4]
+        rgb.extend(b"\0" + line)
+
+    def chunk(tag, payload):
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload))
+
+    digest = hashlib.sha256(rgb).hexdigest()
+    if digest != EXPECTED[el]:
+        raise ValueError(f"EL{el} unexpected RGB scanlines {digest}")
+    header = struct.pack(">IIBBBBB", WIDTH, HEIGHT, 8, 2, 0, 0, 0)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
+           chunk(b"IDAT", zlib.compress(rgb)) + chunk(b"IEND", b""))
+    return digest, png
+
+
+def run(core):
+    OUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=OUT) as temp:
+        folder = Path(temp)
+        first_entry.build(core, folder, screen=True)
+        image, dt, ram = folder / "vm-screen.bin", folder / "test.dtb", folder / "vm.ram"
+        try:
+            review_image.pack(image.read_bytes())
+        except ValueError as exc:
+            if "missing AArch64 Image header" not in str(exc):
+                raise
+        else:
+            raise ValueError("offline packer accepted QEMU-only renderer")
+        symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
+        parked, = [int(s.split()[0], 16) for s in symbols if s.endswith(" T parked")]
+        stock = first_entry.OUT / "inputs/mp-0.dtb"
+        report = json.loads((first_entry.OUT / "entry.json").read_text())
+        source = stock.read_bytes()
+        if review_image.sha(source) != report["stock_inputs"][0]:
+            raise ValueError("reference tree changed")
+        dt.write_bytes(source)
+        fixture(dt)
+        valid = dt.read_bytes()
+        cases = [
+            ("valid", 0, 0, None),
+            ("unmodified stock", 0xe0, 0, None),
+            ("wrong display", 0x80, 0, ("x", FB, "display", "0")),
+            ("disabled panel", 0x80, 0, ("s", PANEL, "status", "disabled")),
+            ("short row", 1, -1, ("i", FB, "stride", "4316")),
+            ("different pitch", 0, 0, ("i", FB, "stride", "4320")),
+            ("different base", 0, 0, ("x", FB, "reg", "0", "82001000", "b00000")),
+            ("different extent", 0, 0, ("x", FB, "reg", "0", "82000000", "aff000")),
+            ("wrong board", 2, -1, ("s", "/", "model", "OTHER")),
+            ("image overlaps", 0, 1, ("x", FB, "reg", "0", "80200000", "b00000")),
+            ("initrd overlaps", 0, 8, None),
+        ]
+        sentinel = b"\xa5" * (SIZE + 2 * GUARD)
+        results = {}
+        for name, flags, layout, change in cases:
+            dt.write_bytes(source if name == "unmodified stock" else valid)
+            if change:
+                put(dt, *change)
+            if name == "initrd overlaps":
+                put(dt, "x", "/chosen", "linux,initrd-start", "82000000")
+                put(dt, "x", "/chosen", "linux,initrd-end", "82001000")
+            print(name, flush=True)
+            for el in (1, 2):
+                with ram.open("wb") as stream:
+                    stream.truncate(1152 << 20)
+                    stream.seek(FRAME - RAM_BASE - GUARD)
+                    stream.write(sentinel)
+                first_entry.exercise(image, parked, dt, 0x80200000, el == 2, flags,
+                                     layout=layout % (1 << 64), screen_ram=ram)
+                with ram.open("rb") as stream:
+                    stream.seek(FRAME - RAM_BASE - GUARD)
+                    data = stream.read(len(sentinel))
+                if name == "valid":
+                    results[el] = capture(data, el)
+                elif data != sentinel:
+                    raise ValueError(f"unexpected framebuffer write in {name}")
+        for el, (_, png) in results.items():
+            (OUT / f"entry-el{el}.png").write_bytes(png)
+        summary = dict(qemu_runs=2 * len(cases), unchanged_buffers=2 * (len(cases) - 1),
+                       scanlines_sha256={el: result[0] for el, result in results.items()},
+                       hardware_scanout_verified=False, physical_boot_ready=False)
+        (OUT / "screen.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--edk2", type=Path, required=True)
+    run(parser.parse_args().edk2.resolve())

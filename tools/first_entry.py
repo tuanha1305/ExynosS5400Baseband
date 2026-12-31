@@ -24,11 +24,13 @@ UEFI = ROOT / "boot/uefi"
 OUT = ROOT / "build/first-entry"
 
 
-def build(core):
+def build(core, out=OUT, *, screen=False):
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != dxe.BASECORE:
         raise ValueError("expected pinned Mu Basecore")
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "stallion_ranges.inc").write_text(ram.header(), encoding="ascii")
+    if screen and out.resolve() == OUT.resolve():
+        raise ValueError("keep screen fixture outside the packer input directory")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "stallion_ranges.inc").write_text(ram.header(), encoding="ascii")
     inc = core / "MdePkg/Include"
     fdt = core / "MdePkg/Library/BaseFdtLib"
     dtc = fdt / "libfdt/libfdt"
@@ -36,34 +38,53 @@ def build(core):
     flags = ["-std=c11", "-ffreestanding", "-fpie", "-fvisibility=hidden", "-fshort-wchar",
              "-ffunction-sections", "-fdata-sections", "-fno-stack-protector", "-mstrict-align",
              "-mgeneral-regs-only", "-Os", "-I", inc, "-I", inc / "AArch64", "-I", fdt,
-             "-I", dtc, "-I", OUT, "-I", UEFI, "-I", UEFI / "StallionPkg", "-include", "Uefi.h",
+             "-I", dtc, "-I", out, "-I", UEFI, "-I", UEFI / "StallionPkg", "-include", "Uefi.h",
              "-DMDEPKG_NDEBUG"]
     objects = ["start.o"]
-    subprocess.run([*target, "-c", SRC / "Entry.S", "-o", objects[0]], cwd=OUT, check=True)
-    for source in (SRC / "Entry.c", UEFI / "boot_fdt.c", UEFI / "StallionPkg/Review.c",
-                   fdt / "LibFdtWrapper.c", dtc / "fdt.c", dtc / "fdt_check.c", dtc / "fdt_ro.c"):
+    if screen:
+        target.append("-DSTALLION_ENTRY_SCREEN")
+    subprocess.run([*target, "-c", SRC / "Entry.S", "-o", objects[0]], cwd=out, check=True)
+    sources = [SRC / "Entry.c", UEFI / "boot_fdt.c", UEFI / "StallionPkg/Review.c",
+               fdt / "LibFdtWrapper.c", dtc / "fdt.c", dtc / "fdt_check.c", dtc / "fdt_ro.c"]
+    if screen:
+        sources.append(ROOT / "tests/entry_screen.c")
+        objects.append("--wrap=inspect_tree")
+    for source in sources:
         warnings = [] if core in source.parents else ["-Wall", "-Wextra", "-Werror"]
         obj = source.stem + ".o"
-        subprocess.run([*target, *flags, *warnings, "-c", source, "-o", obj], cwd=OUT, check=True)
+        subprocess.run([*target, *flags, *warnings, "-c", source, "-o", obj], cwd=out, check=True)
         objects.append(obj)
     subprocess.run([os.environ.get("LLD", "ld.lld"), "--gc-sections", "-T", SRC / "Entry.ld",
-                    *objects, "-o", "entry.elf"], cwd=OUT, check=True)
+                    *objects, "-o", "entry.elf"], cwd=out, check=True)
+    filename = "vm-screen.bin" if screen else "entry.Image"
     subprocess.run([os.environ.get("OBJCOPY", "llvm-objcopy"), "-O", "binary", "entry.elf",
-                    "entry.Image"], cwd=OUT, check=True)
-    raw = (OUT / "entry.Image").read_bytes()
-    if boot_layout.arm64(raw)["memory_bytes"] != len(raw) or raw[-16384:] != bytes(16384):
+                    filename], cwd=out, check=True)
+    raw = (out / filename).read_bytes()
+    if screen:
+        if raw[56:60] != b"QEMU":
+            raise ValueError("missing QEMU-only marker")
+        size, = struct.unpack_from("<Q", raw, 16)
+    else:
+        size = boot_layout.arm64(raw)["memory_bytes"]
+    if size != len(raw) or raw[-16384:] != bytes(16384):
         raise ValueError("invalid ARM64 image or stack")
-    print(f"entry.Image {len(raw)} bytes SHA-256 {hashlib.sha256(raw).hexdigest()}")
+    print(f"{filename} {len(raw)} bytes SHA-256 {hashlib.sha256(raw).hexdigest()}")
 
 
 def exercise(image, parked, dt, base, el2, expected, *, pointer=None, extra=0, linux=False,
-             layout=None):
+             layout=None, screen_ram=None):
     # The VM sees the raw image at two different placements. Set x0 before
     # executing its first instruction, exactly as a Linux loader would.
     machine = "virt,virtualization=on" if el2 else "virt"
     tree = 0x48000000
+    ram_args = ["-m", "512M"]
+    if screen_ram is not None:
+        tree = 0x81000000
+        machine += ",memory-backend=screenmem"
+        ram_args = ["-m", "1152M", "-object",
+                    f"memory-backend-file,id=screenmem,size=1152M,mem-path={screen_ram},share=on"]
     arg = tree if pointer is None else pointer
-    cmd = ["qemu-system-aarch64", "-machine", machine, "-cpu", "cortex-a72", "-m", "512M",
+    cmd = ["qemu-system-aarch64", "-machine", machine, "-cpu", "cortex-a72", *ram_args,
            "-nodefaults", "-display", "none", "-monitor", "none", "-serial", "none",
            "-S", "-gdb", "stdio"]
     if linux:
