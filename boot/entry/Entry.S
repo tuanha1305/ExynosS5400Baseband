@@ -13,7 +13,7 @@ _start:
 #endif
     .quad 10
     .quad 0, 0, 0
-#if defined(STALLION_ENTRY_SCREEN) || defined(STALLION_VM_SIGNAL) || defined(STALLION_RELAY_STOP)
+#if defined(STALLION_ENTRY_SCREEN) || defined(STALLION_VM_SIGNAL) || defined(STALLION_RELAY_STOP) || defined(VM_EARLY_TOKEN)
     // QEMU force-raw only. Never present a test fixture as a Linux Image.
     .ascii "QEMU"
 #else
@@ -166,6 +166,9 @@ review_stop:
 #endif
 .global parked
 parked:
+#ifdef VM_EARLY_TOKEN
+    b vm_early_record
+#endif
     dsb sy
 1:  wfe
     b 1b

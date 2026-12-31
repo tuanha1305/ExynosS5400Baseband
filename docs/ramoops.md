@@ -2,6 +2,42 @@
 
 **Decision — keep the phone reservation untouched.** The [Linux ramoops driver](https://docs.kernel.org/admin-guide/ramoops.html) stores records in a reserved RAM region. Recovery depends on that RAM surviving a reset and remaining intact until the next kernel imports it. An Android mount cannot demonstrate either condition.
 
+## CP4A pre-Linux output
+
+The [Redmi Note 11 port](https://tuanha1305.github.io/project/2026/11/02/chay-ios-16-tren-redmi-note-11.html)
+has several distinct logging paths. Its [shim](https://github.com/tuanha1305/ios-topaz/blob/spes/shim/console.c)
+uses a device-specific display. The [XNU console patch](https://github.com/tuanha1305/ios-topaz/blob/spes/xnu/patches/0047-sweet-persistent-console-log.patch)
+appends console bytes to a 4 MiB RAM ring. The worker needs a writable UFS partition.
+The [reader](https://github.com/tuanha1305/ios-topaz/blob/spes/tools/sweet-log.py)
+expects a 4 KiB header block followed by 1024 data blocks at the end of userdata.
+The [panic hook](https://github.com/tuanha1305/ios-topaz/blob/spes/xnu/patches/0958-sweetlog-flush-on-panic.patch)
+can attempt a final write only after the target has been set up.
+An entry failure before XNU starts cannot reach these hooks. No corresponding
+space has been set aside on Stallion. Writing there could corrupt Android.
+This project does not use that partition or the Redmi recovery procedure.
+
+The new test runs the ARM64 entry code in a disposable QEMU virt guest.
+Use the private capture reviewed by `cp4a_runtime` and the matching factory
+`gki.Image` in its parent directory. Run from the repository root on Linux.
+
+```sh
+python3 -m tools.cp4a_early --edk2 .work/mu-core --capture build/private/cp4a/runtime-magisk
+```
+
+1. The fixture carries QEMU magic. A test-only assembly routine at the park point checks its VM load address, a register cookie, EL, translation and cache state, guard words and an empty header. Its destination is fixed by the VM fixture. No pointer from the phone tree selects the output area.
+2. The routine publishes a single 41-byte line in the [Linux persistent RAM layout](https://github.com/torvalds/linux/blob/v6.1/fs/pstore/ram_core.c#L21-L36), writing the signature last. It records a random session token, EL, board and layout findings. The last field preserves the full board finding, including the pre-stack refusal. It does not stream a console.
+3. Before reset the debugger checks registers and the host checks the entire reserved area and guards. Only after QMP reset does Linux run. The unmodified CP4A GKI receives a separate virt tree. PID 1 reads pstore without receiving the expected token.
+
+All nine cases ran at both EL1 and EL2. The capture review, null x0 and wrong-board paths recovered six fresh records. The review stopped with layout errors as expected for VM addresses. Missing cookie, damaged guard, occupied header and a previous valid record refused writes. The collector saw the old token in both stale cases and the verifier rejected it. Removing the backend or clearing the header lost the record. The report is `build/cp4a/early/result.json`. None of these tests boot XNU or establish physical retention.
+
+For an existing USB Android session the optional runtime mode of `tools.cp4a_console`
+takes `--usb --baseline <stock-observation.json> --runtime <reviewed-folder> --init-boot <local-image>`.
+Keep the matching review JSON beside the image. This mode compares two reads of
+the same pstore file with the copy order, component sizes, padding, protected
+ranges and initrd bounds. It checks the local image and tree digests. It cannot
+prove a fresh boot, identify the loaded bytes or authorize any memory use.
+The separate `--handoff` mode still requires the exact original stock transcript.
+
 ## CP4A entry output
 
 After the [December offline review](../FIRST_BOOT.md#december-cp4a261205008b4-review), keep the uncompressed GKI from the matching factory `boot.img` private. The VM runner checks its digest, the previously reviewed trees and the diagnostic image. Run on Linux with the review toolchain and QEMU.

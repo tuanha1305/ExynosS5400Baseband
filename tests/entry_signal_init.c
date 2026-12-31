@@ -10,7 +10,11 @@ static unsigned char buf[4096] __attribute__((aligned(8)));
 // Only the diskless virt guest has this binary. The second guest must not
 // obtain the result from a DT node or a token compiled into its initramfs.
 static char console[2 << 20];
+#ifdef VM_EARLY_COLLECT
+#define TAG "UXNU-VME "
+#else
 #define TAG "UXNU-VM1 "
+#endif
 
 static void recover(void)
 {
@@ -56,12 +60,16 @@ static void publish(const char *found)
         if (found[0]) finish("VM FAIL inherited marker\n");
         recover();
     }
+#ifdef VM_EARLY_COLLECT
+    finish("VM FAIL no collector tree\n");
+#else
     if (!found[0] || (found[17] != '1' && found[17] != '2'))
         finish("VM FAIL unmarked\n");
     static char line[sizeof("<3>" TAG) + 32] = "<3>" TAG;
     for (int i = 0; i < 31; ++i) line[sizeof("<3>" TAG) - 1 + i] = found[i];
     line[sizeof(line)-2] = '\n';
     if (!send(open_file("/dev/kmsg", 1), line)) finish("VM FAIL kmsg\n");
+#endif
 }
 #endif
 

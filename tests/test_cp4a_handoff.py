@@ -17,20 +17,21 @@ except ImportError:
     lz4 = None
 
 
-def transcript(dst=0x91000000):
+def transcript(dst=0x91000000, delta=0):
     ref = record()
     lines = ["[AND] kernel: addr:0x80001000, size:fe5b2b"]
-    for name, n, pad in zip(ref["copy_order"], cp4a.SIZES, ref["padding"]):
+    sizes = (*cp4a.SIZES[:-1], cp4a.SIZES[-1] + delta)
+    for name, n, pad in zip(ref["copy_order"], sizes, ref["padding"]):
         lines += [f"[AND] {name} copy", f"[AND] ramdisk dst addr: {dst:#x} src addr: 0x1234 size: {n:#x}({n})",
                   f"[AND] padding prepended: {pad}"]
         dst += n + pad
     (a, b), (c, d) = ref["secure"]
     start, end = ref["initrd"]
-    lines += [f"[AND] Ramdisk load size with padding: {ref['copy_total']}", "[DTBO] SOC DTB: index:2",
+    lines += [f"[AND] Ramdisk load size with padding: {ref['copy_total'] + delta}", "[DTBO] SOC DTB: index:2",
               "[DTBO] DTBO match: id 0x61306, rev 0x10000",
               f"[BOOT] secure dram base {a:#x}, size {b-a:#x}",
               f"[BOOT] secure PGTBL base {c:#x}, size {d-c}",
-              f"[AND] linux,initrd-start: {start:#x}, linux,initrd-end: {end:#x}"]
+              f"[AND] linux,initrd-start: {start:#x}, linux,initrd-end: {end + delta:#x}"]
     return "".join(f"[ 1.000] [I] {line}\r\n" for line in lines).encode()
 
 
@@ -39,6 +40,31 @@ def baseline(raw):
 
 
 class DecemberHandoff(unittest.TestCase):
+    def test_runtime_console_is_separate_from_stock(self):
+        prev = baseline(transcript())
+        a, b = prev["initrd"]
+        for delta in (-20000, 4096):
+            data = transcript(delta=delta)
+            current = dict(build=cp4a.BUILD, privileged=True, android_after_patch=True,
+                           initrd=[a, b + delta])
+            size = cp4a.SIZES[-1] + delta
+            checked = cp4a_console.compare_runtime(data, prev, current, size)
+            self.assertTrue(checked["final_bounds_match"])
+            self.assertFalse(checked["loaded_contents_verified"] or checked["fresh_boot_proven"])
+            self.assertNotIn(str(a), json.dumps(checked))
+            with self.assertRaises(ValueError):
+                cp4a_console.compare_handoff(data, prev)
+            for bad in (data[:-2], data + data, transcript(), data.replace(b"size:fe5b2b", b"size:0")):
+                with self.assertRaises(ValueError):
+                    cp4a_console.compare_runtime(bad, prev, current, size)
+            for change in (dict(initrd=[a, b]), dict(initrd=[a, b + delta + 1]), dict(privileged=False),
+                           dict(initrd=[a, -1]), dict(build="other"), dict(android_after_patch=False)):
+                with self.assertRaises(ValueError):
+                    cp4a_console.compare_runtime(data, prev, dict(current, **change), size)
+            for n in (True, 0, size + 1, cp4a.SIZES[-1]):
+                with self.assertRaises(ValueError):
+                    cp4a_console.compare_runtime(data, prev, current, n)
+
     def test_logged_pointers_do_not_establish_placement(self):
         for dst in (0x91000000, 0x81000000):
             raw = transcript(dst)

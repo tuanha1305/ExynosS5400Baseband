@@ -26,7 +26,8 @@ OUT = ROOT / "build/first-entry"
 
 
 def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None, vm_lz4=False,
-          vm_review=False, vm_contiguous=False, cp4a=False, relay_token=None, runtime_abl_end=None):
+          vm_review=False, vm_contiguous=False, cp4a=False, relay_token=None, runtime_abl_end=None,
+          vm_early_token=None):
     signal = signal_token is not None
     relay = relay_token is not None
     if relay and (not cp4a or screen or signal or not re.fullmatch("[0-9a-f]{12}", relay_token)):
@@ -42,6 +43,10 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
                                         not 0 < vm_initrd_bytes <= limit):
         raise ValueError("invalid VM handoff size or mode")
     fixture = screen or signal
+    early = vm_early_token is not None
+    if early and (fixture or relay or not cp4a or not re.fullmatch("[0-9a-f]{12}", vm_early_token)
+                  or out.resolve() in (OUT.resolve(), (ROOT / "build/cp4a").resolve())):
+        raise ValueError("expected isolated CP4A QEMU early log build")
     stopped_relay = relay and runtime_abl_end is not None
     if runtime_abl_end is not None and (not cp4a or fixture or
                                          out.resolve() in (OUT.resolve(), (ROOT / "build/cp4a").resolve())):
@@ -63,6 +68,10 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
              "-I", dtc, "-I", out, "-I", SRC, "-I", UEFI, "-I", UEFI / "StallionPkg", "-include", "Uefi.h",
              "-DMDEPKG_NDEBUG"]
     objects = ["start.o"]
+    if early:
+        target.append(f'-DVM_EARLY_TOKEN="{vm_early_token}"')
+        subprocess.run([*target, "-c", ROOT / "tests/early_record.S", "-o", "early.o"], cwd=out, check=True)
+        objects.append("early.o")
     if relay:
         target.extend(["-DSTALLION_RELAY", f'-DRELAY_TOKEN="{relay_token}"'])
     if stopped_relay:
@@ -101,10 +110,12 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
     filename = "vm-signal.bin" if signal else ("vm-screen.bin" if screen else "entry.Image")
     if relay:
         filename = "relay-prefix.bin"
+    if early:
+        filename = "vm-early.bin"
     subprocess.run([os.environ.get("OBJCOPY", "llvm-objcopy"), "-O", "binary", "entry.elf",
                     filename], cwd=out, check=True)
     raw = (out / filename).read_bytes()
-    if fixture or stopped_relay:
+    if fixture or stopped_relay or early:
         if raw[56:60] != b"QEMU":
             raise ValueError("missing QEMU-only marker")
         size, = struct.unpack_from("<Q", raw, 16)

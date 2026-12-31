@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from . import cp4a, firmware, phone_review
+from . import boot_layout, cp4a, firmware, inventory, phone_review
 
 LIMIT = 2 << 20
 CONSOLE = "/sys/fs/pstore/console-ramoops-0"
@@ -85,6 +85,45 @@ def compare_handoff(raw, previous):
     cp4a.validate_observation(previous)
     if not 0 < len(raw) <= LIMIT or hashlib.sha256(raw).hexdigest() != previous.get("source_sha256"):
         raise ValueError("different CP4A console")
+    return _compare(raw, previous, cp4a.SIZES)
+
+
+def runtime_inputs(folder, image):
+    """Load the separately reviewed Android capture and local init_boot file."""
+    record = json.loads((folder / "runtime.json").read_text())
+    inventory.checked(folder / "handoff.dtb", record["dt_sha256"])
+    review = json.loads(image.with_suffix(".review.json").read_text(encoding="utf-8-sig"))
+    if (review["build"] != cp4a.BUILD or not 0 < image.stat().st_size <= 16 << 20 or
+            image.stat().st_size != review["candidate_bytes"]):
+        raise ValueError("unexpected local init_boot")
+    header = boot_layout.header(inventory.checked(image, review["candidate_sha256"]))
+    if header["kernel"] or header["signature"] or not header["ramdisk"]:
+        raise ValueError("expected a split v4 init_boot")
+    return record, header["ramdisk"]
+
+
+def compare_runtime(raw, previous, record, size):
+    """Compare lengths and bounds only. No claim about freshness or loaded bytes."""
+    cp4a.validate_observation(previous)
+    pair = record.get("initrd")
+    if (not 0 < len(raw) <= LIMIT or record.get("build") != cp4a.BUILD or
+            record.get("privileged") is not True or record.get("android_after_patch") is not True or
+            type(size) is not int or not 0 < size < 16 << 20 or size == cp4a.SIZES[-1] or
+            not isinstance(pair, list) or len(pair) != 2 or
+            any(type(x) is not int or not 0 <= x < 1 << 64 for x in pair)):
+        raise ValueError("unexpected Android capture or ramdisk")
+    # The first two components are unchanged, so the leading padding is unchanged too.
+    total = previous["copy_total"] - cp4a.SIZES[-1] + size
+    if not 0 <= pair[1] - pair[0] - total <= 1 << 20:
+        raise ValueError("unexpected runtime initrd extent")
+    secure = {i: (hex(a), hex(b-a)) for i, (a, b) in enumerate(previous["secure"])}
+    phone_review.initrd_status(pair[0].to_bytes(8, "big"), pair[1].to_bytes(8, "big"), secure)
+    expected = dict(previous, initrd=pair, copy_total=total)
+    result = _compare(raw, expected, (*cp4a.SIZES[:-1], size))
+    return dict(result, fresh_boot_proven=False, loaded_contents_verified=False)
+
+
+def _compare(raw, previous, sizes):
     # Pointers printed by the copy routine and /chosen are separate observations.
     # No consistent relocation or equivalence of address spaces is assumed.
     hexword = r"(0x[0-9a-f]{1,16})"
@@ -122,7 +161,7 @@ def compare_handoff(raw, previous):
     kernel, length = (int(n, 16) for n in values[0])
     first = int(values[2][0], 16)
     used = 0
-    for i, size in enumerate(cp4a.SIZES):
+    for i, size in enumerate(sizes):
         dst, src, encoded, decimal = (int(n, 0) for n in values[2 + 3*i])
         pad = int(values[3 + 3*i][0])
         if (not src or not dst or src+size > 1 << 64 or dst+pad+size > 1 << 64 or
@@ -147,21 +186,25 @@ def compare_handoff(raw, previous):
                 address_translation_verified=False, bootconfig_contents_verified=False)
 
 
-def usb(previous=None, *, handoff=False):
-    if handoff and not previous:
-        raise ValueError("handoff needs a private baseline")
+def usb(previous=None, *, handoff=False, runtime=None):
+    if (handoff or runtime is not None) and (not previous or (handoff and runtime is not None)):
+        raise ValueError("select one comparison and a private baseline")
     target = phone_review.usb_target()
     read = phone_review.usb_reader(target)
     slot = identity(read)
     names = read("ls", "-1", "/proc/device-tree").splitlines()
     raw = read_console(target)
-    if handoff and read_console(target) != raw:
+    if (handoff or runtime is not None) and read_console(target) != raw:
         raise ValueError("changed console during handoff check")
     if target != phone_review.usb_target() or slot != identity(read):
         raise ValueError("changed USB session")
     summary = summarize(raw, names, previous)
     if handoff:
         summary["handoff"] = compare_handoff(raw, previous)
+    if runtime is not None:
+        if summary["same_console_as_baseline"]:
+            raise ValueError("still seeing the stock console")
+        summary["runtime"] = compare_runtime(raw, previous, *runtime)
     return summary
 
 
@@ -170,9 +213,14 @@ if __name__ == "__main__":
     parser.add_argument("--usb", action="store_true", required=True)
     parser.add_argument("--baseline", type=Path, help="optional local private observation JSON")
     parser.add_argument("--handoff", action="store_true", help="check the copy sequence against --baseline")
+    parser.add_argument("--runtime", type=Path, help="private folder reviewed with cp4a_runtime")
+    parser.add_argument("--init-boot", type=Path, help="local patched v4 image with adjacent .review.json")
     opts = parser.parse_args()
     try:
         baseline = json.loads(opts.baseline.read_text(encoding="utf-8-sig")) if opts.baseline else None
-        print(json.dumps(usb(baseline, handoff=opts.handoff), indent=2))
-    except (OSError, ValueError, subprocess.SubprocessError):
+        if bool(opts.runtime) != bool(opts.init_boot):
+            raise ValueError("expected both runtime inputs")
+        runtime = runtime_inputs(opts.runtime, opts.init_boot) if opts.runtime else None
+        print(json.dumps(usb(baseline, handoff=opts.handoff, runtime=runtime), indent=2))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         parser.exit(1, "CP4A console unavailable or inconsistent. No boot inference.\n")

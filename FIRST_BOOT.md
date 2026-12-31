@@ -2,6 +2,18 @@
 
 **Decision — STOP before a custom hardware boot.** The earlier stock Android control covered CP3A only. No project-built image has been approved for the phone. The completed VM tests establish the EFI-to-XNU path on QEMU virt. The port still needs independent evidence of custom image entry, an observable diagnostic and a bootloader-provided memory map. Keep the Pixel running normal Android.
 
+## Early boot logging
+
+**QEMU only.** The [pre-Linux test](docs/ramoops.md#cp4a-pre-linux-output)
+passed 18 cases including stale records and loss after reset. Six cases recovered
+a fresh entry marker. The local report `build/cp4a/early/result.json` has SHA-256
+`567b113f351a2ccccebc8499ea0e6b2ebf942a5cb10e2a959555ae1dfac5528c`.
+The normal diagnostic still parks without a persistent write. The test writer
+is excluded from hardware images. An ABL log, especially one reporting a dummy
+buffer, cannot establish recovery of a shim marker. Do not write to the phone's
+pstore reservation or the tail of userdata. No device recovery step is required
+for these host tests.
+
 ## December CP4A.261205.008.B4 review
 
 **Offline only.** Build `stallion-17.0-16433847` uses a different GKI, vendor fragments and bootloader package from the October control. Keep the CP3A commands, digests and historical tests below separate. Never use the October control image for this build.
