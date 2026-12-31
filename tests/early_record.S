@@ -3,6 +3,11 @@
 #ifndef VM_EARLY_TOKEN
 #error requires the early log test
 #endif
+#ifdef VM_PMSG
+#define RECORD_SIZE 60
+#else
+#define RECORD_SIZE 41
+#endif
 .text
 .global vm_early_record
 vm_early_record:
@@ -32,6 +37,10 @@ vm_early_record:
     ldr x10, [x10]
     cmp x10, x11
     b.ne vm_early_stop
+#ifdef VM_PMSG
+    // The second 2 MiB of the virt fixture is independent of console.
+    add x9, x9, #0x200, lsl #12
+#endif
     // Refuse occupied or partially initialized persistent_ram_buffer headers.
     ldr x10, [x9]
     ldr w11, [x9, #8]
@@ -43,8 +52,11 @@ vm_early_record:
 3:  ldrb w13, [x10, x12]
     strb w13, [x11, x12]
     add x12, x12, #1
-    cmp x12, #41
+    cmp x12, #RECORD_SIZE
     b.lo 3b
+#ifdef VM_PMSG
+    add x11, x11, #19
+#endif
     lsr w13, w20, #2
     add w13, w13, #'0'
     strb w13, [x11, #26]
@@ -82,8 +94,20 @@ vm_early_stop:
 digits:
     .ascii "0123456789abcdef"
 template:
+#ifdef VM_PMSG
+    // Packed liblog pmsg + log headers. Synthetic identity and time are zero.
+    .byte 'l'
+    .short RECORD_SIZE, 0, 0
+    .byte 0
+    .short 0
+    .long 0, 0
+    .byte 4
+    .asciz "UXNU-VME"
+    .ascii "uvm-" VM_EARLY_TOKEN "-0-00-00-000000\0"
+#else
     .ascii "UXNU-VME uvm-" VM_EARLY_TOKEN "-0-00-00-000000\n"
+#endif
 .set RECORD_BYTES, . - template
-.if RECORD_BYTES != 41
+.if RECORD_BYTES != RECORD_SIZE
 .error "wrong early record size"
 .endif

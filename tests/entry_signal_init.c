@@ -19,7 +19,11 @@ static char console[2 << 20];
 static void recover(void)
 {
     if (mount_fs("pstore", "/store")) finish("VM FAIL mount pstore\n");
+#ifdef VM_PMSG
+    long fd = open_file("/store/pmsg-ramoops-0", 0);
+#else
     long fd = open_file("/store/console-ramoops-0", 0);
+#endif
     if (fd == -2) finish("VM NO RECORD\n");
     if (fd < 0) finish("VM FAIL pstore open\n");
     long n = 0;
@@ -30,6 +34,24 @@ static void recover(void)
         n += got;
     }
     if (n == (long)sizeof(console)) finish("VM FAIL full record\n");
+#ifdef VM_PMSG
+    // Strict single-record reader for this VM. Never search through arbitrary
+    // Android logs or fall back to finding a text token inside a broken packet.
+    static const char prefix[28] = {
+        [0]='l', [1]=60, [18]=4, [19]='U', 'X', 'N', 'U', '-', 'V', 'M', 'E', 0
+    };
+    if (n != 60 || console[59]) finish("VM BAD PMSG\n");
+    for (unsigned i = 0; i < sizeof(prefix); ++i)
+        if (console[i] != prefix[i]) finish("VM BAD PMSG\n");
+    for (int i = 28; i < 59; ++i) {
+        char c = console[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'))
+            finish("VM BAD PMSG\n");
+    }
+    send(serial, "VM RECOVERED ");
+    send(serial, console + sizeof(prefix));
+    finish("\n");
+#else
     char value[32] = {0};
     for (long i = 0; i < n; ++i) {
         long j = 0;
@@ -48,6 +70,7 @@ static void recover(void)
     send(serial, "VM RECOVERED ");
     send(serial, value);
     finish("\n");
+#endif
 }
 
 static void publish(const char *found)

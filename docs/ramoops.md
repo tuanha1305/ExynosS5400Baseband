@@ -46,6 +46,42 @@ ID for all device reads. A disconnect or transport change fails the check.
 The reader cannot pair devices, initiate connections or switch to another
 transport. Keep endpoints, pairing codes and raw logs out of the repository.
 
+## CP4A pre-Linux pmsg
+
+```sh
+python3 -m tools.cp4a_early --pmsg --edk2 .work/mu-core --capture build/private/cp4a/runtime-magisk
+```
+
+This separate QEMU build targets the second half of the virtual reservation.
+The host fills the first 2 MiB with a nonzero pattern and compares the entire
+reservation and both guards at the entry stop. The fixture refuses an occupied
+pmsg header even if the console would be available. No phone address is used.
+
+The ARM64 writer publishes one 60-byte payload inside a Linux persistent RAM
+record. It follows the [packed Android log headers](https://android.googlesource.com/platform/system/logging/+/refs/heads/main/liblog/include/private/android_logger.h)
+and [liblog writer](https://android.googlesource.com/platform/system/logging/+/refs/heads/main/liblog/pmsg_writer.cpp#125).
+The VM record uses log ID MAIN, priority INFO, tag `UXNU-VME`, a fresh session
+marker and zero synthetic identity and time fields. The guest test reader
+requires exactly this packet in `pmsg-ramoops-0`. It cannot read the console
+as a fallback. It has no token from the host.
+
+The CP4A GKI imported eight fresh records across 22 EL1/EL2 cases. In the
+additional console replacement case the host replaced the entire console
+region with a synthetic record after checking the writer and before reset.
+The marker survived at both levels. A one-byte length error with an intact
+marker triggered explicit rejection at each level. The remaining controls
+match the console matrix above. This models loss of the first half only.
+A bootloader that clears both halves would lose both channels.
+
+An independent host check used the isolated AOSP
+[`PmsgRead` function](https://android.googlesource.com/platform/system/logging/+/refs/heads/main/liblog/pmsg_reader.cpp#36)
+from source blob `72da5a8734cec1b7621a80a5578bb20390c5d45f`, with a Linux
+file descriptor, minimal type definitions and the MAIN log selected. Six
+synthetic packets decoded exactly. Six bad magic and six truncated packets
+returned errors. The full Android log service and logcat were outside this test.
+No physical pmsg write, reset persistence or Android access after reset has
+been verified. Do not write to the phone's pstore regions.
+
 ## CP4A Android log history
 
 Android's [BootReceiver](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/BootReceiver.java#250)

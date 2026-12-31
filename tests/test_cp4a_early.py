@@ -13,6 +13,27 @@ NONE = "VM NO RECORD\n"
 
 
 class EarlyLog(unittest.TestCase):
+    def test_pmsg_has_one_packed_android_record(self):
+        marker, raw = early.record(TOKEN, 1, 0x80, 3, True)
+        self.assertEqual(struct.unpack_from("<III", raw), (0x43474244, 60, 60))
+        self.assertEqual(raw[12:31], b"l\x3c" + bytes(16) + b"\x04")
+        self.assertEqual(raw[31:], b"UXNU-VME\0" + marker.encode() + b"\0")
+        self.assertEqual(len(raw), 72)
+        with self.assertRaisesRegex(ValueError, "pmsg requires"):
+            first_entry.build(None, Path("x"), cp4a=True, vm_pmsg=True)
+
+    def test_bad_pmsg_never_counts_as_a_missing_or_valid_marker(self):
+        marker, _ = early.record(TOKEN, 1, 0x80, 3, True)
+        log = START + REG + INIT + "VM BAD PMSG\n"
+        self.assertFalse(early.verify(log, None, True, malformed=True))
+        for bad in (log + NONE, log.replace("BAD PMSG", "NO RECORD"), log + marker):
+            with self.assertRaises(ValueError):
+                early.verify(bad, None, True, malformed=True)
+        with self.assertRaises(ValueError):
+            early.verify(log, None, True)
+        with self.assertRaises(ValueError):
+            early.verify(log, marker, True, malformed=True)
+
     def test_pre_stack_marker_preserves_full_finding(self):
         marker, raw = early.record(TOKEN, 2, 0x100, early.SKIP)
         self.assertEqual(marker, "uvm-0123456789ab-2-00-ff-000100")

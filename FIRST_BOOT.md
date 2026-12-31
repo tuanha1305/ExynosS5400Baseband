@@ -19,6 +19,15 @@ the Linux recovery test. Six EFI guest profiles produced 24 verified snapshots.
 An interrupted run retained its first log before the kernel bootstrap thread.
 Neither test establishes that a physical Pixel can return a log after a hang.
 
+The separate [QEMU pmsg run](docs/ramoops.md#cp4a-pre-linux-pmsg) passed all 22
+cases, including console replacement before reset and corrupt packet lengths.
+The report `build/cp4a/early/pmsg/result.json` has SHA-256
+`49bd7b0098ee7eafaa94e1a3b54a155cbb4ca6d100540db4538e19fa19089380`.
+The [Android history reader](docs/ramoops.md#cp4a-android-log-history) can
+distinguish saved version headers from kernel banners. Neither a saved ABL
+record nor the presence of a pmsg allocation establishes physical retention.
+Leave the phone reservation untouched.
+
 ## December CP4A.261205.008.B4 review
 
 **Offline only.** Build `stallion-17.0-16433847` uses a different GKI, vendor fragments and bootloader package from the October control. Keep the CP3A commands, digests and historical tests below separate. Never use the October control image for this build.

@@ -27,7 +27,7 @@ OUT = ROOT / "build/first-entry"
 
 def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None, vm_lz4=False,
           vm_review=False, vm_contiguous=False, cp4a=False, relay_token=None, runtime_abl_end=None,
-          vm_early_token=None):
+          vm_early_token=None, vm_pmsg=False):
     signal = signal_token is not None
     relay = relay_token is not None
     if relay and (not cp4a or screen or signal or not re.fullmatch("[0-9a-f]{12}", relay_token)):
@@ -44,6 +44,8 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
         raise ValueError("invalid VM handoff size or mode")
     fixture = screen or signal
     early = vm_early_token is not None
+    if vm_pmsg and not early:
+        raise ValueError("pmsg requires the QEMU early log fixture")
     if early and (fixture or relay or not cp4a or not re.fullmatch("[0-9a-f]{12}", vm_early_token)
                   or out.resolve() in (OUT.resolve(), (ROOT / "build/cp4a").resolve())):
         raise ValueError("expected isolated CP4A QEMU early log build")
@@ -70,6 +72,8 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
     objects = ["start.o"]
     if early:
         target.append(f'-DVM_EARLY_TOKEN="{vm_early_token}"')
+        if vm_pmsg:
+            target.append("-DVM_PMSG")
         subprocess.run([*target, "-c", ROOT / "tests/early_record.S", "-o", "early.o"], cwd=out, check=True)
         objects.append("early.o")
     if relay:

@@ -21,17 +21,24 @@ CASES = ("review", "invalid-x0", "wrong-board", "no-cookie", "bad-guard",
 SKIP = (1 << 64) - 1
 
 
-def record(token, el, board, layout):
+def record(token, el, board, layout, pmsg=False):
     if board not in (0x100, 0x80, 2):
         raise ValueError("unexpected entry finding")
     marker = signal.marker(token, el, board & 255, layout, board)
     text = f"UXNU-VME {marker}\n".encode("ascii")
+    if pmsg:
+        body = b"UXNU-VME\0" + marker.encode("ascii") + b"\0"
+        text = struct.pack("<cHHHBHIIB", b"l", 19 + len(body), 0, 0, 0, 0, 0, 0, 4) + body
     return marker, struct.pack("<III", 0x43474244, len(text), len(text)) + text
 
 
-def verify(text, expected, backend):
+def verify(text, expected, backend, *, malformed=False):
     events = [s for s in text.splitlines(keepends=True) if s.startswith("VM ")]
     result = "VM RECOVERED " + expected if expected else "VM NO RECORD"
+    if malformed:
+        if expected or not backend:
+            raise ValueError("malformed control requires the pmsg reader")
+        result = "VM BAD PMSG"
     registration = "pstore: Registered ramoops as persistent store backend"
     start, init = "Linux version ", "Run /init as init process"
     if (len(events) != 1 or events[0].rstrip("\r\n") != result or not events[0].endswith("\n") or
@@ -44,8 +51,8 @@ def verify(text, expected, backend):
     return bool(expected)
 
 
-def prepare(folder, core, end, raw, machine, cmd, case, token):
-    first_entry.build(core, folder, cp4a=True, runtime_abl_end=end, vm_early_token=token)
+def prepare(folder, core, end, raw, machine, cmd, case, token, pmsg):
+    first_entry.build(core, folder, cp4a=True, runtime_abl_end=end, vm_early_token=token, vm_pmsg=pmsg)
     symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
     stop, = [int(s.split()[0], 16) for s in symbols if s.endswith(" T vm_early_stop")]
     (folder / "review.dtb").write_bytes(raw)
@@ -65,20 +72,25 @@ def prepare(folder, core, end, raw, machine, cmd, case, token):
     return signal.PROBE + stop
 
 
-def exercise(folder, core, end, raw, el, case):
+def exercise(folder, core, end, raw, el, case, pmsg=False):
     machine = "virt,gic-version=3" + (",virtualization=on" if el == 2 else "")
     cmd = ["qemu-system-aarch64", "-cpu", "max", "-m", "512M", "-nodefaults", "-display", "none",
            "-monitor", "none", "-nic", "none"]
     token = secrets.token_hex(6)
-    stop = prepare(folder, core, end, raw, machine, cmd, case, token)
+    stop = prepare(folder, core, end, raw, machine, cmd, case, token, pmsg)
     before = bytearray(signal.GUARD + bytes(EXTENT) + signal.GUARD)
     zone = ZONE - signal.RAM
     guard = len(signal.GUARD)
+    offset = EXTENT // 2 if pmsg else 0
+    position = guard + offset
+    if pmsg:
+        # An occupied console must survive even if the pmsg zone is empty.
+        before[guard:position] = b"\xa6" * offset
     if case == "occupied":
-        before[guard:guard+4] = b"BUSY"
+        before[position:position+4] = b"BUSY"
     if case == "stale":
-        old, prior = record(f"{int(token, 16) ^ 1:012x}", el, 0x80, 3)
-        before[guard:guard+len(prior)] = prior
+        old, prior = record(f"{int(token, 16) ^ 1:012x}", el, 0x80, 3, pmsg)
+        before[position:position+len(prior)] = prior
     if case == "bad-guard":
         before[guard-1] = 0
     path = folder / "ram"
@@ -118,17 +130,25 @@ def exercise(folder, core, end, raw, el, case):
             if (regs[32] != stop or regs[19:23] != (pointer, el*4, board, layout) or
                     regs[33] & 0x3cf != 0x3c1 + el*4 or serial.stat().st_size):
                 raise ValueError("unexpected pre-Linux state")
-            marker, payload = record(token, el, board, layout)
+            marker, payload = record(token, el, board, layout, pmsg)
             written = case not in ("no-cookie", "bad-guard", "occupied", "stale")
             if written:
-                before[guard:guard+len(payload)] = payload
+                before[position:position+len(payload)] = payload
             with path.open("r+b") as ram:
                 ram.seek(zone-guard)
                 if ram.read(len(before)) != before:
                     raise ValueError("unexpected zone, record or guard change")
                 if case == "lost-header":
-                    ram.seek(zone)
+                    ram.seek(zone + offset)
                     ram.write(bytes(12))
+                elif case == "bad-length":
+                    ram.seek(zone + offset + 12 + 1)
+                    ram.write(b"\x3b")
+                elif case == "replace-console":
+                    ram.seek(zone)
+                    ram.write(bytes(offset))
+                    ram.seek(zone)
+                    ram.write(struct.pack("<III", 0x43474244, 8, 8) + b"VM TEST\n")
             if ask(f"z1,{stop:x},4") != "OK":
                 raise RuntimeError("failed to clear early breakpoint")
             # The first CPU path ends in WFE. Only a QMP reset enters the GKI.
@@ -147,8 +167,9 @@ def exercise(folder, core, end, raw, el, case):
                             return dict(written=False, recovered=False, first_kernel_started=False,
                                         stale_record_rejected=True)
                         raise ValueError("previous boot accepted as current")
-                    recover = written and case not in ("no-backend", "lost-header")
-                    got = verify(text, marker if recover else None, case != "no-backend")
+                    recover = written and case not in ("no-backend", "lost-header", "bad-length")
+                    got = verify(text, marker if recover else None, case != "no-backend",
+                                 malformed=case == "bad-length")
                     return dict(written=written, recovered=got, first_kernel_started=False)
                 time.sleep(0.05)
             raise RuntimeError("missing collector output")
@@ -157,9 +178,10 @@ def exercise(folder, core, end, raw, el, case):
             guest.kill()
 
 
-def run(core, capture, library):
-    OUT.mkdir(parents=True, exist_ok=True)
-    report = OUT / "result.json"
+def run(core, capture, library, pmsg=False):
+    out = OUT / "pmsg" if pmsg else OUT
+    out.mkdir(parents=True, exist_ok=True)
+    report = out / "result.json"
     report.write_text('{"passed":false,"physical_boot_ready":false}\n')
     evidence = json.loads((capture / "runtime.json").read_text())
     raw = inventory.checked(capture / "handoff.dtb", evidence["dt_sha256"])
@@ -169,21 +191,24 @@ def run(core, capture, library):
     debug_logs.profile(tree)
     gki = inventory.checked(capture.parent / "gki.Image", cp4a.GKI)
     cases = {}
-    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
         folder = Path(tmp)
         (folder / "gki.Image").write_bytes(gki)
         subprocess.run(["clang", "--target=aarch64-linux-gnu", "-fuse-ld=lld", "-static", "-nostdlib",
                         "-ffreestanding", "-fno-stack-protector", "-mgeneral-regs-only", "-Os",
                         "-Wall", "-Wextra", "-Werror", "-DVM_RETAIN", "-DVM_EARLY_COLLECT",
+                        *(["-DVM_PMSG"] if pmsg else []),
                         first_entry.ROOT / "tests/entry_signal_init.c", "-o", "init"], cwd=folder, check=True)
         (folder / "initrd").write_bytes(ramoops_vm.initrd((folder / "init").read_bytes(), proc=True))
         for el in (1, 2):
-            for case in CASES:
+            for case in CASES + (("replace-console", "bad-length") if pmsg else ()):
                 key = f"{case}-el{el}"
                 print(key, flush=True)
-                cases[key] = exercise(folder, core, end, raw, el, case)
+                cases[key] = exercise(folder, core, end, raw, el, case, pmsg)
     result = dict(passed=True, cases=cases, physical_boot_ready=False, physical_retention_verified=False,
                   phone_memory_written=False, xnu_boot_tested=False, kernel_sha256=cp4a.GKI)
+    if pmsg:
+        result.update(channel="pmsg", android_logcat_verified=False)
     report.write_text(json.dumps(result, indent=2) + "\n")
 
 
@@ -191,6 +216,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--edk2", type=Path, required=True)
     parser.add_argument("--capture", type=Path, required=True)
+    parser.add_argument("--pmsg", action="store_true", help="use the separate virt pmsg zone")
     parser.add_argument("--libfdt", default="libfdt.so.1")
     args = parser.parse_args()
-    run(args.edk2.resolve(), args.capture.resolve(), args.libfdt)
+    run(args.edk2.resolve(), args.capture.resolve(), args.libfdt, args.pmsg)
