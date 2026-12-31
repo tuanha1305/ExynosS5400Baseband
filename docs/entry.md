@@ -613,3 +613,26 @@ factory file length establishes a transfer limit. The [AOSP Fastboot
 client](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fastboot/fastboot.cpp#2514)
 requests download and boot separately. Earlier CP3A observations cannot
 establish either outcome for CP4A. No test here contacts the device.
+
+## CP4A USB size observation
+
+The default `python -m tools.cp4a_transport` checks the verified file
+lengths offline. The optional `--usb-review` mode is for a separately
+authorized, supervised session beginning in Android over one USB cable.
+It compares the Android build, bootloader, slot and reported VBMeta
+properties twice. The earlier locked CP3A reader remains unchanged.
+
+The reader pauses for manual confirmation. Only after an independently
+approved manual transition to bootloader Fastboot can the operator
+enter `READ`. The tool requires exactly one matching device before,
+between and after the two passes. It pins each [getvar](https://android.googlesource.com/platform/system/core/+/refs/heads/main/fastboot/README.md)
+query to that device. It compares product, bootloader version, mode,
+lock state, active slot health, five partition lengths and the reported
+download limit. Missing, duplicate or unexpected output stops the review.
+No full variable dump, image download, mode change or write is implemented.
+The tool keeps identifiers in process memory and omits them from its report.
+
+The comparison uses the complete pinned 64 MiB stock boot file. A limit
+one byte smaller yields `stock_file_fits=false`. A larger value still leaves
+temporary boot, custom entry and hardware readiness unverified. Device
+properties alone cannot establish partition contents or ownership of RAM.

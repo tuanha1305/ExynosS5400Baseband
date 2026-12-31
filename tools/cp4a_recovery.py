@@ -23,6 +23,7 @@ IMAGES = {
 
 
 def verify(folder):
+    sizes = {}
     for name, expected in IMAGES.items():
         path = folder / name
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 << 20:
@@ -33,9 +34,11 @@ def verify(folder):
         if name.startswith("vbmeta"):
             continue
         layout = boot_layout.inspect(name, data)
+        sizes[name.removesuffix(".img")] = len(data)
         if name == "init_boot.img" and (layout["bytes"] != 8 << 20 or
                                         layout["ramdisk"] != cp4a.SIZES[-1] or layout["kernel"]):
             raise ValueError("unexpected generic ramdisk")
+    return sizes
 
 
 def prepare(archive, folder):

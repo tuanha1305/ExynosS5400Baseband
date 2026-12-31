@@ -248,8 +248,24 @@ only. It remains unsigned and must stay on the host.
 
 The report `build/cp4a/envelope/result.json` has SHA-256
 `ab731289a15489dc300dd2175b570d84149c8b3b550a52eb6fee47ccd4ea8668`.
-All 335 host tests passed. The 133 Linux tests covering CP4A and the
+All 343 host tests passed. The 141 Linux tests covering CP4A and the
 handoff are a subset. No device command or partition change was required.
+
+### December transport review
+
+Run `python -m tools.cp4a_transport` offline. It checks the eight recovery
+files and leaves the download limit and fit unknown. The October locked
+baseline cannot supply those values. Two stable simulated passes and the
+one-byte-over-limit control passed. **No CP4A Fastboot session has been
+verified by this tool.**
+
+The [optional USB reader](tools/cp4a_transport.py) requires separate
+approval for the Android-to-bootloader transition and read-only queries.
+Keep the phone running Android until that review. The tool cannot switch
+modes. The user can cancel before Fastboot by leaving the prompt empty.
+If already in Fastboot after an approved review, choose **Start** manually
+to return to Android. Never infer permission to boot an image from a size
+match. See the [observation limits](docs/entry.md#cp4a-usb-size-observation).
 
 ### December stock recovery files
 
