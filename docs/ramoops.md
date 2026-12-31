@@ -82,6 +82,35 @@ returned errors. The full Android log service and logcat were outside this test.
 No physical pmsg write, reset persistence or Android access after reset has
 been verified. Do not write to the phone's pstore regions.
 
+## Reading an existing Android pmsg trial
+
+The [readback tool](../tools/cp4a_pmsg.py) consumes an existing private trial
+receipt after a separately authorized normal Android reboot. It cannot write
+a marker or reboot the phone. It uses the previously granted privileged shell
+for the boot identifier, mount, driver parameters and pstore file checks.
+Keep the receipt and results outside Git. Use the existing session and avoid
+another restart before collecting the evidence.
+
+```sh
+python3 -m tools.cp4a_pmsg --wireless <IPv4>:<connect-port> --trial <private-receipt.json>
+```
+
+With a cable, substitute `--usb` for the wireless option and endpoint. The
+reader checks build, device, slot, changed boot identifier and transport.
+It repeats both the pmsg and console observations. The binary filter runs
+on Android and returns counts only. It checks the complete 60-byte frame.
+
+| Status | Interpretation |
+| --- | --- |
+| `exact` | One complete matching Android record was readable after a boot change. |
+| `different` | A readable pmsg file contained no exact match. |
+| `absent` | The expected pstore mount and backend were present, but the pmsg file was missing. |
+| Reader error | No conclusion. Check transport, boot completion, authorization and tool availability. |
+
+Missing data cannot distinguish reset loss from later consumption or replacement.
+Even a positive result covers only an Android writer and the observed reboot path.
+It cannot establish early firmware ownership, XNU entry or retention after a hang.
+
 ## CP4A Android log history
 
 Android's [BootReceiver](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/BootReceiver.java#250)
