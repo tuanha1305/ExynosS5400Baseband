@@ -41,6 +41,18 @@ Stop after reporting the observations. Any change of device state requires a new
 
 The [Android previous-boot check](docs/ramoops.md#android-previous-boot-reports) compares DropBox tag metadata without reading entries. Android can provide a separate bugreport path. The USB check never triggers collection. Generating a report on the phone requires separate authorization because it creates files and collects sensitive diagnostic data.
 
+## Offline comparison with bootloader observations
+
+The [comparison tool](tools/fastboot_review.py) has no device transport. It accepts observations from a separately authorized read-only bootloader session. Keep the USB baseline, slot, OEM setting and all device results local. The host cannot establish that two saved observations came from the same phone. Verify USB identity across the transition and repeat the observation after any update or slot change.
+
+Use the [offline image and stock reports](docs/entry.md#host-reproduction) together with `build/first-entry/usb-review.json` from the same Android baseline. Keep only the following fields in the ignored `build/first-entry/fastboot-observation.json`. Use a single JSON object with string values. Replace `S` with the observed active slot letter.
+
+- Record `product`, `version-bootloader`, `secure`, `unlocked`, `is-userspace`, `current-slot`, `slot-count`, `slot-successful:S`, `slot-unbootable:S` and `has-slot:boot`.
+- Record `max-download-size` and `partition-size:NAME_S` as hexadecimal strings with the `0x` prefix for `boot`, `init_boot`, `vendor_boot`, `vendor_kernel_boot` and `dtbo`.
+- Record `get_unlock_ability` as a string. Either setting leaves the locked baseline intact. A value of `1` only indicates OEM unlock eligibility. An actual unlock requires a separate owner decision and a verified backup because [Android's unlock procedure](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking) resets user data.
+
+Run `python tools/fastboot_review.py` on the host. The comparison requires the production bootloader, a locked green Android baseline, the same successful bootable slot and five partition sizes equal to the pinned factory files. It rechecks the local v4 sample and its reported size limits. It cannot verify partition contents, RAM placement, temporary boot support or signature acceptance. Both OEM settings leave `physical_boot_ready` false. Never use a download or a boot request to test this check.
+
 ## Acceptance and recovery for a future approved run
 
 The entire Stallion ramoops reservation belongs to Android. Leave it excluded from firmware and XNU allocations. The local USB report tests access without reading log contents. An absent or unreadable file gives no evidence of retention or boot success.
@@ -71,6 +83,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
 
 ## Test record
+
+The offline bootloader comparison passed the 155-test Python suite. Synthetic controls cover both OEM settings, a different board or firmware, userspace fastboot, slot and lock conflicts, missing or duplicate fields, malformed sizes and a one-byte limit violation. No hardware results are stored in the repository.
 
 The factory bootloader review passed 151 Python tests, the EFI C checks, fresh ARM64 and Mu review builds, four generic EFI checks and 110 ARM64 entry runs. The 16 additional runs cover initrd and display ranges around firmware reservations at EL1 and EL2. A one-byte initrd overlap with ABL raised the conflict bit. Exact adjacency passed. The offline packer checked the updated report against the pinned Android 17 ZIP and verified the v4 round trip. These tests exercise the diagnostic only.
 
