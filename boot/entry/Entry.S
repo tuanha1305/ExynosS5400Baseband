@@ -75,13 +75,14 @@ inspect:
     mov w21, w0
     mov x22, x1
 #ifdef STALLION_VM_SIGNAL
-    // Separate virtual board tree and GKI. The ordinary diagnostic parks here.
+    // QEMU-only GKI test. The ordinary diagnostic parks here.
     mov x0, x20
     mov x1, x21
     mov x2, x22
     isb
     mrs x23, cntvct_el0
     mov x3, x23
+    mov x4, x19
     bl vm_signal
     cbz x0, parked
     mov x1, xzr

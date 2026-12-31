@@ -24,6 +24,11 @@ OUT = first_entry.OUT / "vm-signal"
 PLACEHOLDER = "uvm-000000000000-0-00-00-000000"
 # All placements below are exclusively QEMU virt addresses.
 RAM, GKI, PROBE, MP, VIRT, INITRD = 0x40000000, 0x40200000, 0x44000000, 0x48000000, 0x4a000000, 0x4c000000
+PID_ERRORS = {"wrong-cmdline": "cmdline", "wrong-bootconfig": "bootconfig"}
+PARK_COPY = ("existing-node", "wrong-virt", "short-initrd", "aliased-initrd",
+             "reserved-output", "reserved-gki", "reserved-initrd")
+COPY_CASES = ("copy", *PID_ERRORS, *PARK_COPY)
+CAPACITY, GUARD = 1 << 20, b"\xa5" * 4096
 
 
 def usb_visibility(read):
@@ -52,23 +57,49 @@ def check_tree(before, after, expected):
         raise ValueError("unexpected virtual DTB change")
 
 
-def check_serial(text, expected):
+def check_serial(text, expected, error=None):
+    event = "VM FAIL " + error if error else "VM NODE " + expected
     events = [line for line in text.splitlines() if line.startswith("VM ")]
-    if (events != ["VM NODE " + expected] or text.count("Linux version ") != 1 or
-            text.index("Linux version ") > text.index("VM NODE ") or "Kernel panic" in text):
+    if (events != [event] or text.count("Linux version ") != 1 or
+            text.index("Linux version ") > text.index(event) or "Kernel panic" in text):
         raise ValueError("missing, repeated or stale VM observation")
 
 
-def prepare(folder, core, token):
-    first_entry.build(core, folder, signal_token=token)
+def add_bootconfig(archive, wrong=False):
+    # Synthetic test key only. The Linux bootconfig trailer covers padded text.
+    data = b'vmprobe.handoff = "preserved"\n\0'
+    if wrong:
+        data = data.replace(b"preserved", b"different")
+    data += bytes(-(len(archive) + len(data)) % 4)
+    return archive + data + struct.pack("<II", len(data), sum(data)) + b"#BOOTCONFIG\n"
+
+
+def check_copy(folder, source, after, expected):
+    # Independently add the one allowed child with host dtc. Comparing the
+    # entire packed tree covers /chosen, reservations, seeds and other nodes.
+    if expected.encode() in source or len(after) != len(source) + 40:
+        raise ValueError("unexpected marker or DTB size")
+    path = folder / "expected.dtb"
+    path.write_bytes(source)
+    subprocess.run(["fdtput", "-c", path, "/" + expected], check=True)
+    if path.read_bytes() != after:
+        raise ValueError("copied DTB differs beyond the new marker")
+
+
+def prepare(folder, core, token, case):
+    copy = case in COPY_CASES
     subprocess.run(["clang", "--target=aarch64-linux-gnu", "-fuse-ld=lld", "-static", "-nostdlib",
                     "-ffreestanding", "-fno-stack-protector", "-mgeneral-regs-only", "-Os",
+                    *(["-DVM_CHECK_BOOTCONFIG"] if copy else []),
                     "-Wall", "-Wextra", "-Werror", first_entry.ROOT / "tests/entry_signal_init.c",
                     "-o", "init"], cwd=folder, check=True)
     initrd = ramoops_vm.initrd((folder / "init").read_bytes(), proc=True)
+    if copy:
+        initrd = add_bootconfig(initrd, wrong=case == "wrong-bootconfig")
     if token.encode() in initrd or len(initrd) > 1 << 20:
         raise ValueError("unexpected initramfs")
     (folder / "initrd").write_bytes(initrd)
+    first_entry.build(core, folder, signal_token=token, vm_initrd_bytes=len(initrd) if copy else None)
     symbols = subprocess.check_output(["llvm-nm", folder / "entry.elf"], text=True).splitlines()
     parked, = [int(s.split()[0], 16) for s in symbols if s.endswith(" T parked")]
     return PROBE + parked
@@ -83,35 +114,59 @@ def exercise(folder, kernel, reference, parked, token, case, el):
     def put(tree, *args):
         subprocess.run(["fdtput", *args[:1], tree, *args[1:]], cwd=folder, check=True)
 
-    put("virt.dtb", "-ts", "/chosen", "bootargs", "console=ttyAMA0 earlycon=pl011,mmio32,0x9000000 panic=0 pci=off")
-    for key, addr in (("start", INITRD), ("end", INITRD + (folder / "initrd").stat().st_size)):
+    copy = case in COPY_CASES
+    args = "console=ttyAMA0 earlycon=pl011,mmio32,0x9000000 panic=0 pci=off"
+    if copy:
+        args += " bootconfig vmprobe.input=original"
+        if case == "wrong-cmdline":
+            args += "-changed"
+    put("virt.dtb", "-ts", "/chosen", "bootargs", args)
+    initrd = (folder / "initrd").read_bytes()
+    start = VIRT if case == "aliased-initrd" else INITRD
+    end = start + len(initrd) - int(case == "short-initrd")
+    for key, addr in (("start", start), ("end", end)):
         put("virt.dtb", "-tx", "/chosen", "linux,initrd-" + key, "0", f"{addr:x}")
-    if case != "absent":
+    if case == "wrong-virt":
+        put("virt.dtb", "-ts", "/", "compatible", "other")
+    if case.startswith("reserved-"):
+        addr = {"reserved-gki": GKI, "reserved-output": VIRT,
+                "reserved-initrd": INITRD}[case]
+        parent = "/reserved-memory"
+        child = f"{parent}/test@{addr:x}"
+        put("virt.dtb", "-cp", child)
+        for key in ("#address-cells", "#size-cells"):
+            put("virt.dtb", "-tx", parent, key, "2")
+        put("virt.dtb", "-tx", parent, "ranges")
+        put("virt.dtb", "-tx", child, "reg", "0", f"{addr:x}", "0", "1000")
+    if (not copy and case != "absent") or case == "existing-node":
         put("virt.dtb", "-c", "/" + PLACEHOLDER)
     if case == "duplicate":
         put("virt.dtb", "-c", "/uvm-other")
     if case == "nonempty":
         put("virt.dtb", "-ts", "/" + PLACEHOLDER, "status", "okay")
-    (folder / "mp.dtb").write_bytes(reference)
+    before = (folder / "virt.dtb").read_bytes()
+    (folder / "mp.dtb").write_bytes(before if copy else reference)
     if case == "wrong-board":
         put("mp.dtb", "-ts", "/", "model", "OTHER")
-    before = (folder / "virt.dtb").read_bytes()
     source = (folder / "mp.dtb").read_bytes()
     if token.encode() in before or len(before) > 1 << 20 or len(source) > 2 << 20:
         raise ValueError("invalid test inputs")
-    stop = case in ("absent", "duplicate", "nonempty")
+    stop = case in ("absent", "duplicate", "nonempty") or case in PARK_COPY
     direct = case == "direct"
     bp = parked if stop else GKI
     serial = folder / f"{case}-el{el}.log"
     memory = folder / "ram"
     with memory.open("wb") as ram:
         ram.truncate(512 << 20)
+        if copy:
+            ram.seek(VIRT - RAM - len(GUARD))
+            ram.write(GUARD + bytes(CAPACITY) + GUARD)
     cmd = [*vm, "-machine", machine + ",memory-backend=guest",
            "-object", "memory-backend-file,id=guest,mem-path=ram,size=512M,share=on",
            "-serial", "file:" + serial.name, "-S", "-gdb", "stdio"]
     for file, addr in ((kernel, GKI), ("vm-signal.bin", PROBE), ("mp.dtb", MP),
                        ("virt.dtb", VIRT), ("initrd", INITRD)):
-        if direct and addr == PROBE:
+        if (direct and addr == PROBE) or (copy and addr == VIRT):
             continue
         cpu = ",cpu-num=0" if addr == (GKI if direct else PROBE) else ""
         cmd.extend(["-device", f"loader,file={file},addr={addr:#x},force-raw=on{cpu}"])
@@ -141,17 +196,27 @@ def exercise(folder, kernel, reference, parked, token, case, el):
                     raise ValueError("GKI bytes changed before handoff")
                 ram.seek(MP - RAM)
                 if ram.read(len(source)) != source:
-                    raise ValueError("input MP tree changed")
+                    raise ValueError("input tree changed")
+                ram.seek(INITRD - RAM)
+                if ram.read(len(initrd)) != initrd:
+                    raise ValueError("initramfs or bootconfig changed")
+                if copy:
+                    ram.seek(VIRT - RAM - len(GUARD))
+                    if ram.read(len(GUARD)) != GUARD:
+                        raise ValueError("leading guard changed")
+                    workspace = ram.read(CAPACITY)
+                    if ram.read(len(GUARD)) != GUARD or (stop and any(workspace)):
+                        raise ValueError("unexpected workspace write")
                 ram.seek(VIRT - RAM)
-                after = ram.read(len(before))
+                after = ram.read(len(before) + (40 if copy else 0))
             if not direct:
-                board, layout = (2, 2**64-1) if case == "wrong-board" else (0xe0, 3)
+                board, layout = (2, 2**64-1) if copy or case == "wrong-board" else (0xe0, 3)
                 if regs[19:23] != (MP, el * 4, board, layout):
                     raise RuntimeError(f"unexpected entry registers {regs[19:23]}")
                 if ask(f"z1,{bp:x},4") != "OK":
                     raise RuntimeError("cannot remove VM stop")
             if stop:
-                if after != before or serial.stat().st_size:
+                if (not copy and after != before) or serial.stat().st_size:
                     raise ValueError("invalid slot changed the tree or started Linux")
                 return {"result": "parked"}
             if regs[:4] != (VIRT, 0, 0, 0):
@@ -162,14 +227,20 @@ def exercise(folder, kernel, reference, parked, token, case, el):
                 expected = PLACEHOLDER
             else:
                 expected = marker(token, el, board, layout, regs[23])
-                check_tree(before, after, expected)
+                if copy:
+                    check_copy(folder, source, after, expected)
+                else:
+                    check_tree(before, after, expected)
             guest.stdin.write(b"$c#63")
             guest.stdin.flush()
             deadline = time.monotonic() + 25
             while time.monotonic() < deadline and guest.poll() is None:
                 text = serial.read_text(errors="replace")
                 if "Kernel panic" in text or re.search(r"^VM .*\n", text, re.M):
-                    check_serial(text, expected)
+                    error = PID_ERRORS.get(case)
+                    check_serial(text, expected, error)
+                    if error:
+                        return {"result": "PID 1 rejected " + error}
                     return {"result": "unchanged placeholder" if direct else "matched entry registers",
                             "node": expected}
                 time.sleep(0.05)
@@ -198,9 +269,9 @@ def run(core):
     with tempfile.TemporaryDirectory(dir=OUT) as temp:
         folder = Path(temp)
         for el in (1, 2):
-            for case in ("reference", "wrong-board", "direct", "absent", "duplicate", "nonempty"):
+            for case in (*COPY_CASES, "reference", "wrong-board", "direct", "absent", "duplicate", "nonempty"):
                 token = secrets.token_hex(6)
-                parked = prepare(folder, core, token)
+                parked = prepare(folder, core, token, case)
                 key = f"{case}-el{el}"
                 print(key, flush=True)
                 results[key] = exercise(folder, kernel, reference, parked, token, case, el)

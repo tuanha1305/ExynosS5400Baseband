@@ -3,11 +3,34 @@
 
 static unsigned char buf[4096] __attribute__((aligned(8)));
 
+#ifdef VM_CHECK_BOOTCONFIG
+static int has_field(const char *path, const char *needle, int cmdline)
+{
+    long fd = open_file(path, 0);
+    if (fd < 0) return 0;
+    long n = call(63, fd, (long)buf, sizeof(buf), 0, 0);
+    call(57, fd, 0, 0, 0, 0);
+    if (n <= 0 || n == sizeof(buf)) return 0;
+    for (long i = 0; i < n; ++i) {
+        if (i && buf[i-1] != '\n' && !(cmdline && buf[i-1] == ' ')) continue;
+        long j = 0;
+        while (needle[j] && i+j < n && buf[i+j] == needle[j]) ++j;
+        if (!needle[j] && (i+j == n || buf[i+j] == '\n' || (cmdline && buf[i+j] == ' '))) return 1;
+    }
+    return 0;
+}
+#endif
+
 void _start(void)
 {
     if (call(172, 0, 0, 0, 0, 0) != 1) park();
     serial = open_file("/dev/ttyAMA0", 1);
     if (mount_fs("sysfs", "/sys") || mount_fs("proc", "/proc")) finish("VM FAIL mount\n");
+#ifdef VM_CHECK_BOOTCONFIG
+    if (!has_field("/proc/cmdline", "vmprobe.input=original", 1)) finish("VM FAIL cmdline\n");
+    if (!has_field("/proc/bootconfig", "vmprobe.handoff = \"preserved\"", 0))
+        finish("VM FAIL bootconfig\n");
+#endif
     long fd = open_file("/proc/device-tree", 0);
     if (fd < 0) finish("VM FAIL root\n");
     char found[32] = {0};

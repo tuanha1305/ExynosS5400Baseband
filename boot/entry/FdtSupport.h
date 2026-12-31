@@ -28,6 +28,13 @@ void *EFIAPI ScanMem8(const void *p, UINTN n, UINT8 value)
     return NULL;
 }
 
+void *EFIAPI SetMem(void *d, UINTN n, UINT8 value)
+{
+    UINT8 *dst = d;
+    for (UINTN i = 0; i < n; ++i) dst[i] = value;
+    return d;
+}
+
 void *EFIAPI CopyMem(void *d, const void *s, UINTN n)
 {
     UINT8 *dst = d;
