@@ -203,6 +203,14 @@ def display_cases(image, parked, dt, source):
         put("i", fb, field, str(value))
     put("x", fb, "reg", "0", "82000000", "b00000")
     # 0x60 still reports the incomplete RAM and bootloader exclusions.
+    run("missing display target", 0xe0)
+    def phandle(node):
+        return subprocess.check_output(["fdtget", "-t", "x", dt, node, "phandle"], text=True).strip()
+
+    controller, screen = phandle(decon), phandle(panel)
+    put("x", fb, "display", controller)
+    run("display without optional panel link", 0x60)
+    put("x", fb, "panel", screen)
     run("direct padded stride", 0x60)
     direct = dt.read_bytes()
     put("x", fb, "reg", "0", "f7d00000", "b00000")
@@ -228,6 +236,15 @@ def display_cases(image, parked, dt, source):
     other = subprocess.check_output(["fdtget", "-t", "x", dt, "/dss", "memory-region"],
                                     text=True).split()[0]
     changes = [
+        ("display points at panel", "x", fb, "display", screen),
+        ("null display", "x", fb, "display", "0"),
+        ("unresolved display", "x", fb, "display", "fe0002"),
+        ("multiple display targets", "x", fb, "display", controller, screen),
+        ("panel points at controller", "x", fb, "panel", controller),
+        ("multiple panel targets", "x", fb, "panel", screen, screen),
+        ("duplicate controller handle", "x", fb, "phandle", controller),
+        ("conflicting legacy panel handle", "x", panel, "linux,phandle", "fe0003"),
+        ("disabled connector", "s", "/gs-drm-connector", "status", "disabled"),
         ("different DECON target", "x", decon, "memory-region", other),
         ("multiple DECON targets", "x", decon, "memory-region", handle, handle),
         ("additional consumer", "x", "/dss", "memory-region", other, handle),

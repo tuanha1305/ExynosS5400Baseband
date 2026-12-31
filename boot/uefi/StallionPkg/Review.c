@@ -41,6 +41,25 @@ static int available_node(const void *dt, int node)
                          string_is(dt, node, "status", "okay") || string_is(dt, node, "status", "ok"));
 }
 
+// A matching first lookup can hide a second node claiming the same handle.
+// Reject ambiguous targets and contradictory legacy phandles.
+static int display_target(const void *dt, int fb, const char *key, int target)
+{
+    uint32_t handle = fdt_get_phandle(dt, target);
+    if (!handle || handle == ~0U || !match(dt, fb, key, &handle, 1)) return 0;
+    int p = -1;
+    while ((p = fdt_next_node(dt, p, NULL)) >= 0) {
+        if (p == target) {
+            if ((fdt_getprop(dt, p, "phandle", NULL) && !match(dt, p, "phandle", &handle, 1)) ||
+                (fdt_getprop(dt, p, "linux,phandle", NULL) && !match(dt, p, "linux,phandle", &handle, 1)))
+                return 0;
+        } else if (match(dt, p, "phandle", &handle, 1) || match(dt, p, "linux,phandle", &handle, 1)) {
+            return 0;
+        }
+    }
+    return p == -FDT_ERR_NOTFOUND;
+}
+
 // read_boot_fdt has already established one active simple-framebuffer and
 // resolved its optional owner. A DECON link alone has no stride or format.
 static int display_links(const void *dt)
@@ -48,6 +67,7 @@ static int display_links(const void *dt)
     int decon = fdt_path_offset(dt, "/drmdecon@19470000");
     int panel = fdt_path_offset(dt, "/gs-drm-connector/panel@0");
     if (!available_node(dt, decon) || !available_node(dt, panel) ||
+        !available_node(dt, fdt_parent_offset(dt, panel)) ||
         !string_is(dt, decon, "compatible", "samsung,exynos-decon") ||
         !match(dt, decon, "decon,id", (uint32_t[]){0}, 1) ||
         !string_is(dt, panel, "compatible", "google,gs-staea") ||
@@ -59,7 +79,9 @@ static int display_links(const void *dt)
         if (available_node(dt, fb) && !fdt_node_check_compatible(dt, fb, "simple-framebuffer"))
             break;
     }
-    if (fb < 0) return 0;
+    if (fb < 0 || !display_target(dt, fb, "display", decon) ||
+        (fdt_getprop(dt, fb, "panel", NULL) && !display_target(dt, fb, "panel", panel)))
+        return 0;
     int len;
     const fdt32_t *link = fdt_getprop(dt, fb, "memory-region", &len);
     if (!link) return !fdt_getprop(dt, decon, "memory-region", NULL);

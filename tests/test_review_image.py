@@ -81,7 +81,7 @@ class ReviewImageTest(unittest.TestCase):
             }
             entry = dict(sha256=review_image.sha(self.raw), stock_inputs=inputs, qemu_cases=28)
             record = out / "entry.json"
-            complete = entry | {"placement_cases": 46, "uart_cases": 8, "display_cases": 28, "qemu_cases": 110}
+            complete = entry | {"placement_cases": 46, "uart_cases": 8, "display_cases": 50, "qemu_cases": 132}
             record.write_text(json.dumps(complete))
             package = dict(image_sha256=bootloader.IMAGE_SHA, version=boot_layout.BOOTLOADER,
                            gcf=bootloader.expected_profile())
@@ -92,7 +92,7 @@ class ReviewImageTest(unittest.TestCase):
             report.write_text(json.dumps(stock | {"bootloader_package": package}))
             for evidence in (entry, entry | {"placement_cases": 34, "uart_cases": 8, "qemu_cases": 70},
                              complete | {"placement_cases": 32}, complete | {"uart_cases": 6},
-                             complete | {"display_cases": 22}, complete | {"qemu_cases": 92}):
+                             complete | {"display_cases": 28}, complete | {"qemu_cases": 110}):
                 record.write_text(json.dumps(evidence))
                 with self.assertRaisesRegex(ValueError, "test evidence"):
                     review_image.package(report)

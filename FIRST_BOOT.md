@@ -11,7 +11,7 @@
 | [QEMU EFI](docs/efi-xnu.md) | Native XNU passed 20 checkpoints. Prelinked XNU reached root discovery. The md0 guest reached 37 checkpoints, including an EL0 PID 1 that read a fresh 32-byte test file. | The runtime used virtual GICv3, timer and ramfb devices. It did not boot Android hardware or production Apple userspace. |
 | [QEMU text console](docs/efi-xnu.md#gop-to-xnu-text-console) | XNU mapped the EFI framebuffer, preserved its padded stride and rendered recognizable kernel text in all three profiles. Three wrong-board controls preserved the EFI card. | This does not establish an address, pixel layout, display routing or cache policy on the Pixel. |
 | [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
-| [ARM64 entry](docs/entry.md) | 110 QEMU cases including bootloader memory conflicts. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
+| [ARM64 entry](docs/entry.md) | 132 QEMU cases including framebuffer routing and bootloader memory conflicts. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
 | [QEMU Linux ramoops](docs/ramoops.md) | The original Google kernel recovered console and pmsg markers across a virtual reset in three independent trials. | The virtual machine used a synthetic DTB and test initramfs. Pixel RAM retention and an authorized way to recover early firmware logs remain unverified. |
 
 The physical modem, PCIe link, DMA, radio and storage are outside the entry diagnostic. The EFI and Android samples are separate. The Android v4 file contains a DTB reader only. It cannot launch EFI or XNU.
@@ -87,10 +87,10 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | --- | --- |
 | `build/first-entry/stock-cp3a.261005.005-boot.img` | `111d6dc158fc2f8fe81124ccb1f54b1da9246b314a54cc0d790b06de3efaeccf` |
 | `build/ramoops/gki.Image` | `64b06bf6d4425ac8fafb6a9389c5a68d6abefc05f8bf855b620a5b5751cc0e72` |
-| `build/first-entry/entry.Image` | `d6455bf991008d3240c5b4b843fde6b83af63e7a33381b151feeba2d010ddf80` |
-| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `ff8aed0f3bdc52f8f00c9c99c8659938c80b54666c6d554bad0815b2cfff9141` |
-| `build/uefi/StallionReview.efi` | `766ae2d745e44394148737f9fe0098a3480f1e60c483769c21b02d81f121e2a3` |
-| `build/uefi/STALLION_REVIEW.Fv` | `7af71eee7af1d0a662ff44e63fbb1ad26718e010722fa3e96067a284cfd3b13f` |
+| `build/first-entry/entry.Image` | `4ee8b9b22fbc3a6d0fc01e1090aae7564a93a89e9f86cc6f1e4f25f72ba9b5a9` |
+| `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `d537374070da1cffee9fa46095468ac41f79727f4865a67a4fbe3a8f1f52e505` |
+| `build/uefi/StallionReview.efi` | `b01d2e27840dae287186cdbc526b1dca14df91b5f81c619078a2d04bb9eacc29` |
+| `build/uefi/STALLION_REVIEW.Fv` | `638978e4f5b0015f328e09c375ec9d192670a99df389189ea6586c79df2b06f3` |
 | `build/bootshim/xnu.Image` | `6ad45400d845a6c65ae39cb4cc0d6ba3b3412828a5c6b37b171aad19808f72e5` |
 | `build/bootshim/xnu.dtb` | `5ca294348517eb0af898508ded634c187b1af7f8dc0a8104fdc40f2b4cb31de0` |
 | `build/bootshim/XnuLoader.efi` | `ff76b1e21bfd86d89a9449b341955f76b67dfc03b17b30bb86144e0b480f694c` |
@@ -98,6 +98,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
 
 ## Test record
+
+The [display link checks](docs/uefi.md#checking-stallion-display-ownership) passed 132 ARM64 entry runs, four generic EFI checks, the native metadata test and 158 Python tests. The 22 new QEMU runs cover the controller, optional panel and connector at EL1 and EL2. All four stock trees still lack sufficient evidence of a bootloader framebuffer. No custom image ran on the phone.
 
 The post-setup reader passed the 158-test Python suite. Synthetic tests reject missing boot properties, an incomplete setup and a slot change during observation. The locked baseline still rejects an unlocked session.
 
