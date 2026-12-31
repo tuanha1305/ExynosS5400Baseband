@@ -26,6 +26,11 @@ int main(void)
     assert(review_stallion(dt, n, &snap) == STOCK);
     assert(review_stallion(dt, fdt_totalsize(dt) - 1, &snap) == BAD_DTB);
     perturb("/uart@10870000", "reg-io-width", BAD_UART);
+    perturb("/aliases", "uart0", BAD_UART);
+    perturb("/uart@10870000", "status", BAD_UART);
+    perturb("/uart@10870000", "samsung,dbg-uart-baud", BAD_UART);
+    perturb("/uart@10870000", "samsung,dbg-word-len", BAD_UART);
+    perturb("/uart@10870000", "samsung,fifo-size", BAD_UART);
     perturb("/timer", "clock-frequency", BAD_TIMER);
     perturb("/timer", "interrupts", BAD_TIMER);
     perturb("/", "interrupt-parent", BAD_GIC);

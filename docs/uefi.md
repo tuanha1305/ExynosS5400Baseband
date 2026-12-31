@@ -14,6 +14,21 @@ The [USB check](../FIRST_BOOT.md#repeatable-android-observation) compares the bo
 
 The [shared DTB reader](../boot/uefi/boot_fdt.c) follows the [simple-framebuffer binding](https://github.com/torvalds/linux/blob/master/Documentation/devicetree/bindings/display/simple-framebuffer.yaml) when a `memory-region` reference is present. It requires one active, fixed, non-reusable reservation. The review also rejects a contradictory `reg`, a protected reservation, another overlapping reservation or a reservation-table conflict. This conservative check may reject a legitimate redundant description. The framebuffer remains excluded from firmware allocation even when the description passes.
 
+## UART0 and console evidence
+
+The [Google Zuma Pro DTS](https://android.googlesource.com/kernel/devices/google/zumapro/+/915d1f0ccf770fc1d9af1ae5223331c13029d51b/dts/zumapro.dtsi#226) names a debug UART. Google's [Exynos driver](https://android.googlesource.com/kernel/google-modules/soc/gs/+/3045cdcfebf91dc1d3bb3170967d23169d3b65af/drivers/tty/serial/exynos_tty.c#2633) uses the UART alias to select a port number. Those sources are Caimito references. The [Mu Samsung serial library](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Samsung/S5P9875Pkg/Library/SerialPortLib/SerialPortLib.c) polls the controller directly and assumes it is configured. The Stallion entry diagnostic keeps serial I/O disabled.
+
+The [factory check](unixnu.md#inspect-android-17-boot-partitions) records separate inputs for the pinned Stallion Android 17 archive.
+
+| Input | UART0 description |
+| --- | --- |
+| Four merged device trees | `uart0` identifies the Exynos debug channel, 115200 baud, eight data bits and a 256-byte FIFO. The DT boot arguments request `earlycon=exynos4210,mmio32,0x10870000` and `console=ttySAC0,115200n8`. |
+| Vendor boot v4 command line | `earlycon=exynos4210,0x10870000`, `console=ttySAC0,115200` and `androidboot.console=ttySAC0`. |
+
+The loader can change these arguments. Run `python tools/phone_review.py --usb` on an already authorized connection to check the kernel's actual selection. The [reader](../tools/uart.py) compares driver and DT links with the TTY parent, preserves the order of recognized console arguments and checks enabled entries in [Linux /proc/consoles](https://docs.kernel.org/filesystems/proc.html#proc-consoles). It omits the raw command line and substitutes `other` for unrecognized values. The report keeps the serial boot property separate from the list of enabled consoles. A missing list leaves the TTY status unknown.
+
+An Android TTY binding cannot prove a pre-Android clock, pin route or external receiver. No verified Stallion connector mapping or passive early capture is available here. Do not treat a USB ADB connection as a UART receiver. Keep the board's UART access disabled pending independent routing and ownership evidence.
+
 ## Build on the host
 
 Use Python 3, Clang and LLD with AArch64 COFF support. Set `CLANG` and `LLD` for versioned tools such as `clang-20` and `ld.lld-20`. The following source checkouts need no submodules or proprietary binaries.

@@ -6,13 +6,14 @@ import struct
 import subprocess
 
 if __package__:
-    from . import android, boot_layout, firmware, peripherals, ram
+    from . import android, boot_layout, firmware, peripherals, ram, uart
 else:
     import android
     import boot_layout
     import firmware
     import peripherals
     import ram
+    import uart
 
 
 def reg(path, target=()):
@@ -70,6 +71,7 @@ def baseline(read, binary):
     result = review(read, binary)
     result["ram"] = ram.collect(read)
     result["display_handoff"] = peripherals.display_handoff(read)
+    result["uart"] = uart.android(read)
     nodes = set(read("ls", "-1", ram.DT).splitlines())
     # Return only membership checks, never a directory listing or display dump.
     result["android_observations"] = {

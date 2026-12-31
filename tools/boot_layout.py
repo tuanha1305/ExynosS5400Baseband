@@ -2,6 +2,11 @@
 import hashlib
 import struct
 
+if __package__:
+    from . import uart
+else:
+    import uart
+
 PAGE = 4096
 HEADER = 1584
 LZ4_LEGACY = b"\x02\x21\x4c\x18"
@@ -91,6 +96,7 @@ def inspect(name, data):
         elif original != info["end"] or raw[:6] != b"070701":
             raise ValueError("unexpected init_boot ramdisk")
         result.update(info)
+        result["console_args"] = uart.arguments(data[44:1580].split(b"\0", 1)[0].decode("ascii"))
     elif name in ("vendor_boot.img", "vendor_kernel_boot.img"):
         version, page = struct.unpack_from("<II", data, 8)
         ramdisk, = struct.unpack_from("<I", data, 24)
@@ -100,6 +106,7 @@ def inspect(name, data):
                 sum(align(n, page) for n in (length, ramdisk, dtb, table, config)) != original):
             raise ValueError("invalid vendor boot layout")
         result.update(page=page, header=length, ramdisk=ramdisk, dtb_bytes=dtb, fragments=count)
+        result["console_args"] = uart.arguments(data[28:2076].split(b"\0", 1)[0].decode("ascii"))
     elif name == "dtbo.img":
         if struct.unpack_from(">II", data) != (0xd7b7ab1e, original):
             raise ValueError("invalid overlay table")

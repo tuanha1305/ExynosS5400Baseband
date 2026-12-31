@@ -77,7 +77,7 @@ def package(report):
     if (reference["factory_sha256"] != FACTORY or stock_boot["sha256"] != BOOT or
             reference["bootloader"] != boot_layout.BOOTLOADER or reference["overlay_index"] != 8 or
             reference["stock_tree"]["matched_bases"] != 4 or entry["sha256"] != sha(raw) or
-            entry.get("placement_cases") != 34 or entry["qemu_cases"] != 62 or
+            entry.get("placement_cases") != 34 or entry.get("uart_cases") != 8 or entry["qemu_cases"] != 70 or
             len(set(entry["stock_inputs"])) != 4 or
             entry["stock_inputs"] != [sha((OUT / "inputs" / f"mp-{i}.dtb").read_bytes()) for i in range(4)]):
         raise ValueError("missing Android 17 or entry test evidence")

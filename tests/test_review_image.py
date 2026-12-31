@@ -67,12 +67,14 @@ class ReviewImageTest(unittest.TestCase):
             }))
             entry = dict(sha256=review_image.sha(self.raw), stock_inputs=inputs, qemu_cases=28)
             record = out / "entry.json"
-            for extra in ({}, {"placement_cases": 34}, {"placement_cases": 32, "qemu_cases": 62}):
+            for extra in ({}, {"placement_cases": 34, "qemu_cases": 62},
+                          {"placement_cases": 32, "qemu_cases": 70, "uart_cases": 8},
+                          {"placement_cases": 34, "qemu_cases": 70, "uart_cases": 6}):
                 record.write_text(json.dumps(entry | extra))
                 with self.assertRaisesRegex(ValueError, "test evidence"):
                     review_image.package(report)
                 self.assertFalse((out / "offline.json").exists())
-            record.write_text(json.dumps(entry | {"placement_cases": 34, "qemu_cases": 62}))
+            record.write_text(json.dumps(entry | {"placement_cases": 34, "uart_cases": 8, "qemu_cases": 70}))
             with patch("builtins.print"):
                 review_image.package(report)
             self.assertFalse(json.loads((out / "offline.json").read_text())["physical_boot_ready"])

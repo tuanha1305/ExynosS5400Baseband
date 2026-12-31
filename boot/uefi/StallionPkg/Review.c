@@ -13,6 +13,14 @@ static int match(const void *dt, int node, const char *property, const uint32_t 
     return 1;
 }
 
+static int string_is(const void *dt, int node, const char *name, const char *expected)
+{
+    int len;
+    if (node < 0) return 0;
+    const char *value = fdt_getprop(dt, node, name, &len);
+    return value && len == (int)strlen(expected) + 1 && !memcmp(value, expected, len);
+}
+
 static int inside(const struct boot_fdt *s, struct boot_range r)
 {
     for (unsigned i = 0; i < s->count; ++i)
@@ -38,7 +46,14 @@ unsigned review_stallion(const void *dt, size_t available, struct boot_fdt *s)
 
     unsigned issues = 0;
     int uart = fdt_path_offset(dt, "/uart@10870000");
+    int aliases = fdt_path_offset(dt, "/aliases");
     if (uart < 0 || fdt_node_check_compatible(dt, uart, "samsung,exynos-uart") ||
+        !string_is(dt, aliases, "uart0", "/uart@10870000") ||
+        !string_is(dt, uart, "status", "okay") ||
+        !fdt_getprop(dt, uart, "samsung,dbg-uart-ch", &n) || n ||
+        !match(dt, uart, "samsung,dbg-uart-baud", (uint32_t[]){115200}, 1) ||
+        !match(dt, uart, "samsung,dbg-word-len", (uint32_t[]){8}, 1) ||
+        !match(dt, uart, "samsung,fifo-size", (uint32_t[]){256}, 1) ||
         !match(dt, uart, "reg", (uint32_t[]){0, 0x10870000, 0x100}, 3) ||
         !match(dt, uart, "reg-io-width", (uint32_t[]){4}, 1) ||
         !match(dt, uart, "interrupts", (uint32_t[]){0, 641, 4, 0}, 4))

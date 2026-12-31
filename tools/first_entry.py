@@ -189,6 +189,20 @@ def test(inputs, library, stock):
         dt.write_bytes(bytes(64))
         exercise(image, parked, dt, 0x40200000, False, 0x100)
         placements = placement_cases(image, parked, dt)
+        # Change one property at a time in a temporary copy. The diagnostic
+        # must report BAD_UART without touching the described controller.
+        uart = "/uart@10870000"
+        mutations = [
+            ("-t", "s", dt, uart, "status", "disabled"),
+            ("-t", "s", dt, "/aliases", "uart0", "/serial@155D0000"),
+            ("-t", "i", dt, uart, "samsung,dbg-uart-baud", "9600"),
+            ("-d", dt, uart, "samsung,dbg-uart-ch"),
+        ]
+        for change in mutations:
+            dt.write_bytes(bytes(tree.buf))
+            subprocess.run(["fdtput", *change], check=True)
+            for el2 in (False, True):
+                exercise(image, parked, dt, 0x40200000, el2, 0xe4)
         hashes = []
         if stock:
             for i in range(4):
@@ -199,7 +213,8 @@ def test(inputs, library, stock):
                 for el2 in (False, True):
                     exercise(image, parked, dt, 0x40200000, el2, 0xe0, linux=True)
     result = dict(sha256=hashlib.sha256(image.read_bytes()).hexdigest(), parked=parked,
-                  qemu_cases=12 + placements + 4 * len(hashes), placement_cases=placements,
+                  qemu_cases=12 + placements + 2 * len(mutations) + 4 * len(hashes),
+                  placement_cases=placements, uart_cases=2 * len(mutations),
                   stock_inputs=hashes)
     (OUT / "entry.json").write_text(json.dumps(result, indent=2) + "\n")
 

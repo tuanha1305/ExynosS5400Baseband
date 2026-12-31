@@ -34,7 +34,7 @@ The CPU has already entered the image and used the private stack when x22 become
 
 ## Host reproduction
 
-Use the same Linux environment as the [EFI tests](efi-xnu.md), Python 3.10+, Python lz4, dtc, libfdt and the [pinned MP inputs](uefi.md). The commands below assume the local factory ZIP and reference DT files are in `.work`. Supply a different libfdt path when needed. The Android ZIP must match the pinned digest before either tool uses any members.
+Use the same Linux environment as the [EFI tests](efi-xnu.md), Python 3.10+, Python lz4, dtc, fdtput, libfdt and the [pinned MP inputs](uefi.md). The commands below assume the local factory ZIP and reference DT files are in `.work`. Supply a different libfdt path when needed. The Android ZIP must match the pinned digest before either tool uses any members.
 
 ```sh
 zip=.work/stallion-cp3a.261005.005-factory-d1d25502.zip
@@ -45,7 +45,9 @@ python3 tools/first_entry.py --edk2 .work/mu-core --inputs .work --stock build/f
 python3 tools/review_image.py --package build/uefi/stock-boot.json
 ```
 
-The 62 QEMU boots include 17 synthetic layouts at both exception levels, 12 baseline and invalid-input checks and 16 boots with the four merged stock DTBs. The synthetic cases exercise stack, DTB, framebuffer and reservation conflicts, invalid initrd properties, exact adjacency and the ARM64 window boundary.
+The 70 QEMU boots include 17 synthetic layouts at both exception levels, 12 baseline and invalid-input checks, eight UART controls and 16 boots with the four merged stock DTBs. The synthetic cases exercise stack, DTB, framebuffer and reservation conflicts, invalid initrd properties, exact adjacency and the ARM64 window boundary.
+
+The UART controls change the status, alias, baud or debug-channel flag in separate temporary DTBs. Each case returns x21 = `0xe4` at both EL1 and EL2. Bit `0x04` records a metadata mismatch. This diagnostic never opens a serial port or reads UART registers. See [console evidence](uefi.md#uart0-and-console-evidence).
 
 All four stock inputs returned x21 = `0xe0` on both paths. With an unmodified tree, the QEMU image and DTB land outside the described stock bank, so x22 = `3`. With QEMU's Linux loader updating the memory description, x22 = `0` applies only to the VM. QEMU's generic board returned x21 = `0x02` and skipped placement review.
 
