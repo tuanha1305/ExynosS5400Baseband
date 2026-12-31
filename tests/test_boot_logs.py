@@ -102,6 +102,37 @@ class BootLogTest(unittest.TestCase):
             self.assertFalse(result["previous_boot_verified"])
             self.assertNotIn("private", json.dumps(result))
 
+    def test_board_header_is_not_recovery_evidence(self):
+        header = b"------ Ramdump misc file: abl.log (i:0x54 size:0x10000) ------\r\n"
+        error = b"*** Ramdump misc file: abl.log: File not found\n"
+        for raw, state in ((header + LINE, "header_present"), (error, "read_failed"),
+                           (header.replace(b"0x54", b"private"), "unrecognized"),
+                           (b"unrelated " + header, "absent")):
+            self.assertEqual(logs.board_header(io.BytesIO(raw)), state)
+        for raw in (header + error, header * 2, b"x" * (logs.LINE_LIMIT + 1)):
+            with self.assertRaises(ValueError):
+                logs.board_header(io.BytesIO(raw))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "report.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("main_entry.txt", "bugreport-ok.txt")
+                z.writestr("bugreport-ok.txt", HEADER)
+                z.writestr("dumpstate_board.bin", header)
+            self.assertEqual(logs.inspect(path, board=True)["board_abl"], "board_report_absent")
+            with zipfile.ZipFile(path, "a") as z:
+                z.writestr("dumpstate_board.txt", header + LINE)
+            result = logs.inspect(path, board=True)
+            self.assertEqual(result["board_abl"], "header_present")
+            self.assertFalse(result["previous_boot_verified"] or result["physical_retention_verified"])
+            self.assertNotIn("private", json.dumps(result))
+            self.assertNotIn("0x54", json.dumps(result))
+            with warnings.catch_warnings(), zipfile.ZipFile(path, "a") as z:
+                warnings.simplefilter("ignore", UserWarning)
+                z.writestr("dumpstate_board.txt", error)
+            self.assertNotIn("board_abl", logs.inspect(path))
+            with self.assertRaises(ValueError):
+                logs.inspect(path, board=True)
+
     def test_archive_selection_and_no_extraction(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "report.zip"

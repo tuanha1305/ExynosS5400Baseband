@@ -8,6 +8,22 @@ The [factory inspection](unixnu.md#inspect-android-17-boot-partitions) checks al
 
 On an already authorized USB connection, `python tools/phone_review.py --usb` checks the platform driver and DT link, property names, pstore mount type, directory read access and read access to three standard record paths. It uses permission tests without opening the records. A false result can mean the file is absent or inaccessible. A true result would still leave its contents and origin unknown. Keep this report local.
 
+## Tensor debug reservations and ABL logs
+
+The [debug checks](../tools/debug_logs.py) run on each of the four merged Stallion trees in the pinned Android 17 factory archive. They check the memory exclusions independently from Android's ability to export a log.
+
+| Factory DT evidence | Interpretation |
+| --- | --- |
+| `bldr_log_reserved` (1 MiB) and `dss_log_reserved` (56 KiB) | Both have `no-map`. Neither has a standard `memory-region` consumer in the merged trees. Firmware may still use them. |
+| `debug_kinfo_reserved` (4 KiB) | Both `/debug-kinfo` and `/dss-debug-kinfo` reference this same reservation. Count it once. |
+| `/dss` | Nine ordered references include the header and kernel events. Four targets are disabled. All nine remain excluded. |
+
+Google's [Zumapro reservations](https://android.googlesource.com/kernel/devices/google/zumapro/+/915d1f0ccf770fc1d9af1ae5223331c13029d51b/dts/zumapro-rmem.dtsi#74) and [debug nodes](https://android.googlesource.com/kernel/devices/google/zumapro/+/915d1f0ccf770fc1d9af1ae5223331c13029d51b/dts/zumapro-debug.dtsi) provide a comparison. Its [Debug Snapshot driver](https://android.googlesource.com/kernel/google-modules/soc/gs/+/3045cdcfebf91dc1d3bb3170967d23169d3b65af/drivers/soc/google/debug/debug-snapshot.c#378) resolves phandles and clears parts of the header and nonpersistent items at initialization. These references explain why the reservation name alone cannot establish a recoverable channel. The factory DT checks do not establish which kernel implementation runs on a particular phone.
+
+Google's [dump_ramdump helper](https://android.googlesource.com/device/google/gs-common/+/755a64eca6e84e1dbcf9bc5b79d4e5e20ec6d331/ramdump_and_coredump/dump_ramdump.cpp#42) reads `/mnt/vendor/ramdump/abl.log`. The [package rules](https://android.googlesource.com/device/google/gs-common/+/755a64eca6e84e1dbcf9bc5b79d4e5e20ec6d331/ramdump_and_coredump/ramdump_and_coredump.mk) list the helper in the debug package set and the [access rules](https://android.googlesource.com/device/google/gs-common/+/755a64eca6e84e1dbcf9bc5b79d4e5e20ec6d331/ramdump_and_coredump/sepolicy/dump_ramdump.te) condition the ramdump file permissions on userdebug or eng builds. The source does not establish a mapping from a particular Stallion reservation to this file.
+
+The USB review checks three platform bindings, the presence of reservation property names, the vendor helper directory, the mount visible to the shell and a read permission test on the fixed ABL path. It never invokes the helper or opens the file. A negative check cannot distinguish absence from restricted visibility. Even a readable file cannot prove which boot produced it or whether it includes any EFI or XNU output. Never use these regions as scratch space.
+
 ## Android previous-boot reports
 
 Android 17's [BootReceiver](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/core/java/com/android/server/BootReceiver.java#315) adds `SYSTEM_BOOT` separately from `SYSTEM_LAST_KMSG`. It tries the legacy last-kmsg file and two pstore console paths for the latter. The user-build limit is the last 64 KiB of the source, so an early marker can be lost. The [DropBox service](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/core/java/com/android/server/DropBoxManagerService.java#805) can also retain a placeholder after dropping the contents.
@@ -23,6 +39,8 @@ Android's [dumpstate](https://android.googlesource.com/platform/frameworks/nativ
 ```sh
 python tools/boot_logs.py --archive build/bugreport-local.zip
 ```
+
+Add `--board` to check the unique `dumpstate_board.txt` for the helper's ABL header after verifying the main report. The optional scan limits the board report to 256 MiB and each line to 1 MiB. It omits header values and payloads from the result and skips binary attachments. `board_report_absent` means the ZIP lacks this member. `absent` means the member contains no matching header or error. `read_failed` covers any helper read failure. A header alone cannot verify recovery.
 
 The [scanner](../tools/boot_logs.py) follows the ZIP's unique `main_entry.txt`, requires a matching Stallion Android 17 user-build fingerprint, and streams the main report without extracting it. The main entry is limited to 256 MiB. Identity, header and target section lines remain limited to 1 MiB. The scanner discards longer unrelated lines in bounded chunks and counts their bytes against the total limit.
 

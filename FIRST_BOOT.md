@@ -44,6 +44,8 @@ The [Android previous-boot check](docs/ramoops.md#android-previous-boot-reports)
 
 The entire Stallion ramoops reservation belongs to Android. Leave it excluded from firmware and XNU allocations. The local USB report tests access without reading log contents. An absent or unreadable file gives no evidence of retention or boot success.
 
+The [Tensor debug review](docs/ramoops.md#tensor-debug-reservations-and-abl-logs) also leaves the bootloader, Debug Snapshot and kernel information reservations untouched. None of the four pinned factory trees connects `/dss` to `bldr_log_reserved` or `dss_log_reserved`. Neither the driver bindings nor an Android bootloader log header can satisfy the observation requirement.
+
 - Confirm model, exact firmware and slot, authorization, verified image provenance, supported temporary transport, image load ranges, observable output and an agreed stop condition. Review the actual candidate digest again. Keep device drivers and DMA disabled during first entry.
 - For the first diagnostic, require an independently observed entry marker and a coherent Stallion DTB report. An EFI milestone additionally requires verified memory ownership and a successful handoff. XNU success requires a distinct kernel checkpoint such as `arm_init`. Never infer these from a host screenshot.
 - Stop on any mismatch, unexpected prompt, missing output or exception. Do not retry automatically or change partitions, slots or verification settings. A diagnostic can park indefinitely. Preserve the visible state and report it to the owner.
@@ -69,7 +71,7 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 
 ## Test record
 
-The previous-boot report scanner passed 137 Python tests, including long unrelated lines, missing source files, permission errors and failed logcat commands. Twelve temporary report fixtures containing existing QEMU serial traces also passed the offline scanner. These synthetic ZIPs exercise parsing only. Keep actual reports and device-specific results local.
+The host suite passed 141 Python tests after adding the Tensor debug checks. Coverage includes changed phandles, malformed reservations, ambiguous permissions, duplicate ABL headers, long unrelated lines and failed logcat commands. Twelve temporary report fixtures containing existing QEMU serial traces previously passed the offline scanner. These synthetic ZIPs exercise parsing only. Keep actual reports and device-specific results local.
 
 The [ramoops experiment](docs/ramoops.md) passed 129 host tests and three rounds of four QEMU cases, spanning 18 Linux guest starts. Each round used a fresh token. The positive run recovered both channels. New VM, absent backend and missing pmsg controls behaved as expected. This experiment used the Google kernel with a test PID 1. It did not exercise XNU or change the EFI firmware.
 

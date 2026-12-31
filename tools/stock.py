@@ -6,9 +6,10 @@ import struct
 import zipfile
 
 if __package__:
-    from . import ramoops, stallion, typec, uart
+    from . import debug_logs, ramoops, stallion, typec, uart
     from .inventory import Tree, inventory, select_overlay
 else:
+    import debug_logs
     import ramoops
     import stallion
     import typec
@@ -120,6 +121,7 @@ def check_images(outer, libfdt, board, build, radio, index, digest, *, boot=Fals
         serial = []
         ports = []
         logs = []
+        debug = []
         for base in dtbs(data["vendor_kernel_boot.img"]):
             merged = Tree(libfdt, base, overlay)
             uefi.check_tree(merged, size)
@@ -127,10 +129,12 @@ def check_images(outer, libfdt, board, build, radio, index, digest, *, boot=Fals
             serial.append(uart.stock_tree(merged))
             ports.append(typec.profile(merged))
             logs.append(ramoops.profile(merged))
+            debug.append(debug_logs.profile(merged))
         report["display_handoff"] = displays
         report["uart"] = {"trees": serial, "external_capture_verified": False}
         report["typec"] = ports
         report["ramoops"] = logs
+        report["debug_logs"] = debug
         if result["matched_bases"] != 4:
             raise ValueError("expected four Android 17 base trees")
         report.update(boot_layout=layout, bootloader=boot_layout.BOOTLOADER, overlay_index=8)

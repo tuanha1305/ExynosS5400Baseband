@@ -6,11 +6,12 @@ import struct
 import subprocess
 
 if __package__:
-    from . import android, boot_layout, boot_logs, firmware, peripherals, ram, ramoops, typec, uart
+    from . import android, boot_layout, boot_logs, debug_logs, firmware, peripherals, ram, ramoops, typec, uart
 else:
     import android
     import boot_layout
     import boot_logs
+    import debug_logs
     import firmware
     import peripherals
     import ram
@@ -79,6 +80,7 @@ def baseline(read, binary):
     result["uart"] = uart.android(read)
     result["typec"] = typec.android(read)
     result["ramoops"] = ramoops.android(read)
+    result["debug_logs"] = debug_logs.android(read)
     result["boot_logs"] = boot_logs.android(read)
     nodes = set(read("ls", "-1", ram.DT).splitlines())
     # Return only membership checks, never a directory listing or display dump.

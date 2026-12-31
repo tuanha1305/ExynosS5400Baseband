@@ -126,9 +126,34 @@ def scan(stream):
     return dict(result, previous_boot_verified=False, physical_retention_verified=False)
 
 
-def inspect(path):
-    # Follow dumpstate's main_entry.txt. No extraction, directory traversal,
-    # additional files or heuristic choice among reports.
+def board_header(stream):
+    """Recognize dump_ramdump's ABL header only. Never decode the payload."""
+    state = "absent"
+    total = 0
+    while True:
+        line = stream.readline(LINE_LIMIT + 1)
+        if not line:
+            return state
+        total += len(line)
+        if len(line) > LINE_LIMIT or total > LIMIT:
+            raise ValueError("oversized board report or line")
+        line = line.rstrip(b"\r\n")
+        if not line.startswith((b"------ Ramdump misc file: abl.log", b"*** Ramdump misc file: abl.log")):
+            continue
+        if state != "absent":
+            raise ValueError("ambiguous ABL header")
+        if line == b"*** Ramdump misc file: abl.log: File not found":
+            # The helper uses this for any ReadFileToString failure.
+            state = "read_failed"
+        elif re.fullmatch(rb"------ Ramdump misc file: abl\.log \(i:0x[0-9a-f]{1,16} "
+                          rb"size:0x[0-9a-f]{1,16}\) ------", line):
+            state = "header_present"
+        else:
+            state = "unrecognized"
+
+
+def inspect(path, *, board=False):
+    # Only the named main report and, on request, dumpstate_board.txt.
     with zipfile.ZipFile(path) as archive:
         def member(name, limit):
             matches = [i for i in archive.infolist() if i.filename == name]
@@ -140,14 +165,21 @@ def inspect(path):
         if not re.fullmatch(rb"bugreport-[A-Za-z0-9._-]+\.txt", name):
             raise ValueError("invalid main report name")
         with archive.open(member(name.decode("ascii"), LIMIT)) as stream:
-            return scan(stream)
+            report = scan(stream)
+        if board:
+            report["board_abl"] = "board_report_absent"
+            if "dumpstate_board.txt" in archive.namelist():
+                with archive.open(member("dumpstate_board.txt", LIMIT)) as stream:
+                    report["board_abl"] = board_header(stream)
+        return report
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--archive", type=Path, required=True, help="existing local bugreport ZIP")
+    cli.add_argument("--board", action="store_true", help="also check dumpstate_board.txt for an ABL header")
     args = cli.parse_args()
     try:
-        print(json.dumps(inspect(args.archive), indent=2))
+        print(json.dumps(inspect(args.archive, board=args.board), indent=2))
     except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
         cli.exit(1, "Cannot verify this local report. No log text exported.\n")
