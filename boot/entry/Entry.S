@@ -8,8 +8,8 @@ _start:
     .quad image_size
     .quad 10
     .quad 0, 0, 0
-#ifdef STALLION_ENTRY_SCREEN
-    // QEMU force-raw only. Never present the test renderer as a Linux Image.
+#if defined(STALLION_ENTRY_SCREEN) || defined(STALLION_VM_SIGNAL)
+    // QEMU force-raw only. Never present a test fixture as a Linux Image.
     .ascii "QEMU"
 #else
     .ascii "ARM\x64"
@@ -74,6 +74,24 @@ inspect:
     bl inspect_tree
     mov w21, w0
     mov x22, x1
+#ifdef STALLION_VM_SIGNAL
+    // Separate virtual board tree and GKI. The ordinary diagnostic parks here.
+    mov x0, x20
+    mov x1, x21
+    mov x2, x22
+    isb
+    mrs x23, cntvct_el0
+    mov x3, x23
+    bl vm_signal
+    cbz x0, parked
+    mov x1, xzr
+    mov x2, xzr
+    mov x3, xzr
+    mov x4, #0x40200000
+    dsb sy
+    isb
+    br x4
+#endif
 .global parked
 parked:
     dsb sy

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import tempfile
@@ -24,11 +25,15 @@ UEFI = ROOT / "boot/uefi"
 OUT = ROOT / "build/first-entry"
 
 
-def build(core, out=OUT, *, screen=False):
+def build(core, out=OUT, *, screen=False, signal_token=None):
+    signal = signal_token is not None
+    if signal and (screen or not re.fullmatch("[0-9a-f]{12}", signal_token)):
+        raise ValueError("expected a single VM fixture and a 12-digit hex token")
+    fixture = screen or signal
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=core, text=True).strip() != dxe.BASECORE:
         raise ValueError("expected pinned Mu Basecore")
-    if screen and out.resolve() == OUT.resolve():
-        raise ValueError("keep screen fixture outside the packer input directory")
+    if fixture and out.resolve() == OUT.resolve():
+        raise ValueError("keep VM fixture outside the packer input directory")
     out.mkdir(parents=True, exist_ok=True)
     (out / "stallion_ranges.inc").write_text(ram.header(), encoding="ascii")
     inc = core / "MdePkg/Include"
@@ -43,12 +48,16 @@ def build(core, out=OUT, *, screen=False):
     objects = ["start.o"]
     if screen:
         target.append("-DSTALLION_ENTRY_SCREEN")
+    if signal:
+        target.extend(["-DSTALLION_VM_SIGNAL", f'-DVM_TOKEN="{signal_token}"'])
     subprocess.run([*target, "-c", SRC / "Entry.S", "-o", objects[0]], cwd=out, check=True)
     sources = [SRC / "Entry.c", UEFI / "boot_fdt.c", UEFI / "StallionPkg/Review.c",
                fdt / "LibFdtWrapper.c", dtc / "fdt.c", dtc / "fdt_check.c", dtc / "fdt_ro.c"]
     if screen:
         sources.append(ROOT / "tests/entry_screen.c")
         objects.append("--wrap=inspect_tree")
+    if signal:
+        sources.extend([ROOT / "tests/entry_signal.c", dtc / "fdt_rw.c"])
     for source in sources:
         warnings = [] if core in source.parents else ["-Wall", "-Wextra", "-Werror"]
         obj = source.stem + ".o"
@@ -56,11 +65,11 @@ def build(core, out=OUT, *, screen=False):
         objects.append(obj)
     subprocess.run([os.environ.get("LLD", "ld.lld"), "--gc-sections", "-T", SRC / "Entry.ld",
                     *objects, "-o", "entry.elf"], cwd=out, check=True)
-    filename = "vm-screen.bin" if screen else "entry.Image"
+    filename = "vm-signal.bin" if signal else ("vm-screen.bin" if screen else "entry.Image")
     subprocess.run([os.environ.get("OBJCOPY", "llvm-objcopy"), "-O", "binary", "entry.elf",
                     filename], cwd=out, check=True)
     raw = (out / filename).read_bytes()
-    if screen:
+    if fixture:
         if raw[56:60] != b"QEMU":
             raise ValueError("missing QEMU-only marker")
         size, = struct.unpack_from("<Q", raw, 16)

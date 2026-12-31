@@ -1,0 +1,36 @@
+// Diskless Linux PID 1. Receives no token or expected result from the host.
+#include "vm_init.h"
+
+static unsigned char buf[4096] __attribute__((aligned(8)));
+
+void _start(void)
+{
+    if (call(172, 0, 0, 0, 0, 0) != 1) park();
+    serial = open_file("/dev/ttyAMA0", 1);
+    if (mount_fs("sysfs", "/sys") || mount_fs("proc", "/proc")) finish("VM FAIL mount\n");
+    long fd = open_file("/proc/device-tree", 0);
+    if (fd < 0) finish("VM FAIL root\n");
+    char found[32] = {0};
+    for (;;) {
+        long n = call(61, fd, (long)buf, sizeof(buf), 0, 0); // getdents64
+        if (n < 0) finish("VM FAIL list\n");
+        if (n == 0) break;
+        for (long pos = 0; pos < n;) {
+            if (n - pos < 20) finish("VM FAIL truncated\n");
+            unsigned char *entry = buf + pos;
+            unsigned length = entry[16] | (entry[17] << 8);
+            if (length < 24 || length > n - pos) finish("VM FAIL length\n");
+            const unsigned char *name = entry + 19;
+            if (name[0] == 'u' && name[1] == 'v' && name[2] == 'm' && name[3] == '-') {
+                if (found[0] || entry[18] != 4 || length < 51 || name[31])
+                    finish("VM FAIL ambiguous\n");
+                for (int i = 0; i < 31; ++i) found[i] = name[i];
+            }
+            pos += length;
+        }
+    }
+    if (!found[0]) finish("VM NO NODE\n");
+    send(serial, "VM NODE ");
+    send(serial, found);
+    finish("\n");
+}

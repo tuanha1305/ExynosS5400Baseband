@@ -14,6 +14,7 @@
 | [Stallion review FV](docs/uefi.md#build-the-stallion-review-volume) | Dedicated DSC/FDF, ARM64 application, board and GOP checks. The generic QEMU EFI host was rejected for missing suitable DTB evidence. | This application needs existing Boot Services. No phone SEC, DXE or framebuffer startup is established. |
 | [ARM64 status card](docs/entry.md#qemu-status-card) | The QEMU-only renderer produced distinct EL1 and EL2 images in guest RAM. Twenty rejection cases preserved the entire guarded surface. | The test has no scanout device. The offline Android diagnostic has no renderer. |
 | [ARM64 entry](docs/entry.md) | 132 QEMU cases including framebuffer routing and bootloader memory conflicts. All four merged Android 17 DTBs reported 0xe0 on both EL1 and EL2. The additional layout check caught both out-of-bank VM placements with unmodified trees. | The sample parks with results in CPU registers. There is no verified on-phone way to observe those registers. |
+| [QEMU entry marker](docs/entry.md#qemu-entry-marker) | A diskless Linux guest recovered the early ARM64 findings through a virtual device-tree node at EL1 and EL2. The original Google kernel bytes were checked in VM memory before entry. | Linux must start to observe the result. The VM supplies a separate tree with a reserved placeholder. No such contract or custom entry is established on Pixel. |
 | [QEMU Linux ramoops](docs/ramoops.md) | The original Google kernel recovered console and pmsg markers across a virtual reset in three independent trials. | The virtual machine used a synthetic DTB and test initramfs. Pixel RAM retention and an authorized way to recover early firmware logs remain unverified. |
 
 The physical modem, PCIe link, DMA, radio and storage are outside the entry diagnostic. The EFI and Android samples are separate. The Android v4 file contains a DTB reader only. It cannot launch EFI or XNU.
@@ -102,6 +103,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/first-entry/vm-screen/entry-el2.png` | `c05da39ef4904270e54de6b772a59445291a15d5a850f8d64f1bdd069113a744` |
 
 ## Test record
+
+The VM entry marker passed 12 cases. Four transferred reference or wrong-board findings, two direct kernel controls retained the placeholder and six invalid inputs stopped before Linux. All 172 Python tests, the 132 ARM64 diagnostic runs, 22 screen cases and the four virtual ramoops cases passed. The ordinary entry binary retained its SHA-256. Test logs and run identifiers stay local.
 
 The display memory lifetime reader passed the 167-test Python suite and a full factory ZIP check. Negative cases cover misplaced ELF references, conflicting GKI banners, incomplete DECON inventories, stale device links, a changed USB session and mismatched module identifiers. A module with an unreadable ID remains unverified.
 
