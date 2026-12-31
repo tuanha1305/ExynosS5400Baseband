@@ -38,6 +38,8 @@ The [USB-C review](docs/uefi.md#usb-c-and-uart-capture) keeps the boot arguments
 
 Stop after reporting the observations. Any change of device state requires a new explicit owner decision. If a later review needs bootloader evidence, specify exactly which read-only observations are needed and request permission before leaving Android. There is no automated boot, flash or unlock step.
 
+The [Android previous-boot check](docs/ramoops.md#android-previous-boot-reports) compares DropBox tag metadata without reading entries. Android can provide a separate bugreport path. The USB check never triggers collection. Generating a report on the phone requires separate authorization because it creates files and collects sensitive diagnostic data.
+
 ## Acceptance and recovery for a future approved run
 
 The entire Stallion ramoops reservation belongs to Android. Leave it excluded from firmware and XNU allocations. The local USB report tests access without reading log contents. An absent or unreadable file gives no evidence of retention or boot success.
@@ -66,6 +68,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
 
 ## Test record
+
+The previous-boot report update passed 135 Python tests. Twelve temporary report fixtures containing existing QEMU serial traces also passed the offline scanner. These synthetic ZIPs exercise parsing only. No real Android bugreport was collected or analyzed in this review.
 
 The [ramoops experiment](docs/ramoops.md) passed 129 host tests and three rounds of four QEMU cases, spanning 18 Linux guest starts. Each round used a fresh token. The positive run recovered both channels. New VM, absent backend and missing pmsg controls behaved as expected. This experiment used the Google kernel with a test PID 1. It did not exercise XNU or change the EFI firmware.
 

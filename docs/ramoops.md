@@ -8,6 +8,24 @@ The [factory inspection](unixnu.md#inspect-android-17-boot-partitions) checks al
 
 On an already authorized USB connection, `python tools/phone_review.py --usb` checks the platform driver and DT link, property names, pstore mount type, directory read access and read access to three standard record paths. It uses permission tests without opening the records. A false result can mean the file is absent or inaccessible. A true result would still leave its contents and origin unknown. Keep this report local.
 
+## Android previous-boot reports
+
+Android 17's [BootReceiver](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/core/java/com/android/server/BootReceiver.java#315) adds `SYSTEM_BOOT` separately from `SYSTEM_LAST_KMSG`. It tries the legacy last-kmsg file and two pstore console paths for the latter. The user-build limit is the last 64 KiB of the source, so an early marker can be lost. The [DropBox service](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/core/java/com/android/server/DropBoxManagerService.java#805) can also retain a placeholder after dropping the contents.
+
+The USB check queries only those two tag indexes using file metadata mode. It strips paths and dates on Android and saves counts only. An explicit empty result, denied query, unavailable entry and unrecognized response have different meanings. Even a retained entry could be from an earlier boot. This probe never requests a full report or prints a DropBox entry.
+
+Android's [dumpstate](https://android.googlesource.com/platform/frameworks/native/+/ae266dcb706d083868578cfedce381ef44488a07/cmds/dumpstate/dumpstate.cpp#1038) has a separate `LAST KMSG` path that checks the pstore console files and falls back to `/proc/last_kmsg`. Its [LAST LOGCAT section](https://android.googlesource.com/platform/frameworks/native/+/ae266dcb706d083868578cfedce381ef44488a07/cmds/dumpstate/dumpstate.cpp#1098) uses Android's previous log buffers. The QEMU test's raw pmsg marker does not establish Android logcat compatibility. This AOSP code describes a possible collection path. Availability on this Pixel build remains unverified.
+
+### Inspect an existing local ZIP
+
+[Android bugreports](https://developer.android.com/studio/debug/bug-report) can contain sensitive logs. Only analyze an authorized local file. Keep it under the ignored `build/` directory. The following command runs entirely on the host.
+
+```sh
+python tools/boot_logs.py --archive build/bugreport-local.zip
+```
+
+The [scanner](../tools/boot_logs.py) follows the ZIP's unique `main_entry.txt`, requires a matching Stallion Android 17 user-build fingerprint, and streams the main report without extracting it. The supported main entry is at most 256 MiB with individual lines up to 1 MiB. The output includes only section classifications and negative verification flags. An unfamiliar format can produce `unrecognized` or `absent`. A `records` result means the text resembles kernel or logcat records. It cannot identify the originating kernel or prove a particular boot reached a checkpoint.
+
 ## QEMU experiment
 
 The guest runs the original ARM64 Google kernel extracted from the pinned `boot.img`. A temporary initramfs contains [a local test PID 1](../tests/ramoops_init.c). The [runner](../tools/ramoops_vm.py) uses QEMU virt with GICv3, 512 MiB of RAM, no disk and no network. It builds a virtual DTB with the same reservation sizes at a synthetic VM address. No Pixel addresses or device trees are supplied to QEMU.

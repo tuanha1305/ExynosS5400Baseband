@@ -1,6 +1,8 @@
 /unixnu/.cache/
 /.work/
 /build/
+bugreport*.zip
+bugreport*.txt
 __pycache__/
 *.pyc
 *-factory-*.zip
