@@ -114,7 +114,22 @@ def cases(path, original, refs):
     screen.put(path, "x", fb, "memory-region", "fe0001")
     owned = path.read_bytes()
     yield "synthetic", 0
+    screen.put(path, "x", screen.DECON, "memory-region", "fe0001")
+    yield "decon-release", 128
+    subprocess.run(["fdtput", "-r", path, fb], check=True)
+    yield "decon-only", 128
+    pool = subprocess.check_output(["fdtget", "-t", "x", path, "/reserved-memory/vframe",
+                                    "phandle"], text=True).strip()
+    path.write_bytes(owned)
+    screen.put(path, "x", fb, "memory-region", pool)
+    yield "vframe", 1
     for name, kind, node, key, *values in (
+        ("allocator", "s", owner, "compatible", "shared-dma-pool"),
+        ("cma-default", "x", owner, "linux,cma-default"),
+        ("dma-default", "x", owner, "linux,dma-default"),
+        ("dynamic-size", "x", owner, "size", "b00000"),
+        ("alloc-ranges", "x", owner, "alloc-ranges", "0", "82000000", "b00000"),
+        ("heap-alias", "x", "/trusty/video_frame_dma_heap", "memory-region", "fe0001"),
         ("missing-source", "x", screen.DECON, "dpps", *refs[1:]),
         ("duplicate-source", "x", screen.DECON, "dpps", refs[1], *refs[1:]),
         ("reordered", "x", screen.DECON, "dpps", refs[1], refs[0], *refs[2:]),
@@ -168,7 +183,8 @@ def run(core, capture, library):
                 valid = case == "synthetic"
                 monitor = Scanout(folder, el if valid else None)
                 first_entry.exercise(image, parked, dt, 0x80200000, el == 2, flags,
-                                     layout=0, screen_ram=memory, monitor=monitor)
+                                     layout=(1 << 64) - 1 if flags == 1 else 0,
+                                     screen_ram=memory, monitor=monitor)
                 with memory.open("rb") as stream:
                     stream.seek(position)
                     data = stream.read(len(sentinel))

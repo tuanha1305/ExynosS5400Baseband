@@ -52,13 +52,20 @@ The [display comparison](docs/uefi.md#december-cp4a-display-route) checks the pa
 A matching window provides geometry only. A display DMA address cannot establish a writable CPU mapping. Command-mode refresh also needs evidence that the panel receives a new frame after the handoff. Never use its packed end coordinates as an address. Before a hardware attempt, require evidence of writable memory, pitch, format, cache policy and an observable panel refresh, or an independently verified external console. Leave the USB role and serial configuration unchanged.
 
 The [runtime screen replay](docs/uefi.md#cp4a-runtime-screen-replay) passed
-34 QEMU cases at EL1 and EL2. The unmodified capture left the virtual display
+52 QEMU cases at EL1 and EL2. The unmodified capture left the virtual display
 unchanged. Only the two synthetic framebuffer and owner cases displayed the
 diagnostic. The report `build/cp4a/runtime-screen/result.json` has SHA-256
-`7046409ecf23eae2a4d66d783f726b968822f2f151c153113b756eb8f9381564`.
+`80f37f59287b499b16d0f87c3cb9d35ba64d8b2d8bf710451a851980f52a05e3`.
 The display source checks do not authorize a boot or any memory access on a
 phone. Do not substitute a Linux plane capability or an ABL window number for a
 boot-time framebuffer descriptor.
+
+The [handover audit](docs/uefi.md#cp4a-framebuffer-handover) checks the
+reserved memory callback pair and possible release at DRM commit. A dynamic
+video heap cannot supply a display descriptor. A missing DECON link rules out
+using that DT reference to recover an address. It does not rule out an
+independent bootloader allocation. The hardware test remains blocked without
+a verified early output route and memory ownership.
 
 ### CP4A diagnostic output
 

@@ -84,10 +84,53 @@ The captured tree alone must leave the display unchanged. For the positive
 control the host adds a synthetic simple framebuffer and dedicated owner to a
 temporary copy. Only this build enables the extra source checks and renderer.
 The normal offline entry binary remains unchanged. Each EL has one displayed
-card and 16 unchanged controls including the missing owner, malformed DPP
-references, unknown mappings, wrong format and an unsupported pitch. The
+card and 25 unchanged controls including the missing owner, malformed DPP
+references, allocator-managed memory, DECON release, unknown mappings, wrong
+format and an unsupported pitch. The
 exported PNGs come from the same RGB rows independently verified via QMP.
 The display is virtual and no XNU kernel is started in this experiment.
+
+### CP4A framebuffer handover
+
+Use the previously reviewed local factory inputs, the matching
+`build/private/cp4a/recovery/vendor_kernel_boot.img`, pyelftools, LZ4 and libfdt.
+The optional [handover audit](../tools/cp4a_handover.py) extends the read-only
+panel check. Keep all artifacts and observations private.
+
+```sh
+python3 -m tools.cp4a_panel --usb --handover --libfdt .work/fdt.dll
+```
+
+Substitute `--wireless <IPv4>:<connect-port>` for `--usb` on a connected ADB
+transport. The audit compares the GNU build ID notes of both loaded modules
+with the ones in the digest-checked vendor kernel boot image. It reads DT and
+sysfs metadata. It never opens a heap device, captures pixels or reads registers.
+
+1. Google's [reserved memory registration](https://android.googlesource.com/kernel/google-modules/display/samsung/+/b7ce8097a8ec334143f2ec6397c5c72e62557b27/exynos_drm_fb.c#551)
+   takes the first `memory-region` on the DECON device. A missing reference
+   exits that path. The reference driver obtains a physical base and extent
+   through the reserved memory initialization callback.
+2. [Window handover](https://android.googlesource.com/kernel/google-modules/display/samsung/+/b7ce8097a8ec334143f2ec6397c5c72e62557b27/exynos_drm_decon.c#617)
+   also depends on the plane update state and active window channel. The
+   reference code distinguishes an attached DPP from a list of possible sources.
+3. The [commit path](https://android.googlesource.com/kernel/google-modules/display/samsung/+/b7ce8097a8ec334143f2ec6397c5c72e62557b27/exynos_drm_fb.c#902)
+   can release the handover buffer after flip waits. In the pinned ELF the
+   audit checks references to the operations table, both callback targets,
+   the window lookup in the atomic check and the order of call sites in
+   the commit function. Static call sites cannot show which branches ran.
+
+The expected headless profile has no DECON memory link, chosen simple
+framebuffer or FDT reservation table entries. The audit checks for a single
+consumer of the reusable `vframe` pool and the secure video heap binding.
+The pool's `alloc-ranges` describe possible allocation windows across the
+RAM banks. They cannot identify a boot screen address. Any changed ownership
+metadata requires a separate review.
+
+The runtime screen fixture accepts its own fixed region only. It rejects a
+DECON-only reference, a region also referenced by DECON, a dynamic video pool,
+an alias from the video heap, allocator flags and allocation range hints.
+These checks apply to the QEMU fixture. The regular offline entry code remains
+parked without touching pixels.
 
 ### Checking Stallion display ownership
 

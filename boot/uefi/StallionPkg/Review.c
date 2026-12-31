@@ -147,6 +147,18 @@ static int primary_route(const void *dt)
 // read_boot_fdt has already established one active simple-framebuffer and
 // resolved its optional owner. A DECON link alone has no stride or format.
 #ifdef STALLION_RUNTIME_SCREEN
+// A region supplied to DECON can be released at DRM commit. The diagnostic
+// fixture expects its own static allocation with no allocator or other user.
+static int dedicated_surface(const void *dt, int owner, int decon)
+{
+    return owner >= 0 && !fdt_getprop(dt, decon, "memory-region", NULL) &&
+           !fdt_getprop(dt, owner, "size", NULL) &&
+           !fdt_getprop(dt, owner, "alloc-ranges", NULL) &&
+           !fdt_getprop(dt, owner, "linux,cma-default", NULL) &&
+           !fdt_getprop(dt, owner, "linux,dma-default", NULL) &&
+           !fdt_getprop(dt, owner, "compatible", NULL);
+}
+
 // Additional checks for the captured-tree QEMU screen experiment. A DPP
 // phandle identifies a possible source, never a live window or an address.
 static int runtime_sources(const void *dt, int decon)
@@ -207,6 +219,9 @@ static int display_links(const void *dt)
     if (!link) return !fdt_getprop(dt, decon, "memory-region", NULL);
     if (len != 4) return 0;
     uint32_t handle = fdt32_ld(link);
+#ifdef STALLION_RUNTIME_SCREEN
+    if (!dedicated_surface(dt, fdt_node_offset_by_phandle(dt, handle), decon)) return 0;
+#endif
 #ifdef STALLION_CP4A
     if (mapping_unknown(dt, fdt_node_offset_by_phandle(dt, handle))) return 0;
 #endif

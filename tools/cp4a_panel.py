@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import shlex
+import struct
 import subprocess
 
 from . import cp4a, cp4a_console as console, cp4a_display as display, display_evidence
@@ -83,7 +84,7 @@ def modes(text):
     return dict(advertised_refresh_hz=[60, 120], boot_refresh_verified=False)
 
 
-def observe(library, wireless=None):
+def observe(library, wireless=None, *, handover=False):
     expected = factory(library)
 
     def select():
@@ -115,12 +116,16 @@ def observe(library, wireless=None):
             read("readlink", "-f", DEVICE + "/of_node") != "/sys/firmware/devicetree/base" + DPP):
         raise ValueError("unexpected Android DPP0")
     panel = modes(privileged("cat " + MODES))
+    evidence = {}
+    if handover:
+        from . import cp4a_handover
+        evidence["handover"] = cp4a_handover.audit(library, tree, read, privileged)
     if (panel != modes(privileged("cat " + MODES)) or raw != console.read_console(target)
             or slot != console.identity(read) or target != select()):
         raise ValueError("changed Android observation")
     return dict(factory_mp_trees=4, same_runtime_dpps=True, source_count=len(expected),
                 android_dpp0_bound=True, panel=panel, abl=pipeline(raw, expected[0][2]),
-                physical_boot_ready=False)
+                physical_boot_ready=False, **evidence)
 
 
 if __name__ == "__main__":
@@ -129,8 +134,10 @@ if __name__ == "__main__":
     group.add_argument("--usb", action="store_true")
     group.add_argument("--wireless", metavar="IP:PORT")
     parser.add_argument("--libfdt", default="libfdt.so.1")
+    parser.add_argument("--handover", action="store_true",
+                        help="compare the local vendor kernel boot image with loaded module and heap metadata")
     args = parser.parse_args()
     try:
-        print(json.dumps(observe(args.libfdt, args.wireless), indent=2))
-    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        print(json.dumps(observe(args.libfdt, args.wireless, handover=args.handover), indent=2))
+    except (OSError, ValueError, TypeError, ImportError, struct.error, subprocess.SubprocessError):
         parser.exit(1, "Panel metadata unavailable or inconsistent. No scanout inference.\n")
