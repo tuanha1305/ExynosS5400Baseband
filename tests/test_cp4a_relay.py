@@ -53,3 +53,27 @@ class RelayTests(unittest.TestCase):
                 first_entry.build(Path("."), relay_token=TOKEN, **kwargs)
         with self.assertRaises(ValueError):
             first_entry.build(Path("."), relay_token="bad", cp4a=True)
+
+    def test_vm_preflight_cannot_select_capture_or_packer(self):
+        for extra in (dict(runtime_abl_end=1), dict(preflight=True), dict(screen=True),
+                      dict(vm_early_token=TOKEN), dict(out=first_entry.OUT),
+                      dict(out=first_entry.ROOT / "build/cp4a")):
+            with self.assertRaisesRegex(ValueError, "isolated VM relay"):
+                first_entry.build(Path("."), cp4a=True, relay_token=TOKEN, virt_preflight=True, **extra)
+        with self.assertRaisesRegex(ValueError, "isolated VM relay"):
+            first_entry.build(Path("."), cp4a=True, virt_preflight=True)
+
+    def test_vm_header_separation(self):
+        prefix = bytearray(relay.CAPACITY + 16384)
+        struct.pack_into("<QQQ", prefix, 8, 0, 0x24c0000, 10)
+        prefix[56:60] = b"ARM\x64"
+        with self.assertRaisesRegex(ValueError, "guarded QEMU"):
+            relay.assemble(prefix, b"invalid", guarded_vm=True)
+        prefix[56:60] = b"QEMU"
+        with self.assertRaisesRegex(ValueError, "Image header"):
+            relay.assemble(prefix, b"invalid")
+        with self.assertRaisesRegex(ValueError, "unpinned"):
+            relay.assemble(prefix, b"invalid", guarded_vm=True)
+        prefix[8] = 1
+        with self.assertRaisesRegex(ValueError, "guarded QEMU"):
+            relay.assemble(prefix, b"invalid", guarded_vm=True)

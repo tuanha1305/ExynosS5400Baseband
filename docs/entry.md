@@ -471,8 +471,8 @@ inputs. Keep the full stack allocation.
 The access review and stopped placement relay compile
 [Preflight.c](../boot/entry/Preflight.c) with the captured CP4A exclusion
 profile. Both guarded binaries carry the QEMU tag. The historical runtime
-controls, plain offline diagnostic, display tests and Linux-launching virt
-relay remain separate builds. No new image is intended for the phone.
+controls, plain offline diagnostic, display tests and original Linux-launching
+virt relay remain separate builds. No new image is intended for the phone.
 
 After checking the supplied header and excluding direct image/DTB overlap,
 [Entry.S](../boot/entry/Entry.S) calls a read-only leaf before assigning SP.
@@ -513,3 +513,49 @@ The check can only reject conflicts described by its inputs. It cannot
 recover data overwritten while loading the image or establish the
 placement of dynamic pools, active DMA, display ownership or firmware
 allocations absent from the tree. A pass does not grant writable RAM.
+
+### Guarded CP4A handoff to virtual Linux
+
+The [guarded marker run](../tools/cp4a_marker.py) combines the pre-stack
+filter, virtual MMU transition, TCG monitoring and the pinned Google GKI.
+Use the snapshot, host dependencies and QEMU plugin header described
+above. The older `--capture` test remains available as a control.
+
+```sh
+python3 -m tools.cp4a_marker --edk2 .work/mu-core \
+    --snapshot build/private/cp4a/runtime-magisk/isolated-memory \
+    --kernel build/private/cp4a/gki.Image --header .work/qemu-plugin.h
+```
+
+The host checks the same-snapshot DTB, Linux memory records, initrd
+bounds, page-start hypothesis and exclusions before starting QEMU.
+The captured tree stays on the host. The guest prefix uses the CP4A
+factory exclusion profile. Only the stopped review uses the extended
+runtime ABL bound in the binary. The running guest receives QEMU devices,
+synthetic boot parameters and a synthetic initramfs.
+
+The virtual root bus keeps two address cells and narrows the size field
+of each direct child's reg tuples from two cells to one. The runner
+decodes every converted tuple and requires the original address and
+length. It rejects truncation. It adds an empty reserved-memory node
+with the same cell widths and restores the measured total byte count.
+Only a single exact `linux,dummy-virt` compatible string can reach the
+GKI branch in this QEMU-tagged build. The stopped Stallion relay retains
+its unconditional stop.
+
+At each exception level the debugger checks the preflight arguments
+and the GKI entry registers after the MMU transition. The plugin counts
+the prefix's accesses between these stops. The virtual transition stub
+and subsequent Linux accesses are outside that measurement. Six layout
+faults must stop before a store. Two incompatible roots must stop before
+any GKI header read. Three stale trees must leave the workspace untouched.
+The direct boot and two fresh relay boots must reach the test PID 1 and
+agree on the raw and unpacked device trees.
+
+The runner atomically replaces `build/cp4a/marker/guarded/result.json`
+at each marked boot checkpoint. It records `gki_entry` while stopped
+before the first kernel instruction and adds `pid1` only after the guest
+log and resources pass verification. An interrupted run retains the last
+marked boot state with `passed` false. The complete suite replaces this
+record with its aggregate report. These host checkpoints cannot survive
+a hang on a phone that has no attached debugger.

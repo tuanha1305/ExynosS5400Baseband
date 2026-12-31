@@ -76,6 +76,10 @@ struct relay_result relay_measure(const void *dt, uint64_t el, uint64_t board,
                                   uint64_t layout, uint64_t base)
 {
     const struct relay_result stop = {0};
+#ifdef STALLION_VIRT_PREFLIGHT
+    // This build must pass the exact dummy-virt compatibility check below.
+    if (board != BAD_BOARD) return stop;
+#endif
     if (board == BAD_BOARD) {
         static const char virt[] = "linux,dummy-virt";
         struct boot_fdt s;

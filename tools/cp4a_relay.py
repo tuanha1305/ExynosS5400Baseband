@@ -19,15 +19,20 @@ CAPACITY = 0x110000
 OFFSET = signal.OFFSET
 
 
-def assemble(prefix, kernel):
+def assemble(prefix, kernel, *, guarded_vm=False):
     digest, span = signal.kernel_profile(True)
+    if guarded_vm:
+        if (prefix[56:60] != b"QEMU" or
+                struct.unpack_from("<3Q", prefix, 8) != (0, span + OFFSET, 10)):
+            raise ValueError("expected guarded QEMU prefix")
+    elif boot_layout.arm64(prefix)["memory_bytes"] != span + OFFSET:
+        raise ValueError("invalid relay header")
     if (len(prefix) > OFFSET or len(prefix) < CAPACITY + 16384 or
-            boot_layout.arm64(prefix)["memory_bytes"] != span + OFFSET or
             prefix[-16384:] != bytes(16384) or hashlib.sha256(kernel).hexdigest() != digest or
             boot_layout.arm64(kernel)["memory_bytes"] != span):
         raise ValueError("invalid relay extent or unpinned GKI")
     image = prefix.ljust(OFFSET, b"\0") + kernel.ljust(span, b"\0")
-    if boot_layout.arm64(image)["memory_bytes"] != len(image):
+    if len(image) != span + OFFSET or (not guarded_vm and boot_layout.arm64(image)["memory_bytes"] != len(image)):
         raise ValueError("incomplete relay")
     return image
 

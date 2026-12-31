@@ -1,4 +1,7 @@
+import json
+from pathlib import Path
 import struct
+import tempfile
 import unittest
 from dataclasses import replace
 from unittest.mock import MagicMock, Mock
@@ -9,6 +12,54 @@ from tools import cp4a_console as console, cp4a_marker as marker, cp4a_placement
 class MarkerTests(unittest.TestCase):
     layout = placement.Layout((0x84000000, 0x84800000), (0x89000000, 0x89002000),
                               (0x88000000, 0x88002703), 0x1ff0)
+
+    def test_virt_cells_preserve_addresses(self):
+        source = struct.pack(">4Q", 0x100000001, 0xffffffff, 0xff00, 0x100)
+        self.assertEqual(marker.narrow_reg(source), [1, 1, 0xffffffff, 0, 0xff00, 0x100])
+        for bad in (b"", source[1:], struct.pack(">QQ", 0, 1 << 32),
+                    struct.pack(">QQ", (1 << 64)-1, 1), bytes(16)):
+            with self.assertRaises(ValueError):
+                marker.narrow_reg(bad)
+
+    def test_guarded_marker_requires_paired_inputs(self):
+        for options in (dict(kernel="gki"), dict(header="plugin")):
+            with self.assertRaisesRegex(ValueError, "plugin header"):
+                marker.run(None, None, None, **options)
+
+    def test_interrupted_handoff_does_not_report_linux_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "result.json"
+            marker.publish(path, {"passed": True})
+            log = marker.BootLog(path, 2, 1)
+            log.record("prepared")
+            with self.assertRaises(ValueError):
+                log.record("pid1")
+            log.record("preflight")
+            log.record("gki_entry")
+            interrupted = json.loads(path.read_text())
+            self.assertFalse(interrupted["passed"] or interrupted["physical_boot_ready"])
+            self.assertEqual(interrupted["last_marked_boot"]["checkpoints"],
+                             ["prepared", "preflight", "gki_entry"])
+            log.record("pid1")
+            with self.assertRaises(ValueError):
+                log.record("pid1")
+            self.assertFalse(json.loads(path.read_text())["passed"])
+            self.assertFalse(path.with_suffix(".tmp").exists())
+
+    def test_guarded_checkpoint_order(self):
+        control = bytes(80)
+        for case, path, reads, stores, depth in (("preflight_stop", 1, 0, 0, 0),
+                                                ("nonvirt", 0x123, 0, 70, 16),
+                                                ("stale", 0x1234, 4, 70, 16)):
+            trace = [path, 21, reads, stores, 0, depth, 0, 0, 0, 0]
+            def check():
+                marker.cp4a_access.validate(control + struct.pack("<10Q", *trace), control, case)
+            check()
+            for index in (0, 2, 4, 7):
+                trace[index] += 1 if index != 2 or not reads else -reads
+                with self.subTest(case=case, word=index), self.assertRaises(ValueError):
+                    check()
+                trace[index] = {0: path, 2: reads, 4: 0, 7: 0}[index]
 
     def test_shift_and_growth_across_page(self):
         shifted = marker.shifted_layout(self.layout, 0x84002000)

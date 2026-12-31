@@ -53,7 +53,11 @@ def check_leaf(listing, size):
 
 def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=None, vm_lz4=False,
           vm_review=False, vm_contiguous=False, cp4a=False, relay_token=None, runtime_abl_end=None,
-          vm_early_token=None, vm_pmsg=False, vm_packed=False, preflight=False):
+          vm_early_token=None, vm_pmsg=False, vm_packed=False, preflight=False, virt_preflight=False):
+    if virt_preflight and (not cp4a or not relay_token or preflight or runtime_abl_end is not None or
+                           screen or signal_token or vm_early_token or
+                           out.resolve() in (OUT.resolve(), (ROOT / "build/cp4a").resolve())):
+        raise ValueError("guarded virt requires an isolated VM relay without phone inputs")
     if preflight and (runtime_abl_end is None or not cp4a or screen or signal_token or vm_early_token):
         raise ValueError("preflight requires a stopped CP4A runtime review")
     if vm_packed and (not screen or runtime_abl_end is None):
@@ -100,7 +104,9 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
              "-I", dtc, "-I", out, "-I", SRC, "-I", UEFI, "-I", UEFI / "StallionPkg", "-include", "Uefi.h",
              "-DMDEPKG_NDEBUG"]
     objects = ["start.o"]
-    if preflight:
+    if virt_preflight:
+        target.append("-DSTALLION_VIRT_PREFLIGHT")
+    if preflight or virt_preflight:
         target.append("-DSTALLION_PREFLIGHT")
         # Limit loop-invariant hoisting to avoid register spills in this leaf.
         subprocess.run([*target, "-std=c11", "-Os", "-ffreestanding", "-fpie", "-ffixed-x18",
@@ -166,7 +172,7 @@ def build(core, out=OUT, *, screen=False, signal_token=None, vm_initrd_bytes=Non
     subprocess.run([os.environ.get("OBJCOPY", "llvm-objcopy"), "-O", "binary", "entry.elf",
                     filename], cwd=out, check=True)
     raw = (out / filename).read_bytes()
-    if fixture or stopped_relay or early or preflight:
+    if fixture or stopped_relay or early or preflight or virt_preflight:
         if raw[56:60] != b"QEMU":
             raise ValueError("missing QEMU-only marker")
         size, = struct.unpack_from("<Q", raw, 16)

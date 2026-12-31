@@ -21,6 +21,7 @@ DENIED = {"outside": 1, "fixed": 2, "firmware": 2,
           "missing_bank": 7, "relay_gap": 5, "relay_workspace": 4, "relay_tail": 5}
 RESULT = dict.fromkeys(DENIED, 1)
 RESULT.update(header=1, entry=0x12, adjacent=0x12, interrupt=0x12, collision=1, relay=0x1234)
+HANDOFF = {"stale": 0x1234, "nonvirt": 0x123, "preflight_stop": 1}
 SITES = ("_start", "inspect_tree", "relay_measure", "copy_marked_tree")
 
 
@@ -72,9 +73,10 @@ def validate(blob, control, case):
     path, reads, header, stores, writes, depth, bad_r, bad_w, io, bad_pc = WORDS.unpack_from(blob, WORDS.size)
     if bad_r or bad_w or io or bad_pc:
         raise ValueError("access outside diagnostic policy")
-    if (path != RESULT[case] or not reads or
-            bool(header) != (case == "relay") or bool(writes) != (case == "relay") or
-            bool(stores) != (RESULT[case] != 1) or bool(depth) != bool(stores) or depth > STACK):
+    expected = HANDOFF[case] if case in HANDOFF else RESULT[case]
+    if (path != expected or not reads or
+            bool(header) != (expected == 0x1234) or bool(writes) != (case == "relay") or
+            bool(stores) != (expected != 1) or bool(depth) != bool(stores) or depth > STACK):
         raise ValueError("unexpected entry log")
     return dict(checkpoints=list(SITES[:len(f"{path:x}")]), deepest_stack_store=depth, input_reads=reads,
                 kernel_header_reads=header, stack_stores=stores, copy_stores=writes)

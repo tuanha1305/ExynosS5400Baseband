@@ -208,11 +208,32 @@ embedded DTB workspace. The local summary
 `build/cp4a/access/result.json` has SHA-256
 `8a5e56ed4b27b65c5e9fa7c425e9fa9fdf0e40e961b9fcd3710e7c106d18016b`.
 
-**STOP** before a hardware attempt. Only the QEMU review builds above
-include this new filter. The bootloader must already have reserved the
+**STOP** before a hardware attempt. Only QEMU builds include the
+new filter. The bootloader must already have reserved the
 whole image before loading it. Dynamic reservations remain unresolved.
 The host trace cannot record a hang on the phone. This test requires no
 hardware action or Android recovery.
+
+### Guarded Linux marker review
+
+**QEMU only.** The [combined handoff](docs/entry.md#guarded-cp4a-handoff-to-virtual-linux)
+passed 28 cases across EL1 and EL2. Two direct boots and four relayed
+boots reached the Linux test PID 1. Twelve invalid layouts stopped
+without stores, four incompatible roots stopped before reading the GKI
+header, and six stale inputs stopped without writing the tree copy.
+The deepest prefix stack store observed was 992 bytes. A separate
+interruption at GKI entry preserved the handoff record without reporting
+PID 1. Local reports under `build/cp4a/marker/guarded/` are private.
+
+| File | SHA-256 |
+| --- | --- |
+| `result.json` | `73f67c182a275c28a6e018fc22a356713d525ef56fd1f5682ef8486809c2fb52` |
+| `interrupted.json` | `f2952f7250c475b4e6dae10097457d0ad09a13207fff8696190a23d527d94fc2` |
+
+The kernel here is Google's GKI with virtual hardware. Physical marker
+delivery, XNU entry on the phone, custom transport, firmware memory
+ownership and early failure output remain unverified. Keep Android
+running. No hardware recovery step is needed for this review.
 
 ### December stock recovery files
 

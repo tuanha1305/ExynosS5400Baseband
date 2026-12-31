@@ -16,6 +16,7 @@ struct trace {
 };
 
 static struct trace *t;
+static bool handoff, finished;
 
 static bool inside(uint64_t p, uint64_t bytes, uint64_t start, uint64_t size)
 {
@@ -61,6 +62,16 @@ static void checkpoint(unsigned int cpu, void *opaque)
 static void translate(qemu_plugin_id_t id, struct qemu_plugin_tb *tb)
 {
     (void)id;
+    // In the MMU test the debugger stops at the prefix and again at GKI
+    // entry. Do not instrument the transition stub or the subsequent OS.
+    if (handoff) {
+        uint64_t pc = qemu_plugin_tb_vaddr(tb);
+        if (finished || (!t->path && pc != t->base)) return;
+        if (pc == t->gki && t->path == 0x1234) {
+            finished = true;
+            return;
+        }
+    }
     uint64_t sites[] = {t->base, t->inspect, t->relay, t->copy};
     for (size_t i = 0; i < qemu_plugin_tb_n_insns(tb); ++i) {
         struct qemu_plugin_insn *insn = qemu_plugin_tb_get_insn(tb, i);
@@ -80,8 +91,8 @@ static void translate(qemu_plugin_id_t id, struct qemu_plugin_tb *tb)
 QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_t *info,
                                            int argc, char **argv)
 {
-    (void)argv;
-    if (argc || !info->system_emulation || strcmp(info->target_name, "aarch64")) return -1;
+    handoff = argc == 1 && !strcmp(argv[0], "handoff=on");
+    if ((argc && !handoff) || !info->system_emulation || strcmp(info->target_name, "aarch64")) return -1;
     struct stat st;
     int fd = open("trace.map", O_RDWR | O_NOFOLLOW);
     if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size != sizeof(*t)) return -1;
