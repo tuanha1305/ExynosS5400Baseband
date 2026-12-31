@@ -59,6 +59,42 @@ creation. Inspect the private `build/xnu-virt/cp4a-efi-*` reports for
 the checkpoints, logs and screens. The checks use the QEMU memory map
 and cannot establish physical RAM ownership on Stallion.
 
+### Watching transient initrd writes
+
+Equal snapshots can miss data that was overwritten and restored. On the
+single-vCPU Linux host setup, use the [QEMU 8.2.2 plugin header](https://github.com/qemu/qemu/blob/v8.2.2/include/qemu/qemu-plugin.h)
+already pinned in `tools/cp4a_access.py`. This requires TCG plugin support,
+cc, Clang and llvm-objcopy. The header stays outside version control.
+
+```sh
+header=.work/qemu-plugin.h
+obs=build/private/cp4a/observation.json
+python3 -m tests.efi_stores --header "$header"
+python3 -m tools.xnu_virt --efi --cp4a-initrd "$obs" --store-header "$header"
+python3 -m tools.xnu_virt --efi --cp4a-initrd "$obs" --store-header "$header" --prelink
+python3 -m tools.xnu_virt --efi --cp4a-initrd "$obs" --store-header "$header" --prelink --ramdisk
+```
+
+The [observer](../tests/efi_stores.c) starts with QEMU and classifies each
+reported CPU store using the [plugin memory API](https://github.com/qemu/qemu/blob/v8.2.2/plugins/api.c#L252).
+It checks overlap by physical address and access width. SEC's actual x0
+tree must independently agree with the watched interval. The EFI drawing
+operations in virtual ramfb serve as a positive control. The debugger reads
+the counters with the guest stopped at physical XNU entry and again at the
+final stop. The second total must advance. Unknown stores, an overlap,
+changed bounds or a silent observer fail the run.
+
+The separate control writes and restores the first and last bytes and a
+word spanning the end. The two memory snapshots match, but the observer
+must reject six overlapping writes. Three outside writes are excluded.
+The control runs in a separate VM without the boot disk or XNU.
+
+The six traced runs produced `cp4a-stores-efi-*` reports. No reported CPU
+store intersected the external initrd. Counts vary with timing. Coverage
+is limited to QEMU's CPU memory callbacks, using the reported first physical
+address and width. It excludes DMA, host writes and any accesses omitted
+by the emulator. It cannot establish behavior on the physical Pixel.
+
 ## Handoff and evidence
 
 The [reader](../tests/dxe/Kernel.h) checks the command table and thread state, bounds file and memory extents, rejects overlaps and permits entry only in file-backed executable code. It copies each segment, zeroes the remainder and protects read-only segments. Kernel memory stays execute-never under EFI. The upper 2 MiB contains boot arguments, the ADT and any selected guest fixtures. The loader verifies the EFI memory map before installation, reacquires it after changing mappings and checks it again after exit. The physical entry path requires EL1, masks interrupts, synchronizes caches and disables EFI translation before branching. XNU establishes its own mappings.

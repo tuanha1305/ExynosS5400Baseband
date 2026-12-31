@@ -11,6 +11,44 @@ from tools import efi_xnu, handoff
 
 
 class EfiXnuTest(unittest.TestCase):
+    def test_store_trace_rejects_unknown_overlap_or_wrong_bounds(self):
+        rd = dict(start=1000, size=500)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "stores.map"
+            counters = [1000, 1500, 400, 0, 0, 100]
+            path.write_bytes(efi_xnu.STORES.pack(*counters))
+            entry = efi_xnu.store_counts(folder, rd)
+            self.assertEqual(entry["initrd"], 0)
+            for index, value in ((0, 999), (1, 1501), (2, 0), (3, 1), (4, 1), (5, 0), (5, 401)):
+                damaged = counters.copy()
+                damaged[index] = value
+                path.write_bytes(efi_xnu.STORES.pack(*damaged))
+                with self.subTest(index=index), self.assertRaises(RuntimeError):
+                    efi_xnu.store_counts(folder, rd)
+
+    def test_store_trace_requires_progress(self):
+        rd = dict(start=1000, size=500)
+        entry = dict(stores=400, framebuffer=100)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for total, frame in ((401, 99), (400, 100), (399, 100), (401, 100)):
+                (folder / "stores.map").write_bytes(efi_xnu.STORES.pack(1000, 1500, total, 0, 0, frame))
+                if (total, frame) == (401, 100):
+                    self.assertEqual(efi_xnu.store_counts(folder, rd, entry)["stores"], 401)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        efi_xnu.store_counts(folder, rd, entry)
+
+    def test_unpinned_header_never_reaches_compiler(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            header = folder / "untrusted.h"
+            header.write_bytes(b"wrong header")
+            with patch.object(efi_xnu.subprocess, "run") as run, self.assertRaises(ValueError):
+                efi_xnu.store_plugin(folder, header, 4096)
+            run.assert_not_called()
+
     def test_cp4a_extent_uses_validated_lengths_only(self):
         sample = record()
         start, _ = sample["initrd"]

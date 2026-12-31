@@ -265,6 +265,15 @@ of its `SHA256SUMS` file is
 All 346 host tests, 12 previous EFI runs and 18 EFI rejection cases passed.
 Custom transport and physical observability remain open.
 
+**Additional QEMU store tracing.** Six [traced runs](docs/efi-xnu.md#watching-transient-initrd-writes)
+recorded 255,921,348 CPU store callbacks in total, with no unknown stores
+or observed writes into the external initrd. The separate write-and-restore
+control caught six overlapping stores even though the snapshots matched.
+The SHA-256 of `build/private/cp4a/xnu-stores/SHA256SUMS` is
+`a2c99339ea735ebd82a9db04f1e9f82bb86c2060dfb74f76088018fa59dd752a`.
+All 349 Python tests passed on both Windows and Linux. These callbacks
+cannot prove absence of DMA or assign physical RAM to the boot shim.
+
 ### December transport review
 
 Run `python -m tools.cp4a_transport` offline. It checks the eight recovery

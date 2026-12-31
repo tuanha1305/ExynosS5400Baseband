@@ -153,6 +153,33 @@ def require_readbacks(rd, *, december, wrong_board, pid1):
         raise RuntimeError("missing or unexpected external ramdisk evidence")
 
 
+STORES = struct.Struct("<6Q")
+
+
+def store_plugin(folder, header, size):
+    """Build the optional single-vCPU TCG observer in a fresh guest directory."""
+    from . import cp4a_access, inventory
+    if not 0 < size <= 64 << 20 or "," in str(folder):
+        raise ValueError("invalid VM store trace")
+    (folder / "qemu-plugin.h").write_bytes(inventory.checked(header, cp4a_access.HEADER))
+    source = BOOT.parents[1] / "tests/efi_stores.c"
+    subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", "-I.",
+                    source, "-o", "stores.so"], cwd=folder, check=True)
+    # QEMU's -initrd placement is independently checked at SEC through x0.
+    (folder / "stores.map").write_bytes(STORES.pack(0x48000000, 0x48000000 + size, 0, 0, 0, 0))
+    return f"{folder / 'stores.so'},map={folder / 'stores.map'}"
+
+
+def store_counts(folder, rd, previous=None):
+    start, end, stores, unknown, overlap, frame = STORES.unpack((folder / "stores.map").read_bytes())
+    if (start != rd["start"] or end != start + rd["size"] or not 0 < frame <= stores or
+            (previous and (stores <= previous["stores"] or frame < previous["framebuffer"]))):
+        raise RuntimeError("inactive or inconsistent VM store observer")
+    if unknown or overlap:
+        raise RuntimeError(f"VM store trace has {unknown} unknown and {overlap} initrd stores")
+    return dict(stores=stores, framebuffer=frame, unknown=unknown, initrd=overlap)
+
+
 def incoming_tree(folder, address, read, size):
     # QEMU virt only. Check the actual x0 and /chosen after the shim copies its payload.
     if address & 7 or not 0x40000000 <= address <= 0x90000000 - 40:

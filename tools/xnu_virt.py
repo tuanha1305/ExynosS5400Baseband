@@ -362,6 +362,8 @@ def trace(p, syms, mode, report, layout, steps, reference=None, staged=None, dis
             if "external_initrd" in report:
                 rd = report["external_initrd"]
                 rd["xnu_bytes_checked"] = efi_xnu.verify_external(display, rd)
+                if report.get("trace_stores"):
+                    report["entry_stores"] = efi_xnu.store_counts(display, rd)
             if regs[1:4] != (0, 0, 0) or regs[31] != layout.top or pstate & 0x3c0 != 0x3c0:
                 raise RuntimeError("invalid EFI entry state")
             report["events"][-1].update(x0=hex(regs[0]), sp=hex(regs[31]), daif=hex(pstate & 0x3c0))
@@ -433,7 +435,8 @@ def output_name(steps, mode, file_test=False, system=None):
     return prefix + mode
 
 
-def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=None, staged=None):
+def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=None, staged=None,
+          store_header=None):
     runner = []
     mounts = []
     if disk:
@@ -459,11 +462,16 @@ def guest(docker, path, syms, mode, report, layout, steps, disk=None, reference=
                "-qmp", f"unix:{path.parent / 'qmp'},server=on,wait=off"]
         if "external_initrd" in report:
             cmd.extend(["-initrd", path.parent / "incoming.initrd"])
+        if store_header:
+            cmd.extend(["-plugin", efi_xnu.store_plugin(path.parent, store_header, report["cp4a_extent"])])
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
         watchdog = threading.Timer(35, p.kill)
         watchdog.start()
         try:
             trace(p, syms, mode, report, layout, steps, reference, staged, path.parent)
+            if store_header:
+                rd = report["external_initrd"]
+                report["final_stores"] = efi_xnu.store_counts(path.parent, rd, report["entry_stores"])
             if report.get("efi"):
                 report["firmware"] = efi_xnu.check_serial(serial, mode == "wrong-id")
                 png = path.parent / "console.png" if mode != "wrong-id" else None
@@ -563,7 +571,10 @@ def main():
                           help="verify a separate synthetic Linux ramdisk across the QEMU EFI handoff")
     external.add_argument("--cp4a-initrd", type=Path, metavar="OBSERVATION",
                           help="model CP4A fragment lengths and the observed external initrd size")
+    parser.add_argument("--store-header", type=Path, help="trace CP4A VM stores with the pinned QEMU plugin header")
     opts = parser.parse_args()
+    if opts.store_header and not opts.cp4a_initrd:
+        parser.error("--store-header requires --cp4a-initrd")
     december_bytes = None
     if opts.cp4a_initrd:
         if not opts.efi or not __package__:
@@ -674,8 +685,10 @@ def main():
         if opts.efi:
             filename = "efi-" + filename
             if december_bytes:
-                filename = "cp4a-" + filename
+                filename = ("cp4a-stores-" if opts.store_header else "cp4a-") + filename
                 report.update(cp4a_extent=december_bytes, physical_boot_ready=False)
+                if opts.store_header:
+                    report["trace_stores"] = True
             elif opts.external_initrd:
                 filename = "external-" + filename
             report.update(efi=True, prefix=filename)
@@ -718,7 +731,8 @@ def main():
                 else:
                     path = Path(tmp) / "ram.bin"
                     path.write_bytes(ram)
-                guest(opts.docker, path, syms, mode, report, layout, steps, disk, reference, staged)
+                guest(opts.docker, path, syms, mode, report, layout, steps, disk, reference, staged,
+                      store_header=opts.store_header)
                 if opts.efi:
                     snapshots = report.get("early_logs", {})
                     if mode == "wrong-id":
