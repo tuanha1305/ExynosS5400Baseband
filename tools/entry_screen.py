@@ -145,6 +145,7 @@ def run(core, *, root=first_entry.OUT, cp4a_index=None):
             ("initrd overlaps", 0, 8, None),
         ]
         if cp4a:
+            cases.extend((name, 0x80, 0, change) for name, *change in first_entry.route_cases(dt))
             (dram, _), (pt, _) = ram.cp4a_secure()
             cases.extend([
                 ("short secure PT", 0x40, 0, ("x", "/reserved-memory/sec_pt", "reg", "0", f"{pt:x}", "80000")),

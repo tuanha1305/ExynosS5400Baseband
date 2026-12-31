@@ -20,11 +20,8 @@ ORDER = ("vendor_kernel_boot.img", "vendor_boot.img", "init_boot.img")
 SIZES = (6643117, 41564983, 2974563)
 
 
-def prepare(path, library):
-    folder = OUT / "inputs"
-    folder.mkdir(parents=True, exist_ok=True)
-    record = folder / "factory.json"
-    record.unlink(missing_ok=True)
+def factory(path, library):
+    """Verify the archive in memory, without changing prepared build inputs."""
     prefix = "stallion-" + BUILD.lower()
     with path.open("rb") as src:
         if firmware.digest(src) != FACTORY:
@@ -58,9 +55,20 @@ def prepare(path, library):
     if stock.compare(table, vendor, library, "stallion", 8)["matched_bases"] != 4:
         raise ValueError("expected four Stallion MP trees")
     overlay = inventory.select_overlay(table[:layout["dtbo.img"]["original_bytes"]], 0x61306, expected_index=8)
+    trees = [bytes(inventory.Tree(library, dtb, overlay).buf) for dtb in stock.dtbs(vendor)]
+    if tuple(map(review_image.sha, trees)) != TREES:
+        raise ValueError("unexpected CP4A merged trees")
+    return trees, raw, vendor, layout
+
+
+def prepare(path, library):
+    folder = OUT / "inputs"
+    folder.mkdir(parents=True, exist_ok=True)
+    record = folder / "factory.json"
+    record.unlink(missing_ok=True)
+    trees, _, _, _ = factory(path, library)
     hashes = []
-    for i, dtb in enumerate(stock.dtbs(vendor)):
-        tree = bytes(inventory.Tree(library, dtb, overlay).buf)
+    for i, tree in enumerate(trees):
         (folder / f"mp-{i}.dtb").write_bytes(tree)
         hashes.append(review_image.sha(tree))
     summary = dict(build=BUILD, factory_sha256=FACTORY, bootloader=BOOTLOADER, gcf_sha256=GCF,
@@ -157,9 +165,9 @@ def replay(profile, parked):
 
 def verify_runs(entry, screen, image):
     if (entry.get("stock_inputs") != list(TREES) or entry.get("sha256") != review_image.sha(image) or
-            entry.get("placement_cases") != 56 or entry.get("display_cases") != 58 or
-            entry.get("uart_cases") != 8 or entry.get("qemu_cases") != 150 or
-            screen.get("qemu_runs") != 28 or screen.get("unchanged_buffers") != 26 or
+            entry.get("placement_cases") != 56 or entry.get("display_cases") != 78 or
+            entry.get("uart_cases") != 8 or entry.get("qemu_cases") != 170 or
+            screen.get("qemu_runs") != 48 or screen.get("unchanged_buffers") != 46 or
             screen.get("hardware_scanout_verified") is not False or screen.get("physical_boot_ready") is not False):
         raise ValueError("incomplete CP4A review")
 

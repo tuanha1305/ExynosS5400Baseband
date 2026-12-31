@@ -43,10 +43,16 @@ static int available_node(const void *dt, int node)
 
 // A matching first lookup can hide a second node claiming the same handle.
 // Reject ambiguous targets and contradictory legacy phandles.
-static int display_target(const void *dt, int fb, const char *key, int target)
+static int display_target(const void *dt, int node, const char *key, int target, int cells)
 {
     uint32_t handle = fdt_get_phandle(dt, target);
-    if (!handle || handle == ~0U || !match(dt, fb, key, &handle, 1)) return 0;
+#ifdef STALLION_CP4A
+    // Only the PHY link takes a specifier, which must be zero.
+    if (!handle || handle == ~0U || (cells != 1 && cells != 2) ||
+        !match(dt, node, key, (uint32_t[]){handle, 0}, cells)) return 0;
+#else
+    if (!handle || handle == ~0U || !match(dt, node, key, &handle, cells)) return 0;
+#endif
     int p = -1;
     while ((p = fdt_next_node(dt, p, NULL)) >= 0) {
         if (p == target) {
@@ -60,12 +66,42 @@ static int display_target(const void *dt, int fb, const char *key, int target)
     return p == -FDT_ERR_NOTFOUND;
 }
 
+#ifdef STALLION_CP4A
+// The connector can describe several panels. Require the primary host's
+// two-way endpoint link and its own PHY before considering a framebuffer.
+static int primary_route(const void *dt)
+{
+    int dsi = fdt_path_offset(dt, "/drmdsim@19440000");
+    int phy = fdt_path_offset(dt, "/dphy_m4s4_dsim0@19460000");
+    int connector = fdt_path_offset(dt, "/gs-drm-connector");
+    int src = fdt_path_offset(dt, "/drmdsim@19440000/ports/port@0/endpoint");
+    int dst = fdt_path_offset(dt, "/gs-drm-connector/port/endpoint");
+    if (!available_node(dt, dsi) || !available_node(dt, phy) || !available_node(dt, connector) ||
+        !available_node(dt, src) || !available_node(dt, dst)) return 0;
+    int port = fdt_parent_offset(dt, src);
+    return available_node(dt, port) && available_node(dt, fdt_parent_offset(dt, port)) &&
+           available_node(dt, fdt_parent_offset(dt, dst)) &&
+           match(dt, port, "reg", (uint32_t[]){0}, 1) &&
+           string_is(dt, dsi, "compatible", "samsung,exynos-dsim") &&
+           match(dt, dsi, "dsim,id", (uint32_t[]){0}, 1) &&
+           string_is(dt, connector, "compatible", "google,drm_connector") &&
+           string_is(dt, phy, "compatible", "samsung,mipi-phy-m4m4") &&
+           match(dt, phy, "#phy-cells", (uint32_t[]){1}, 1) &&
+           display_target(dt, dsi, "phys", phy, 2) &&
+           display_target(dt, src, "remote-endpoint", dst, 1) &&
+           display_target(dt, dst, "remote-endpoint", src, 1);
+}
+#endif
+
 // read_boot_fdt has already established one active simple-framebuffer and
 // resolved its optional owner. A DECON link alone has no stride or format.
 static int display_links(const void *dt)
 {
     int decon = fdt_path_offset(dt, "/drmdecon@19470000");
     int panel = fdt_path_offset(dt, "/gs-drm-connector/panel@0");
+#ifdef STALLION_CP4A
+    if (!primary_route(dt)) return 0;
+#endif
     if (!available_node(dt, decon) || !available_node(dt, panel) ||
         !available_node(dt, fdt_parent_offset(dt, panel)) ||
         !string_is(dt, decon, "compatible", "samsung,exynos-decon") ||
@@ -79,8 +115,8 @@ static int display_links(const void *dt)
         if (available_node(dt, fb) && !fdt_node_check_compatible(dt, fb, "simple-framebuffer"))
             break;
     }
-    if (fb < 0 || !display_target(dt, fb, "display", decon) ||
-        (fdt_getprop(dt, fb, "panel", NULL) && !display_target(dt, fb, "panel", panel)))
+    if (fb < 0 || !display_target(dt, fb, "display", decon, 1) ||
+        (fdt_getprop(dt, fb, "panel", NULL) && !display_target(dt, fb, "panel", panel, 1)))
         return 0;
     int len;
     const fdt32_t *link = fdt_getprop(dt, fb, "memory-region", &len);

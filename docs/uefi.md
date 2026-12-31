@@ -14,6 +14,26 @@ The [USB check](../FIRST_BOOT.md#repeatable-android-observation) compares the bo
 
 The [shared DTB reader](../boot/uefi/boot_fdt.c) follows the [simple-framebuffer binding](https://github.com/torvalds/linux/blob/master/Documentation/devicetree/bindings/display/simple-framebuffer.yaml) when a `memory-region` reference is present. It requires one active, fixed, non-reusable reservation. The review also rejects a contradictory `reg`, a protected reservation, another overlapping reservation or a reservation-table conflict. This conservative check may reject a legitimate redundant description. The framebuffer remains excluded from firmware allocation even when the description passes.
 
+### December CP4A display route
+
+Run the [CP4A checker](../tools/cp4a_display.py) with Python LZ4, pyelftools and libfdt. The first command verifies the Google archive in memory. The second compares a previously reviewed private ABL record with an authorized Android USB session. Use `--libfdt .work/fdt.dll` on Windows when using the local library. Keep the output private.
+
+```sh
+zip=.work/stallion-cp4a.261205.008.b4-factory-1286adac.zip
+python3 -m tools.cp4a_display --archive "$zip"
+python3 -m tools.cp4a_display --archive "$zip" --usb --baseline build/private/cp4a/observation.json
+```
+
+The four merged MP trees agree on the DSIM0 host, the reciprocal link to the connector and the primary PHY with a single zero argument. Several panels are described. A panel label on its own cannot establish the selected output. None of the twelve DECON descriptions references a memory region. The factory trees contain no simple framebuffer under `/chosen`. The packaged DRM module has the registration and release calls described below. Full kernel and module version strings differ. The runtime check compares the GKI release and each accessible module build ID separately.
+
+The [ARM64 and EFI reviewer](../boot/uefi/StallionPkg/Review.c) now requires the primary link in the CP4A profile in addition to the existing board and framebuffer checks. It rejects disabled components, mismatched endpoints, duplicate handles and incorrect PHY arguments. These are metadata checks. They do not configure a display or authorize a memory access.
+
+The optional USB comparison requires the same console digest as the baseline. It checks transport, slot, build and console stability, and rejects reordered or repeated events. A changed record requires separate review. The parser checks the panel selection, primary DSIM, command mode, hardware trigger, output route, full window, DECON registration and console notice. This only describes the recorded configuration. It cannot show whether an update was transferred to the panel. Keep bootloader window limits separate from Linux `max_win`.
+
+Google's [DECON window code](https://android.googlesource.com/kernel/google-modules/display/samsung/+/7c85852984eab7b41d30f004d555a18a75d36d5f/exynos_drm_decon.c) uses inclusive end coordinates. The [reference bit fields](https://android.googlesource.com/kernel/google-modules/display/+/661047c0c1c4939aa81fcc822bb21dc5a484f913/samsung/cal_9845/regs-decon.h) put Y above X. The checker compares the reported end word with `((height - 1) << 16) | (width - 1)`. These sources explain a consistency check only. They supply no Stallion register addresses or evidence of a linear framebuffer. The word must never be interpreted as a RAM address. Format, pitch, allocation extent, cache attributes, ownership and an observable refresh remain unresolved.
+
+The report separates factory boot arguments, a bootloader console notice, the running Linux console list and the Type-C driver parameter. An unavailable parameter or build ID stays unknown. This test cannot establish electrical routing, voltage or reception of a byte before Android.
+
 ### Checking Stallion display ownership
 
 The [module check](../tools/display_module.py) runs inside the pinned factory inspection with `--boot-layout`. It reads the single platform fragment of `vendor_kernel_boot.img` in memory, keeping the other vendor image's 16 KiB variant separate. It checks that the module list names both the Staea panel and Exynos DRM, validates their AArch64 ELF identification and checks the DRM module for the DECON handover, memory-region and reserved-memory lookup markers. The report includes a digest for comparison. These are static strings. They cannot show whether a particular boot ran the handover path.

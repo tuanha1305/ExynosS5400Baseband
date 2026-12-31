@@ -70,18 +70,25 @@ def identity(read):
     return slot
 
 
+def read_console(target):
+    result = subprocess.run(["adb", *target, "shell", "-T", "head", "-c", str(LIMIT+1), CONSOLE],
+                            capture_output=True, timeout=10)
+    if result.returncode:
+        raise ValueError("console inaccessible")
+    if not 0 < len(result.stdout) <= LIMIT:
+        raise ValueError("missing or oversized console")
+    return result.stdout
+
+
 def usb(previous=None):
     target = phone_review.usb_target()
     read = phone_review.usb_reader(target)
     slot = identity(read)
     names = read("ls", "-1", "/proc/device-tree").splitlines()
-    result = subprocess.run(["adb", *target, "shell", "-T", "head", "-c", str(LIMIT+1), CONSOLE],
-                            capture_output=True, timeout=10)
-    if result.returncode:
-        raise ValueError("console inaccessible")
+    raw = read_console(target)
     if target != phone_review.usb_target() or slot != identity(read):
         raise ValueError("changed USB session")
-    return summarize(result.stdout, names, previous)
+    return summarize(raw, names, previous)
 
 
 if __name__ == "__main__":

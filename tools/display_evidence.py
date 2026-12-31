@@ -140,8 +140,6 @@ def usb_links(read):
 
 
 def factory(path, library):
-    from elftools.elf.elffile import ELFFile
-
     prefix = "stallion-" + boot_layout.BUILD.lower()
     with path.open("rb") as handle:
         if firmware.digest(handle) != review_image.FACTORY:
@@ -157,6 +155,19 @@ def factory(path, library):
     kernel = boot_layout.unpack_legacy(boot[4096:4096 + info["kernel"]])
     if review_image.sha(boot) != review_image.BOOT or review_image.sha(kernel) != ramoops_vm.GKI:
         raise ValueError("unexpected GKI")
+    result, release, notes = module_evidence(kernel, vendor)
+    table_size = boot_layout.inspect("dtbo.img", dtbo)["original_bytes"]
+    overlay = stock.select_overlay(dtbo[:table_size], 0x61306, expected_index=8)
+    trees = [tree_links(stock.Tree(library, base, overlay)) for base in stock.dtbs(vendor)]
+    if len(trees) != 4:
+        raise ValueError("incomplete factory tree inventory")
+    result["decon_memory_region_by_tree"] = trees
+    return result, release, notes
+
+
+def module_evidence(kernel, vendor):
+    from elftools.elf.elffile import ELFFile
+
     release = kernel_release(kernel)
     files = dm.platform_files(vendor, boot_layout.inspect("vendor_kernel_boot.img", vendor))
     notes, versions = {}, set()
@@ -176,17 +187,18 @@ def factory(path, library):
     if len(versions) != 1:
         raise ValueError("panel and DRM module releases differ")
     result["module_release_matches_gki_exactly"] = release in versions
-    table_size = boot_layout.inspect("dtbo.img", dtbo)["original_bytes"]
-    overlay = stock.select_overlay(dtbo[:table_size], 0x61306, expected_index=8)
-    trees = [tree_links(stock.Tree(library, base, overlay)) for base in stock.dtbs(vendor)]
-    if len(trees) != 4:
-        raise ValueError("incomplete factory tree inventory")
-    result["decon_memory_region_by_tree"] = trees
     return result, release.decode("ascii"), notes
 
 
 def live(read, binary, release, notes):
     before = phone_review.setup_observation(read)
+    result = live_modules(read, binary, release, notes)
+    if phone_review.setup_observation(read) != before:
+        raise ValueError("device changed during display review")
+    return result
+
+
+def live_modules(read, binary, release, notes):
     if read("uname", "-r") != release or read("getconf", "PAGE_SIZE") != "4096":
         raise ValueError("live GKI release or page size changed")
     result = peripherals.display_handoff(read)
@@ -204,8 +216,6 @@ def live(read, binary, release, notes):
         if note is not None and note != notes[name]:
             raise ValueError("live display module build ID mismatch")
         matches[name] = True if note is not None else None
-    if phone_review.setup_observation(read) != before:
-        raise ValueError("device changed during display review")
     return dict(result, gki_release_matches=True, module_build_id_matches=matches)
 
 

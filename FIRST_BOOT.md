@@ -12,16 +12,22 @@ The local `build/cp4a/memory-map.json` records the GCF and runtime exclusions se
 
 | Local artifact under `build/cp4a/` | SHA-256 |
 | --- | --- |
-| `entry.Image` | `d6a3e94425e5f9218534afd627d5d38aa1a25919dfabf2f769304129184325cb` |
-| `OFFLINE-ONLY-cp4a-v4.img` | `e747fc2b67a49e97da9e743804ff70f9a584bfc3fefee81d67a47212c42ba0ef` |
-| `uefi/StallionReview.efi` | `ff02f5b26578e5cd9cb3de419497151e289a8648cab4e397ad9833b7bbc4a8ff` |
-| `uefi/STALLION_REVIEW.Fv` | `357643984486de454c6b79f3243cbfeba60bffa456707f5bab3374789fe131b6` |
+| `entry.Image` | `998d70e5ad72c047130415112ef7eedd47c8103bc2a27533e7003b26ddcdb771` |
+| `OFFLINE-ONLY-cp4a-v4.img` | `6162d8b96dc110be2bc6ea9d0ae1a08ffebff66a29b32f26681b632831cc8f29` |
+| `uefi/StallionReview.efi` | `70bd003a292ae5b7442d0c7c592d2884bad0754621dca5c39ef3f1cad69173c1` |
+| `uefi/STALLION_REVIEW.Fv` | `efba1d44b4e1d4244cd4505e454f08d4a668fc1b8b444ea6773d766927a75bb7` |
 
-The 16 KiB v4 wrapper contains a register-only diagnostic that parks. It lacks a Linux or XNU kernel, ramdisk, AVB footer, GKI signature area and phone-visible marker. The EFI application and FV require an existing UEFI host. They cannot initialize a Pixel on their own. The image and DTB load positions, available stack and heap, pKVM exclusion, working display or UART and supported custom transport remain unresolved. Keep the phone running Android.
+The 20 KiB v4 wrapper contains a register-only diagnostic that parks. It lacks a Linux or XNU kernel, ramdisk, AVB footer, GKI signature area and phone-visible marker. The EFI application and FV require an existing UEFI host. They cannot initialize a Pixel on their own. The image and DTB load positions, available stack and heap, pKVM exclusion, working display or UART and supported custom transport remain unresolved. Keep the phone running Android.
+
+### CP4A display and UART
+
+The [display comparison](docs/uefi.md#december-cp4a-display-route) checks the panel route against the factory trees, packaged drivers and an optional private ABL capture. The ARM64 and EFI builds now require reciprocal DSIM0 endpoints and the primary PHY. Ten new routing faults were tested at each exception level in both the parked diagnostic and the guarded renderer. The diagnostic rejected each fault and the renderer left the entire allocation untouched.
+
+A matching window provides geometry only. Never use its packed end coordinates as an address. Before a hardware attempt, require evidence of writable memory, pitch, format, cache policy and an observable panel refresh, or an independently verified external console. Leave the USB role and serial configuration unchanged.
 
 ### CP4A diagnostic output
 
-**QEMU only.** The [output test](docs/ramoops.md#cp4a-entry-output) carried all six expected diagnostic values through a warm reset at EL1 and EL2. Two runs without a persistent backend recovered nothing. Two direct Linux boots rejected the unchanged placeholder. The eight instrumented runs matched the corresponding registers of the unmodified `entry.Image` on identical input trees. The local report is `build/cp4a/output/result.json`. All 218 Python tests passed, along with the 68 earlier CP3A entry cases and four virtual ramoops controls.
+**QEMU only.** The [output test](docs/ramoops.md#cp4a-entry-output) carried all six expected diagnostic values through a warm reset at EL1 and EL2. Two runs without a persistent backend recovered nothing. Two direct Linux boots rejected the unchanged placeholder. The eight instrumented runs matched the corresponding registers of the unmodified `entry.Image` on identical input trees. The local report is `build/cp4a/output/result.json`. The earlier CP3A comparison covered 68 entry signal cases and four virtual ramoops controls.
 
 The [USB reader](tools/cp4a_console.py) checks an existing Android console against a private baseline. A matching ABL record alone cannot distinguish a failed custom entry from an entry that ran and stopped. The offline image still parks before Linux and produces no persistent marker. Require an independently verified early output channel and memory ownership before proposing a hardware test. Never boot the VM harness on a phone.
 
@@ -36,7 +42,7 @@ python3 -m tools.cp4a --edk2 .work/mu-core --mu .work/mu-stallion --observation 
 
 The private JSON input comes from an independent ABL observation checked against the same build. It includes `soc_dtb_index`, `dtbo_matched`, `compressed_kernel_length_match`, `copy_lengths_match`, `copy_order`, `padding`, `copy_total`, `remaining`, `secure` and `initrd`. Secure DRAM and secure page tables appear in that order as half-open integer pairs. Use the same encoding for the initrd. The checks establish consistency only. Without an authentic observation stop after input preparation.
 
-All 213 Python tests passed. QEMU checked 150 ARM64 entries, four partial tree replays and 28 guarded framebuffer cases. Both EL1 and EL2 rejected a single byte crossing the secure boundary. All 26 negative screen controls preserved the buffer. Four generic EFI cases passed, including rejection of a missing board tree. The two builds matched byte for byte for the entry diagnostic, EFI application and FV. The legacy CP3A build reproduced the previous three digests and passed its 132 entry and 22 screen cases.
+All 223 Python tests passed. QEMU checked 170 ARM64 entries, four partial tree replays and 48 guarded framebuffer cases. Both EL1 and EL2 rejected a single byte crossing the secure boundary. All 46 negative screen controls preserved the buffer. Four generic EFI cases passed, including rejection of a missing board tree. The two builds matched byte for byte for the entry diagnostic, EFI application and FV. The legacy CP3A build reproduced the previous three digests and passed its 132 entry and 22 screen cases.
 
 ## October CP3A evidence by environment
 

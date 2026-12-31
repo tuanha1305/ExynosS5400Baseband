@@ -232,6 +232,30 @@ def placement_cases(image, parked, dt, *, cp4a=False):
     return 2 * len(cases)
 
 
+def route_cases(dt):
+    dsi = "/drmdsim@19440000"
+    phy = "/dphy_m4s4_dsim0@19460000"
+    port = dsi + "/ports/port@0"
+    src = port + "/endpoint"
+    dst = "/gs-drm-connector/port/endpoint"
+
+    def handle(node):
+        return subprocess.check_output(["fdtget", "-t", "x", dt, node, "phandle"], text=True).strip()
+
+    return [
+        ("wrong DSI host", "i", dsi, "dsim,id", "1"),
+        ("disabled DSI", "s", dsi, "status", "disabled"),
+        ("inactive PHY", "s", phy, "status", "disabled"),
+        ("wrong PHY index", "x", dsi, "phys", handle(phy), "1"),
+        ("short PHY reference", "x", dsi, "phys", handle(phy)),
+        ("disabled port", "s", port, "status", "disabled"),
+        ("wrong connector target", "x", src, "remote-endpoint", handle(src)),
+        ("missing return link", "x", dst, "remote-endpoint", "0"),
+        ("ambiguous endpoint", "x", "/chosen", "linux,phandle", handle(dst)),
+        ("extra target", "x", dst, "remote-endpoint", handle(src), handle(src)),
+    ]
+
+
 def display_cases(image, parked, dt, source, *, cp4a=False):
     # Synthetic descriptions in a temporary tree. The candidate addresses
     # are outside QEMU's 512 MiB of RAM. Any pixel access would be a bug.
@@ -318,6 +342,8 @@ def display_cases(image, parked, dt, source, *, cp4a=False):
         ("inactive panel", "s", panel, "status", "disabled"),
         ("wrong panel", "s", panel, "compatible", "other,panel"),
     ]
+    if cp4a:
+        changes.extend(route_cases(dt))
     for name, *change in changes:
         dt.write_bytes(linked)
         put(*change)

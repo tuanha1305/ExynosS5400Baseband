@@ -121,6 +121,7 @@ def header(*, cp4a=False):
     exclusions = bootloader.EXCLUSIONS
     secure = ""
     if cp4a:
+        secure = "#define STALLION_CP4A 1\n"
         dram, pt = cp4a_secure()
         if not exclusions[2][1] <= pt[1] <= abl:
             raise ValueError("invalid CP4A page table exclusion")
