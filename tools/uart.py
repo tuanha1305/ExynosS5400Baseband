@@ -11,7 +11,7 @@ def arguments(text):
     """Keep only known console settings, in order, including duplicates."""
     allowed = {"earlycon": (EARLY, "exynos4210,0x10870000"),
                "console": ("ttySAC0,115200n8", "ttySAC0,115200", TTY, "ttynull", "null"),
-               "androidboot.console": (TTY,)}
+               "androidboot.console": (TTY,), "tcpci_max77759.conf_sbu": ("0", "1", "Y", "N")}
     result = {key: [] for key in allowed}
     for token in text.split():
         if token == "--":

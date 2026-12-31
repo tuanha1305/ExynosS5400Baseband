@@ -6,13 +6,14 @@ import struct
 import subprocess
 
 if __package__:
-    from . import android, boot_layout, firmware, peripherals, ram, uart
+    from . import android, boot_layout, firmware, peripherals, ram, typec, uart
 else:
     import android
     import boot_layout
     import firmware
     import peripherals
     import ram
+    import typec
     import uart
 
 
@@ -52,6 +53,8 @@ def usb_review():
 
     def read(*args):
         proc = subprocess.run(["adb", *target, "shell", *args], capture_output=True, timeout=10)
+        if proc.returncode and args == ("cat", typec.PARAMETER) and b"Permission denied" in proc.stderr:
+            raise PermissionError("Type-C parameter unavailable")
         if proc.returncode:
             raise ValueError("USB observation failed")
         return proc.stdout.decode("ascii").strip()
@@ -72,6 +75,7 @@ def baseline(read, binary):
     result["ram"] = ram.collect(read)
     result["display_handoff"] = peripherals.display_handoff(read)
     result["uart"] = uart.android(read)
+    result["typec"] = typec.android(read)
     nodes = set(read("ls", "-1", ram.DT).splitlines())
     # Return only membership checks, never a directory listing or display dump.
     result["android_observations"] = {

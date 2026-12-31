@@ -29,6 +29,18 @@ The loader can change these arguments. Run `python tools/phone_review.py --usb` 
 
 An Android TTY binding cannot prove a pre-Android clock, pin route or external receiver. No verified Stallion connector mapping or passive early capture is available here. Do not treat a USB ADB connection as a UART receiver. Keep the board's UART access disabled pending independent routing and ownership evidence.
 
+## USB-C and UART capture
+
+[Komodo's README](https://github.com/Trijal08/UniXNU-komodo/blob/70c3ed2402575c5049cd354e51b803b848b5f9f4/README.md) reports firmware UART0 logging. Its [Mu serial library](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Silicon/Samsung/S5P9875Pkg/Library/SerialPortLib/SerialPortLib.c) polls the transmit registers. Neither establishes the connector wiring on a production Stallion.
+
+Run `python tools/typec.py --inputs .work --libfdt libfdt.so.1` with the [pinned reference inputs](boards.md#reproduce). The reader checks the MAX77759-compatible Type-C controller node, connector phandle, dual roles, switch declarations, DisplayPort SVID and both directions of two endpoint pairs. Both reference trees and all four merged Stallion Android 17 trees pass. A compatible string identifies a driver interface. The graph links the connector and controller only. It gives no UART net assignment or signalling voltage.
+
+The [Caimito driver](https://android.googlesource.com/kernel/google-modules/soc/gs/+/3045cdcfebf91dc1d3bb3170967d23169d3b65af/drivers/usb/typec/tcpm/google/tcpci_max77759.c#3720) disables the SBU switch at probe when `conf_sbu` is false. Its [DisplayPort handling](https://android.googlesource.com/kernel/google-modules/soc/gs/+/3045cdcfebf91dc1d3bb3170967d23169d3b65af/drivers/usb/typec/tcpm/google/tcpci_max77759.c#602) also consults that parameter when choosing whether to return to the UART path. This comparison describes Linux on a related device. Bootloader behaviour remains unknown.
+
+The offline firmware report preserves the `tcpci_max77759.conf_sbu` argument separately in each command line. No such argument was present in the four pinned DT boot arguments or the four boot image command-line fields. The [USB review](../FIRST_BOOT.md#repeatable-android-observation) checks the bound controller's driver, module and DT path. It reports the running command-line flag under `uart.bootargs` and the USB role and module parameter under `typec`. A denied parameter read yields `unreadable`. An absent argument gives an empty list. Neither means zero. An Android USB device role or an attached debug accessory cannot establish external UART output before Android.
+
+**Hardware stop condition.** [Google's USB-Cereal guide](https://github.com/google/usb-cereal/blob/main/README.md) describes an adapter for targets with UART on SBU. The adapter requires a known signal level and correct orientation. Google warns of permanent damage if the wrong level is selected. Obtain Stallion-specific wiring, voltage and supported accessory evidence before considering a connection. No adapter setting, role change, serial transmission or hardware test is part of this review.
+
 ## Build on the host
 
 Use Python 3, Clang and LLD with AArch64 COFF support. Set `CLANG` and `LLD` for versioned tools such as `clang-20` and `ld.lld-20`. The following source checkouts need no submodules or proprietary binaries.

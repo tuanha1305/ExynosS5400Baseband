@@ -33,6 +33,8 @@ The command pins the USB transport, even if wireless ADB is active. It checks An
 
 The display size, DSI connector and DT node names only describe Android. They cannot establish a framebuffer address, early console access, interrupt delivery or safe RAM ownership. A bootloader report of `get_unlock_ability=1` concerns permission to unlock. It establishes neither an unlocked state nor RAM boot support. A changed build requires a new matching [Google release](https://developers.google.com/android/images#stallion) and a new offline review.
 
+The [USB-C review](docs/uefi.md#usb-c-and-uart-capture) keeps the boot arguments, controller binding, USB mode and driver parameter separate. Even a matching controller and enabled serial driver cannot establish that UART is routed to an external connector. Leave debug adapters disconnected until the exact board routing and signalling voltage are confirmed.
+
 Stop after reporting the observations. Any change of device state requires a new explicit owner decision. If a later review needs bootloader evidence, specify exactly which read-only observations are needed and request permission before leaving Android. There is no automated boot, flash or unlock step.
 
 ## Acceptance and recovery for a future approved run
@@ -60,6 +62,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
 
 ## Test record
+
+The USB-C update passed 124 host Python tests, the two pinned Type-C reference checks and the offline factory comparison across four merged trees. This update changed host tools only. The prior QEMU results below cover the existing firmware binaries.
 
 The [UART0 review](docs/uefi.md#uart0-and-console-evidence) passed 119 host Python tests, 70 ARM64 entry boots and the generic EFI host suite. Eight modified DTB runs raised the expected UART mismatch on QEMU. The updated review application and entry image inspect metadata only. No physical serial transmission was attempted.
 
