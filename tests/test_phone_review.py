@@ -63,6 +63,64 @@ class PhoneReviewTest(unittest.TestCase):
         self.assertEqual(list(report["no_map"].values()), [None] * 4)
         self.assertIsNone(report["abl_reg_matches_gcf"])
 
+    def test_ramdisk_bounds_are_observations_only(self):
+        status = phone_review.initrd_status
+        self.assertEqual(status(None, None, {}), "unreadable")
+        for width in (4, 8):
+            lo = (0x84000000).to_bytes(width, "big")
+            hi = (0x84100000).to_bytes(width, "big")
+            self.assertEqual(status(lo, hi, {"adjacent": ["0x84100000", "0x1000"]}), "within_inferred_bank")
+            for start, end in ((None, hi), (lo, None), (hi, lo), (lo, lo), (lo, hi[:-1])):
+                with self.assertRaises(ValueError):
+                    status(start, end, {})
+            with self.assertRaisesRegex(ValueError, "exclusion"):
+                status(lo, hi, {"test": ["0x840ff000", "0x1000"]})
+        for addr in (0x90000000, 0xf8800000, 0x8fffff000, 0x500000000):
+            with self.assertRaises(ValueError):
+                status(addr.to_bytes(8, "big"), (addr + 8192).to_bytes(8, "big"), {})
+
+    def test_usb_handoff_sanitizes_names_and_never_claims_marker(self):
+        self.props.update({"sys.boot_completed": "1", "ro.boot.flash.locked": "0",
+                           "ro.boot.vbmeta.device_state": "unlocked", "ro.boot.verifiedbootstate": "orange"})
+
+        def read(*args):
+            if args[0] == "getprop":
+                return self.read(*args)
+            if args == ("ls", "-1", "/proc/device-tree"):
+                return "chosen\nreserved-memory\nmemory@80000000\ntimer\nuvm-private"
+            self.assertEqual(args, ("settings", "get", "secure", "user_setup_complete"))
+            return "1"
+
+        previous = phone_review.setup_observation(read)
+        binary = Mock(return_value=None)
+        with self.assertRaisesRegex(ValueError, "baseline"):
+            phone_review.handoff_observation(read, binary, {**previous, "slot_suffix": "_b"})
+        binary.assert_not_called()
+        result = phone_review.handoff_observation(read, binary, previous)
+        self.assertEqual(result["initrd_bounds"], "unreadable")
+        self.assertEqual(result["memory_banks_readable"], 0)
+        self.assertEqual(result["extra_exclusions_readable"], 0)
+        self.assertTrue(result["vm_prefix_present"])
+        self.assertNotIn("private", str(result))
+        self.assertNotIn("slot", str(result))
+        self.assertFalse(result["physical_marker_verified"])
+        self.assertFalse(result["physical_boot_ready"])
+        self.assertEqual([call.args[0] for call in binary.call_args_list[-2:]],
+                         ["/proc/device-tree/chosen/linux,initrd-" + key for key in ("start", "end")])
+
+    @patch("tools.phone_review.setup_observation")
+    def test_handoff_stops_on_session_change(self, setup):
+        setup.side_effect = [{"slot_suffix": "_a"}, {"slot_suffix": "_b"}]
+        self.props.update({"ro.boot.flash.locked": "0", "ro.boot.verifiedbootstate": "orange"})
+
+        def read(*args):
+            if args[0] == "getprop":
+                return self.read(*args)
+            return "chosen\nreserved-memory\nmemory@80000000\ntimer"
+
+        with self.assertRaisesRegex(ValueError, "session changed"):
+            phone_review.handoff_observation(read, lambda path: None, {"slot_suffix": "_a"})
+
     def test_abl_observation_is_independent_of_offline_exclusion(self):
         def inspect(size):
             return phone_review.review(self.read, lambda p: struct.pack(">QI", 0xf8800000, size)

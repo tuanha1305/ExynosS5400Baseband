@@ -86,8 +86,8 @@ def collect(read):
     }
 
 
-def header():
-    """Generate deny checks for the EFI diagnostic, never a firmware allocation map."""
+def fixed_reservations():
+    """Return half-open exclusions from the reference tree."""
     profile = json.loads(stallion.MEMORY.read_text())
     if tuple(int(v, 16) for v in profile["bank"]) != (BANKS[0], BANK_BYTES):
         raise ValueError("reference DRAM bank changed")
@@ -97,12 +97,17 @@ def header():
         if not 0 <= start < start + size < 1 << 64:
             raise ValueError("invalid fixed reservation")
         fixed.append((start, start + size))
+    return sorted(fixed)
+
+
+def header():
+    """Generate deny checks for the EFI diagnostic, never a firmware allocation map."""
 
     def array(name, intervals):
         items = "".join(f"    {{0x{a:x}ULL, 0x{b:x}ULL}},\n" for a, b in intervals)
         return f"static const struct interval {name}[] = {{\n{items}}};\n"
 
-    return (array("dram", RANGES) + array("fixed_reservations", sorted(fixed)) +
+    return (array("dram", RANGES) + array("fixed_reservations", fixed_reservations()) +
             array("firmware_exclusions", bootloader.EXCLUSIONS))
 
 

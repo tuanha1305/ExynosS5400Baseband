@@ -1,6 +1,7 @@
 """Read selected Android boot facts. No bootloader or partition operations."""
 import argparse
 import json
+from pathlib import Path
 import re
 import struct
 import subprocess
@@ -101,6 +102,59 @@ def setup_observation(read):
                 physical_boot_ready=False)
 
 
+def initrd_status(start, end, exclusions):
+    """Classify observed bounds without exporting addresses or reading RAM."""
+    if start is None and end is None:
+        return "unreadable"
+    if start is None or end is None:
+        raise ValueError("incomplete initrd bounds")
+    if len(start) not in (4, 8) or len(start) != len(end):
+        raise ValueError("unexpected initrd address width")
+    lo, hi = int.from_bytes(start, "big"), int.from_bytes(end, "big")
+    if not any(base <= lo < hi <= base + ram.BANK_BYTES for base in ram.BANKS):
+        raise ValueError("initrd outside a single Stallion bank")
+    fixed = ram.fixed_reservations() + list(bootloader.EXCLUSIONS)
+    for entry in exclusions.values():
+        if entry is not None:
+            addr, length = (int(item, 16) for item in entry)
+            fixed.append((addr, addr + length))
+    if any(addr < hi and lo < limit for addr, limit in fixed):
+        raise ValueError("initrd overlaps a known exclusion")
+    return "within_inferred_bank"
+
+
+def handoff_observation(read, binary, previous):
+    before = setup_observation(read)
+    if before != previous:
+        raise ValueError("Android setup or slot differs from local baseline")
+    evidence = review(read, binary)
+    props = evidence["properties"]
+    if (props["slot_suffix"] != before["slot_suffix"] or props["flash.locked"] != "0" or
+            props["verifiedbootstate"] != "orange"):
+        raise ValueError("inconsistent Android state during handoff review")
+    roots = set(read("ls", "-1", ram.DT).splitlines())
+    if not {"chosen", "reserved-memory", "memory@80000000", "timer"} <= roots:
+        raise ValueError("incomplete Android root tree")
+    chosen = ram.DT + "/chosen/linux,initrd-"
+    status = initrd_status(binary(chosen + "start"), binary(chosen + "end"), evidence["no_map"])
+    if setup_observation(read) != before:
+        raise ValueError("Android session changed during handoff review")
+    return dict(setup_matches=True, root_visible=True, initrd_bounds=status,
+                memory_banks_readable=sum(v is not None for v in evidence["memory_nodes"].values()),
+                extra_exclusions_readable=sum(v is not None for v in evidence["no_map"].values()),
+                vm_prefix_present=any(name.startswith("uvm-") for name in roots),
+                kernel_load_verified=False, early_memory_ownership_verified=False,
+                physical_marker_verified=False, physical_boot_ready=False)
+
+
+def usb_handoff(path):
+    previous = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(previous, dict) or not isinstance(previous.get("setup"), dict):
+        raise ValueError("expected a local post-setup USB record")
+    target = usb_target()
+    return handoff_observation(usb_reader(target), lambda p: reg(p, target), previous["setup"])
+
+
 def baseline(read, binary):
     def check():
         for key, value in (("sys.boot_completed", "1"), ("ro.boot.flash.locked", "1"),
@@ -189,9 +243,14 @@ if __name__ == "__main__":
     mode.add_argument("--device", action="store_true", help="read from authorized Android ADB")
     mode.add_argument("--usb", action="store_true", help="check a locked stock Android baseline via USB")
     mode.add_argument("--usb-after-setup", action="store_true", help="observe unlocked Android after setup via USB")
+    mode.add_argument("--usb-handoff", type=Path, metavar="BASELINE",
+                      help="read Android DT visibility and initrd bounds against a local setup record")
     args = cli.parse_args()
     try:
-        result = review(android.adb, reg) if args.device else usb_review(after_setup=args.usb_after_setup)
+        if args.usb_handoff:
+            result = usb_handoff(args.usb_handoff)
+        else:
+            result = review(android.adb, reg) if args.device else usb_review(after_setup=args.usb_after_setup)
         print(json.dumps(result, indent=2))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         cli.exit(1, f"{exc}\n")

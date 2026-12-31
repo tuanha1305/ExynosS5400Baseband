@@ -59,6 +59,20 @@ For an already unlocked Pixel that has finished Android setup, use `python tools
 
 This observation cannot identify the boot source, prove that a downloaded image executed or establish readiness for a custom boot. The original `--usb` mode still requires a locked green baseline.
 
+### Check handoff evidence over USB
+
+Use the existing private post-setup record containing the `setup` object. Do not replace it with a simulated report or a fresh observation from a different build or slot. From the host with Android already running and USB debugging authorized, run
+
+```sh
+python tools/phone_review.py --usb-handoff build/first-entry/usb-after-setup.json
+```
+
+The command pins one USB transport, compares the saved setup and slot, checks the MP overlay, reads the bank and exclusion descriptors and checks the two chosen initrd properties. It repeats the setup observation before returning a summary without addresses, serial numbers, slot names or device-tree contents. The VM prefix is only a presence check. A zero process exit means the observation completed. It grants no boot authorization.
+
+Unreadable bounds or incomplete bank and exclusion evidence leave the placement review open. When both initrd endpoints are readable, the checker requires one inferred bank and rejects overlap with the reference exclusions, GCF or additional readable reservations. Even full visibility after Linux boots cannot establish who owned the kernel, DTB, stack or framebuffer at firmware entry.
+
+To retire this blocker, obtain a board- and build-matched bootloader handoff description or an authorized early trace covering the loaded image extent, input DTB, initrd, firmware reservations, framebuffer and their lifetimes. Review a supported authenticated transport and an independent observation channel before considering a device attempt. Keep Android running in the meantime.
+
 ## Offline comparison with bootloader observations
 
 The [comparison tool](tools/fastboot_review.py) has no device transport. It accepts observations from a separately authorized read-only bootloader session. Keep the USB baseline, slot, OEM setting and all device results local. The host cannot establish that two saved observations came from the same phone. Verify USB identity across the transition and repeat the observation after any update or slot change.
@@ -104,6 +118,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/first-entry/vm-screen/entry-el2.png` | `c05da39ef4904270e54de6b772a59445291a15d5a850f8d64f1bdd069113a744` |
 
 ## Test record
+
+The USB observation tests bring the Python total to 193. They cover access denial, mixed cell widths, bank crossings, reservations, a changed session, a stale baseline and a marker-shaped directory. The generated exclusion header and 13 artifact digests in the table are unchanged. Keep device-specific results local.
 
 The combined VM block passed at two placements and both exception levels. All 68 marker cases matched their log digests. The separate Stallion review ran 42 cases, with ten synthetic stops at the handoff boundary and 32 rejections. The pinned kernel never executed with a Stallion tree. The 190 Python tests, 132 ARM64 diagnostic runs, 22 screen cases and four virtual ramoops cases passed.
 
