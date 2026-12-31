@@ -132,6 +132,7 @@ STORAGE_STATE = {"_native_virtio_ready": 4, "_native_virtio_mmio_physical": 8,
 BLOCK_META = "__ZN20IOBlockStorageDevice10gMetaClassE"
 SERVICE_META = "__ZN9IOService10gMetaClassE"
 PANICS = ("_panic", "_panic_with_options", "_Debugger")
+EARLY_LOGS = ("_PE_create_console", "_PE_init_cpu", "_kernel_bootstrap", "_kernel_bootstrap_thread", *PANICS)
 RESULT = "_s5400_stallion_boot_result"
 # enum s5400_result in include/S5400.h
 BOARD_MISMATCH, DISABLED, NOT_READY = 2, 12, 13
@@ -150,16 +151,42 @@ def read_memory(ask, addr, size):
     return bytes(data)
 
 
-def messages(ask, syms):
+def message_bytes(ask, syms):
     # bsd/sys/msgbuf.h. Read the written prefix or rotate a wrapped ring.
     raw = read_memory(ask, syms["_msgbuf"], 24)
     magic, size, write, _, base = struct.unpack("<4IQ", raw)
-    if magic != 0x63061 or not 0 < size <= 1 << 20 or write >= size or not base:
+    if (magic != 0x63061 or not 0 < size <= 1 << 20 or write >= size or
+            not base or base + size > 1 << 64):
         raise RuntimeError("invalid XNU msgbuf")
     data = read_memory(ask, base, write)
     if read_memory(ask, base + write, 1) != b"\0":
         data = read_memory(ask, base + write, size - write) + data
-    return data.decode("utf-8", errors="replace")
+    return data
+
+
+def messages(ask, syms):
+    return message_bytes(ask, syms).decode("utf-8", errors="replace")
+
+
+def capture_early(ask, syms, report, name):
+    """Save the stopped EFI guest's console immediately, before resuming it."""
+    if name not in EARLY_LOGS:
+        raise ValueError("unknown log checkpoint")
+    snapshots = report.setdefault("early_logs", {})
+    try:
+        raw = message_bytes(ask, syms)
+    except (RuntimeError, ValueError, struct.error):
+        # A panic before msgbuf initialization must still report its original cause.
+        snapshots[name] = {"available": False}
+        return
+    if raw:
+        path = OUT / f"{report['prefix']}.{name}.log"
+        path.write_bytes(raw)
+        snapshots[name] = dict(available=True, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+                               kprintf=b"kprintf initialized" in raw, screen=b"initialize_screen:" in raw,
+                               bank=b"BANK subsystem is initialized" in raw)
+    else:
+        snapshots[name] = {"available": False}
 
 
 def storage_state(ask, syms):
@@ -241,6 +268,8 @@ def trace(p, syms, mode, report, layout, steps, reference=None, staged=None, dis
             report["storage"] = storage_state(ask, syms)
             report["root_device"] = read_memory(ask, syms["_rootdevice"], 16).split(b"\0", 1)[0].decode()
         if name in PANICS:
+            if report.get("efi") and (pstate >> 2) & 3 == 1:
+                capture_early(ask, syms, report, name)
             detail = name
             if name == "_panic":
                 detail = read_memory(ask, regs[0], 128).split(b"\0")[0].decode(errors="replace")
@@ -258,6 +287,8 @@ def trace(p, syms, mode, report, layout, steps, reference=None, staged=None, dis
             raise RuntimeError(f"guest syscall failed: x0={regs[0]}, x16={regs[16]}")
         if name != expected or not reason.startswith(("T05", "S05")) or (pstate >> 2) & 3 != target_el:
             raise RuntimeError(f"expected {expected} at EL{target_el}, got {name} at {pc:#x} ({reason})")
+        if report.get("efi") and name in EARLY_LOGS:
+            capture_early(ask, syms, report, name)
         if steps == DISK_ROOT and name == "_IOSecureBSDRoot":
             # Only trace the root ioctl after mount. Earlier I/O calls are unrelated.
             points[syms["_VNOP_IOCTL"]] = "_VNOP_IOCTL"
@@ -629,6 +660,8 @@ def main():
             if opts.external_initrd:
                 filename = "external-" + filename
             report.update(efi=True, prefix=filename)
+            for name in EARLY_LOGS:
+                (OUT / f"{filename}.{name}.log").unlink(missing_ok=True)
         if profile:
             report.update(system_profile=profile, disk_sha256=disk_sha, root_uuid=root_uuid,
                           system_blob_bytes=len(system_blob or b""), system_volume=system_volume)
@@ -666,6 +699,18 @@ def main():
                     path = Path(tmp) / "ram.bin"
                     path.write_bytes(ram)
                 guest(opts.docker, path, syms, mode, report, layout, steps, disk, reference, staged)
+                if opts.efi:
+                    snapshots = report.get("early_logs", {})
+                    if mode == "wrong-id":
+                        if snapshots:
+                            raise RuntimeError("unexpected EFI log after board rejection")
+                    else:
+                        for name in ("_PE_init_cpu", "_kernel_bootstrap", "_kernel_bootstrap_thread"):
+                            sample = snapshots.get(name, {})
+                            if not (sample.get("kprintf") and sample.get("screen")):
+                                raise RuntimeError(f"missing XNU early console at {name}")
+                        if not snapshots["_kernel_bootstrap_thread"].get("bank"):
+                            raise RuntimeError("missing XNU subsystem initialization log")
                 if opts.external_initrd:
                     rd = report["external_initrd"]
                     if (rd.get("sec_bytes_checked"), rd.get("xnu_bytes_checked")) != (rd["size"], rd["size"]):

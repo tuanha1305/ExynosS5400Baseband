@@ -44,6 +44,36 @@ The [debugger](../tools/xnu_virt.py) checks the entry PC, x0, x1 through x3, SP 
 
 The RAM disk profile retains the two pinned original trust caches and the existing VM-only trust entry for the locally built test program. It verifies Image4, policy state, timer interrupts and the mockfs mount. It makes no claim about a production APFS root, an Apple userspace boot or phone peripherals. All [18 malformed input checks](../tests/efi_reject.py) must stop inside EFI before exit. Six of these supply a nonzero field in the disk's video block.
 
+## Early XNU boot logs
+
+The EFI runs of `tools/xnu_virt.py` save the guest's XNU message ring while
+the debugger has the CPU stopped. The host writes each snapshot before
+resuming. Read `early_logs` in the matching JSON report for byte counts,
+SHA-256 digests and marker checks. The private files follow the pattern
+`build/xnu-virt/<profile>.<symbol>.log`. The final `<profile>.log` remains
+separate. Each snapshot contains the available ring up to that point, so
+concatenating them would duplicate lines.
+
+| Breakpoint | Observed in the pinned EFI guests |
+| --- | --- |
+| `_PE_create_console` | First 197 bytes, including `kprintf initialized` |
+| `_PE_init_cpu` | Screen setup and early platform warnings |
+| `_kernel_bootstrap` | Same 587 bytes as at CPU initialization |
+| `_kernel_bootstrap_thread` | BANK initialization and additional messages |
+
+The early platform code reported missing interrupt-controller and CPU debug
+interfaces. The separate prelinked GIC driver later counted timer interrupts.
+These observations apply only to QEMU. A panic or debugger breakpoint at EL1
+also triggers a best-effort read. An uninitialized ring can yield no log.
+The snapshot captures messages available at function entry. It does not
+include a subsequent panic backtrace or provide retention on the phone.
+
+All six EFI profiles (native, prelinked and ramdisk, each with and without
+external initrd) produced four snapshots each. All six wrong-board controls
+stopped before console creation. In a separate host interruption test, raising
+an exception immediately after the first save left a failed report, the
+verified first snapshot and no final log. No panic was induced.
+
 ## GOP to XNU text console
 
 The QEMU firmware publishes its own 11 MiB ramfb as a reserved resource. The VM's sample DTB contains a separate synthetic framebuffer used for SEC parser tests. The actual GOP base is `0x4c000000` on this VM. Never use either address on a Pixel. The EFI map must cover the whole ramfb reservation in one non-runtime reserved descriptor, including when retrying a stale map key. SEC still checks the RAM bounds and all incoming DTB exclusions.

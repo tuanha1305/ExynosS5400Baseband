@@ -1,5 +1,9 @@
+import hashlib
+from pathlib import Path
 import struct
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools import adt, handoff, xnu_virt
 
@@ -66,6 +70,26 @@ class NativeBootTest(unittest.TestCase):
             read_ring(bytes(4), 4)
         with self.assertRaises(RuntimeError):
             read_ring(bytes(4), 0, magic=0)
+
+    def test_early_log_is_raw_and_available_before_resume(self):
+        data = b"\xffkprintf initialized\ninitialize_screen: test\n"
+        syms = {"_msgbuf": 0}
+        report = {"prefix": "efi-test"}
+        with tempfile.TemporaryDirectory() as folder, patch.object(xnu_virt, "OUT", Path(folder)):
+            with patch.object(xnu_virt, "message_bytes", return_value=data):
+                xnu_virt.capture_early(None, syms, report, "_kernel_bootstrap")
+            saved = Path(folder) / "efi-test._kernel_bootstrap.log"
+            self.assertEqual(saved.read_bytes(), data)
+            meta = report["early_logs"]["_kernel_bootstrap"]
+            self.assertEqual(meta["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertTrue(meta["kprintf"] and meta["screen"] and not meta["bank"])
+            for missing in (lambda _: "E14", lambda _: bytes(24).hex()):
+                xnu_virt.capture_early(missing, syms, report, "_panic")
+                self.assertEqual(report["early_logs"]["_panic"], {"available": False})
+                self.assertFalse((Path(folder) / "efi-test._panic.log").exists())
+            self.assertEqual(saved.read_bytes(), data)
+            with self.assertRaises(ValueError):
+                xnu_virt.capture_early(None, syms, report, "bad")
 
     def test_bad_id_only_changes_loader_evidence(self):
         ram, _ = xnu_virt.boot_image(fixture(), True)

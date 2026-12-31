@@ -14,6 +14,11 @@ buffer, cannot establish recovery of a shim marker. Do not write to the phone's
 pstore reservation or the tail of userdata. No device recovery step is required
 for these host tests.
 
+The [XNU debugger logs](docs/efi-xnu.md#early-xnu-boot-logs) are separate from
+the Linux recovery test. Six EFI guest profiles produced 24 verified snapshots.
+An interrupted run retained its first log before the kernel bootstrap thread.
+Neither test establishes that a physical Pixel can return a log after a hang.
+
 ## December CP4A.261205.008.B4 review
 
 **Offline only.** Build `stallion-17.0-16433847` uses a different GKI, vendor fragments and bootloader package from the October control. Keep the CP3A commands, digests and historical tests below separate. Never use the October control image for this build.
