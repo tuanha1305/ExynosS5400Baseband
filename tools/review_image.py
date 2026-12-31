@@ -24,6 +24,18 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def check_stock(path):
+    """Verify the complete local control file, including padding and AVB data."""
+    size = 64 << 20
+    if not path.is_file() or path.stat().st_size != size:
+        raise ValueError("expected a full 64 MiB stock boot.img")
+    with path.open("rb") as handle:
+        data = handle.read(size + 1)
+    if len(data) != size or sha(data) != BOOT:
+        raise ValueError("stock boot.img SHA-256 mismatch")
+    return boot_layout.inspect("boot.img", data)
+
+
 def trees(path, library):
     prefix = "stallion-" + boot_layout.BUILD.lower()
     with path.open("rb") as handle:
@@ -107,11 +119,14 @@ def package(report):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     mode = cli.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check-stock", type=Path, help="verify a local, unmodified Android 17 boot.img")
     mode.add_argument("--trees", type=Path, help="extract merged local test inputs from the pinned factory ZIP")
     mode.add_argument("--package", type=Path, help="use a local firmware.py --boot-layout report")
     cli.add_argument("--libfdt", default="libfdt.so.1")
     args = cli.parse_args()
-    if args.trees:
+    if args.check_stock:
+        print(json.dumps(check_stock(args.check_stock), indent=2))
+    elif args.trees:
         trees(args.trees, args.libfdt)
     else:
         package(args.package)

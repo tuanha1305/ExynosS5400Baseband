@@ -14,6 +14,20 @@ except ImportError:
     lz4 = None
 
 
+class StockControlTest(unittest.TestCase):
+    def test_wrong_extent_and_same_size_substitution(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "boot.img"
+            with patch.object(boot_layout, "inspect") as inspect:
+                for size in (0, 16384, (64 << 20) - 1, (64 << 20) + 1, 64 << 20):
+                    with path.open("wb") as handle:
+                        handle.truncate(size)
+                    error = "SHA-256" if size == 64 << 20 else "64 MiB"
+                    with self.subTest(size=size), self.assertRaisesRegex(ValueError, error):
+                        review_image.check_stock(path)
+                inspect.assert_not_called()
+
+
 @unittest.skipIf(lz4 is None, "optional python-lz4 is required for legacy framing")
 class ReviewImageTest(unittest.TestCase):
     def setUp(self):

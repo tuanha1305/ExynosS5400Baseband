@@ -1,6 +1,6 @@
 # Pixel 10a first hardware boot review
 
-**Decision — STOP before hardware boot.** No image in this repository has been approved for the phone. The completed VM tests establish the EFI-to-XNU path on QEMU virt. The phone still needs a verified entry mechanism, an observable diagnostic and a bootloader-provided memory map. Keep the Pixel running normal Android.
+**Decision — STOP before a custom hardware boot.** The stock Android control is complete. No project-built image has been approved for the phone. The completed VM tests establish the EFI-to-XNU path on QEMU virt. The port still needs independent evidence of custom image entry, an observable diagnostic and a bootloader-provided memory map. Keep the Pixel running normal Android.
 
 ## Evidence by environment
 
@@ -16,12 +16,20 @@
 
 The physical modem, PCIe link, DMA, radio and storage are outside the entry diagnostic. The EFI and Android samples are separate. The Android v4 file contains a DTB reader only. It cannot launch EFI or XNU.
 
-## What blocks a first attempt
+## Stock Android control
 
-1. **Transport and trust.** The [AOSP fastboot protocol](https://android.googlesource.com/platform/system/core/+/main/fastboot/README.md) describes a RAM boot command. This does not establish support on Stallion bootloader 17.0-15819938. The [Android device state rules](https://source.android.com/docs/security/features/verifiedboot/device-state) require a trusted signature when locked. The offline sample has no GKI signature, AVB footer or PE stub. Never use it as a transport test. A lock-state change can erase user data under the [Android unlock flow](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking) and is outside this review.
+A separately authorized Stallion trial used only the complete Google CP3A.261005.005 `boot.img` from the checked factory archive. Fastboot acknowledged both the transfer and the boot request. Android reached its setup screen according to the operator. USB disappearance alone would have been inconclusive. No partition flash or slot change was requested.
+
+The stock kernel matches the installed build. The observed screen cannot distinguish execution of the downloaded bytes from a fallback to storage. It does not demonstrate acceptance of a custom image, any specific load address, or entry into EFI or XNU. A custom trial still needs a unique observable marker, a reviewed recovery plan and separate authorization.
+
+For offline verification only, run `python tools/review_image.py --check-stock build/first-entry/stock-cp3a.261005.005-boot.img`. This checks the entire 64 MiB file against the pinned digest before inspecting the v4 layout, kernel and embedded metadata. It has no device transport. Keep raw observations and all binaries local.
+
+## What blocks a first custom attempt
+
+1. **Transport and trust.** The [AOSP fastboot protocol](https://android.googlesource.com/platform/system/core/+/main/fastboot/README.md) describes a RAM boot command. The stock control confirms command acceptance for that file only. The [Android device state rules](https://source.android.com/docs/security/features/verifiedboot/device-state) require a trusted signature when locked. The offline sample has no GKI signature, AVB footer or PE stub. Never use it as a transport test. A lock-state change can erase user data under the [Android unlock flow](https://source.android.com/docs/core/architecture/bootloader/locking_unlocking) and is outside this review.
 2. **Memory ownership.** Stock DTBs show only the low 2 GiB bank. Earlier Android observations imply 8 GiB in four banks, with holes. The [factory GCF](docs/entry.md#bootloader-memory-evidence) describes a 4 MiB ABL candidate. The reviewer excludes it even when absent from the input tree. The live extents of ABL, pKVM guest firmware, secure DRAM and secure page tables are unknown. Dynamic pool placement, the bootloader's image and DTB placement, initrd and the active framebuffer must be accounted for before assigning the firmware, stack, heap or XNU memory. No address from QEMU or Komodo is a substitute.
 3. **Observation.** The [Komodo board](https://github.com/Trijal08/UniXNU-komodo/blob/70c3ed2402575c5049cd354e51b803b848b5f9f4/board.toml) uses a [caimito platform description](https://github.com/Trijal08/Mu-Silicium/blob/213bce45333d802c8e85f676e8f2b875f518897c/Platforms/Google/caimitoPkg/caimito.dsc) with a different RAM assumption and display geometry. Matching the Stallion 1080 x 2424 panel, Exynos UART, GICv3 and 24.576 MHz timer descriptions alone does not confirm early access. Establish an authorized debug capture or verified bootloader display handoff first. An unchanging logo, black screen, USB disconnect or watchdog reset is inconclusive.
-4. **Recovery.** Confirm a current backup, supported recovery path and matching official software before any future test. No restore or hardware reset was exercised here.
+4. **Recovery.** Confirm a current backup, supported recovery path and matching official software before any future test. Recovery after a failed custom boot remains untested.
 
 ## Repeatable Android observation
 
@@ -71,6 +79,7 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 
 | Local path | SHA-256 |
 | --- | --- |
+| `build/first-entry/stock-cp3a.261005.005-boot.img` | `111d6dc158fc2f8fe81124ccb1f54b1da9246b314a54cc0d790b06de3efaeccf` |
 | `build/ramoops/gki.Image` | `64b06bf6d4425ac8fafb6a9389c5a68d6abefc05f8bf855b620a5b5751cc0e72` |
 | `build/first-entry/entry.Image` | `d6455bf991008d3240c5b4b843fde6b83af63e7a33381b151feeba2d010ddf80` |
 | `build/first-entry/OFFLINE-ONLY-stallion-v4.img` | `ff8aed0f3bdc52f8f00c9c99c8659938c80b54666c6d554bad0815b2cfff9141` |
@@ -83,6 +92,8 @@ Paths are relative to the checkout. These values describe the reviewed local bui
 | `build/unixnu/stallion-prelink/kernel.macho` | `78248989d4507b8897c96c331a1d468e6111ad42ef30b3f480ad0c45b7d02b20` |
 
 ## Test record
+
+The stock control verifier matched the factory layout report. All 156 Python tests passed, including rejection of a diagnostic-sized file, truncated and oversized files and a same-size substitute.
 
 The offline bootloader comparison passed the 155-test Python suite. Synthetic controls cover both OEM settings, a different board or firmware, userspace fastboot, slot and lock conflicts, missing or duplicate fields, malformed sizes and a one-byte limit violation. No hardware results are stored in the repository.
 

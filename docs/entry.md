@@ -30,7 +30,7 @@ Register x22 reports [placement checks](../boot/entry/Entry.c) separately. All b
 
 The reviewer requires each interval to fit within one unambiguous bank below the 48-bit limit. It checks the FDT reservation table, fixed reserved-memory nodes and any parsed simple framebuffer. It treats even a reservation for the DTB itself as a conflict for manual review. Initrd endpoints may both be 32-bit or both be 64-bit. The end is exclusive. The diagnostic never dereferences the initrd. Its absence is valid for this sample.
 
-The CPU has already entered the image and used the private stack when x22 becomes available. This retrospective check cannot prevent a loader from placing them incorrectly. Zero indicates metadata consistency only. Dynamic pools without addresses, physical RAM ownership, peripheral behavior and temporary boot support remain unverified.
+The CPU has already entered the image and used the private stack when x22 becomes available. This retrospective check cannot prevent a loader from placing them incorrectly. Zero indicates metadata consistency only. Dynamic pools without addresses, physical RAM ownership, peripheral behavior and temporary execution of the diagnostic remain unverified. See the [stock Android control](../FIRST_BOOT.md#stock-android-control) for the limits of the separate transport check.
 
 ## Bootloader memory evidence
 
